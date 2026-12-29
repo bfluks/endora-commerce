@@ -3,11 +3,14 @@ import {
   acceptRevision,
   convertRfqToOrder,
   getRfqById,
-  rejectRevision,
+  listDeclineReasons,
   resubmitRfq,
   type RfqDetail,
-  type RfqStatus,
 } from '../../../../lib/api/rfq';
+import type { QuoteDeclineReasonRef } from '@endora-commerce/contracts';
+import { loadDeclineReasonsAction, rejectQuoteAction, requestQuoteChangeAction } from './actions';
+import { RfqStatusBadge } from '../../../../components/rfq/RfqStatusBadge';
+import { RfqBeingChangedNotice, RfqClosureNotice } from '../../../../components/rfq/RfqStateNotices';
 import { getSessionCookie } from '../../../../lib/session';
 import { getCommerceViewerAction } from '../../../../lib/actions/cart';
 import { getServerContext } from '../../../../lib/server-context';
@@ -36,11 +39,7 @@ import { quoteRequestErrorText } from '../../../../lib/quote-requests/error-noti
 import { LocalizedLink } from '../../../../lib/i18n/localized-link';
 import { tForLocale } from '../../../../lib/i18n/messages';
 import { format } from '../../../../lib/i18n/format';
-import {
-  quoteRequestActorRoleLabel,
-  quoteRequestEventLabel,
-  quoteRequestStatusLabel,
-} from '../../../../lib/account/labels';
+import { quoteRequestActorRoleLabel, quoteRequestEventLabel } from '../../../../lib/account/labels';
 import { FOLDED_WHEN_NARROW, FoldingTable, SHOWN_WHEN_FOLDED } from '../../../../components/account/FoldingTable';
 import { TableScroll } from '../../../../components/TableScroll';
 import { formatDayAndTime } from '../../../../lib/i18n/moment';
@@ -68,7 +67,9 @@ const CELL = '@max-[600px]:px-2 @max-[600px]:text-[12px]';
  * Customer Quote Request detail (feature 008 / T034). Mode-driven UI:
  *   - Pending without revision flag → read-only summary + "Submit again".
  *   - Pending or Created from admin with awaiting flag → comparison
- *     view + Accept / Reject revision buttons.
+ *     view + Accept, Ask for a change and Reject (spec 225: Reject opens a
+ *     window with the decline reasons).
+ *   - Being changed (spec 225) → the seller is preparing an answer; Reject only.
  *   - Approved / Completed / Canceled / Expired / Superseded → read-only summary.
  *
  * Approve-revision and reject-revision are server actions that hand
@@ -114,10 +115,16 @@ export default async function QuoteRequestDetailPage({
 
   let rfq: RfqDetail;
   try {
-    rfq = await getRfqById(session, id);
+    rfq = await getRfqById(session, id, { locale });
   } catch (err) {
     if (err instanceof StorefrontApiError && err.status === 404) return notFound;
     throw err;
+  }
+  // `specs/225-quote-decline-reasons/` (FR-010) — read only where the decline window is offered. A
+  // failed read offers none: a refusal for a missing reason then reloads them in the window.
+  let declineReasons: QuoteDeclineReasonRef[] = [];
+  if (rfq.awaitingCustomerRevisionAcceptance || rfq.beingChanged === true) {
+    declineReasons = await listDeclineReasons(session, { locale }).catch(() => []);
   }
   const sp = await searchParams;
   // `specs/199-quote-request-parties/` FR-024 — the code from the URL; a store's name only from the quote.
@@ -169,6 +176,7 @@ export default async function QuoteRequestDetailPage({
         <RfqStatusBadge
           status={rfq.status}
           awaiting={rfq.awaitingCustomerRevisionAcceptance}
+          beingChanged={rfq.beingChanged}
           locale={locale}
         />
       </div>
@@ -234,21 +242,10 @@ export default async function QuoteRequestDetailPage({
       {/* `specs/199-quote-request-parties/` (FR-007) — who the quote is for, before what it holds. */}
       <RfqParties parties={rfq.parties} locale={locale} />
 
-      {rfq.cancellationReason ? (
-        <p
-          style={{
-            background: 'var(--bad-50)',
-            color: 'var(--bad-700)',
-            padding: 10,
-            borderRadius: 'var(--r-sm)',
-            border: '1px solid var(--bad-100)',
-            marginBottom: 18,
-            fontSize: 13,
-          }}
-        >
-          <strong>{t('account.quoteRequest.cancellationReason')} </strong>
-          {rfq.cancellationReason}
-        </p>
+      {/* `specs/225-quote-decline-reasons/` (FR-021, FR-024, FR-030) — why it closed, or that it is being changed. */}
+      <RfqClosureNotice rfq={rfq} locale={locale} />
+      {rfq.beingChanged === true ? (
+        <RfqBeingChangedNotice changeRequest={rfq.changeRequest ?? null} locale={locale} timeZone={timeZone} />
       ) : null}
 
       {rfq.headerNote ? (
@@ -408,7 +405,11 @@ export default async function QuoteRequestDetailPage({
         gate={gate}
         locale={locale}
         acceptAction={acceptAction}
-        rejectAction={rejectAction}
+        rejectAction={rejectQuoteAction}
+        requestChangeAction={requestQuoteChangeAction}
+        declineReasons={declineReasons}
+        loadDeclineReasons={loadDeclineReasonsAction}
+        beingChanged={rfq.beingChanged}
         convertAction={convertAction}
         resubmitAction={resubmitAction}
         canConvert={abilities.editCart}
@@ -441,6 +442,7 @@ export default async function QuoteRequestDetailPage({
                   {e.actorRoleLabel ? ` · ${quoteRequestActorRoleLabel(t, e.actorRoleLabel)}` : null}
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 500 }}>{quoteRequestEventLabel(t, e.eventType)}</div>
+                <HistoryDetail payload={e.payload} eventType={e.eventType} locale={locale} />
                 {/*
                   `specs/219-quote-base-document/` (customer-api.md §2) — the quote this entry names,
                   as a link, when this user may open it; `null` says nothing more (a link-less
@@ -466,6 +468,43 @@ export default async function QuoteRequestDetailPage({
  * that started shared, `shared` for an operator's); when one names a quote, it is the base quote.
  */
 const BASED_ON_ENTRIES: ReadonlySet<string> = new Set(['created', 'shared']);
+
+/**
+ * `specs/225-quote-decline-reasons/` (contracts/ui.md) — what a history entry adds: a change request's
+ * comment, and the reason a decline or cancel named. Read by shape: an older backend sends neither.
+ */
+function HistoryDetail({
+  payload,
+  eventType,
+  locale,
+}: {
+  payload: Record<string, unknown>;
+  eventType: string;
+  locale: string;
+}): ReactNode {
+  const t = tForLocale(locale);
+  const note = eventType === 'change-requested' && typeof payload['note'] === 'string' ? payload['note'] : null;
+  const reason = payload['declineReason'];
+  const reasonName =
+    reason !== null && typeof reason === 'object' && typeof (reason as { name?: unknown }).name === 'string'
+      ? (reason as { name: string }).name
+      : null;
+  if (note === null && reasonName === null) return null;
+  return (
+    <>
+      {reasonName !== null ? (
+        <div className="[overflow-wrap:anywhere]" style={{ fontSize: 13 }}>
+          {`${t('account.quoteRequest.closed.reason')} ${reasonName}`}
+        </div>
+      ) : null}
+      {note !== null ? (
+        <div className="whitespace-pre-line [overflow-wrap:anywhere]" style={{ fontSize: 13 }}>
+          {note}
+        </div>
+      ) : null}
+    </>
+  );
+}
 
 function ComparisonBlock({
   comparison,
@@ -499,36 +538,6 @@ function ComparisonBlock({
   );
 }
 
-function RfqStatusBadge({
-  status,
-  awaiting,
-  locale,
-}: {
-  status: RfqStatus;
-  awaiting: boolean;
-  locale: string;
-}): ReactNode {
-  const t = tForLocale(locale);
-  if (awaiting) {
-    return (
-      <span className="industria-status industria-status--processing">
-        {t('account.quoteRequestStatus.awaitingAcceptance')}
-      </span>
-    );
-  }
-  const tone: Record<RfqStatus, string> = {
-    Pending: 'industria-status--processing',
-    'Created from admin': 'industria-status--processing',
-    Approved: 'industria-status--paid',
-    Completed: 'industria-status--delivered',
-    Canceled: 'industria-status--draft',
-    Expired: 'industria-status--draft',
-    Superseded: 'industria-status--draft',
-  };
-  const cls = tone[status] ?? 'industria-status--draft';
-  return <span className={`industria-status ${cls}`}>{quoteRequestStatusLabel(t, status)}</span>;
-}
-
 async function acceptAction(formData: FormData): Promise<void> {
   'use server';
   const rfqId = formData.get('rfqId') as string;
@@ -539,21 +548,6 @@ async function acceptAction(formData: FormData): Promise<void> {
     await acceptRevision(session, rfqId, expectedRevisionNumber);
   } catch (err) {
     return await localeRedirect(`/quote-requests/${rfqId}?error=${QUOTE_REQUEST_ERRORS.failureCode(err, 'ACCEPT_FAILED')}`);
-  }
-  return await localeRedirect(`/quote-requests/${rfqId}`);
-}
-
-async function rejectAction(formData: FormData): Promise<void> {
-  'use server';
-  const rfqId = formData.get('rfqId') as string;
-  const expectedRevisionNumber = Number(formData.get('expectedRevisionNumber'));
-  const reason = (formData.get('reason') as string | null) ?? undefined;
-  const session = await getSessionCookie();
-  if (!session) return await localeRedirect('/login');
-  try {
-    await rejectRevision(session, rfqId, expectedRevisionNumber, reason || undefined);
-  } catch (err) {
-    return await localeRedirect(`/quote-requests/${rfqId}?error=${QUOTE_REQUEST_ERRORS.failureCode(err, 'REJECT_FAILED')}`);
   }
   return await localeRedirect(`/quote-requests/${rfqId}`);
 }

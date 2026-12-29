@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { listRfqSection, type RfqSection, type RfqStatus, type RfqSummary } from '../../lib/api/rfq';
+import { listRfqSection, type RfqSection, type RfqSummary } from '../../lib/api/rfq';
 import { RFQ_SECTION_HREF } from '../../lib/quote-requests/sections';
 import { getSessionCookie } from '../../lib/session';
 import { getServerContext } from '../../lib/server-context';
@@ -7,10 +7,10 @@ import { amountLabel } from '../../lib/i18n/amount-label';
 import { formatMoney } from '../../lib/i18n/money';
 import { format } from '../../lib/i18n/format';
 import { RfqValidityMeta } from './RfqValidityMeta';
+import { RfqStatusBadge } from './RfqStatusBadge';
 import { localeRedirect } from '../../lib/i18n/navigation';
 import { LocalizedLink } from '../../lib/i18n/localized-link';
 import { tForLocale } from '../../lib/i18n/messages';
-import { quoteRequestStatusLabel } from '../../lib/account/labels';
 import { TableScroll } from '../TableScroll';
 import { formatDay } from '../../lib/i18n/moment';
 
@@ -120,6 +120,7 @@ export async function quoteRequestListPage(section: RfqSection): Promise<ReactNo
                       <RfqStatusBadge
                         status={r.status}
                         awaiting={r.awaitingCustomerRevisionAcceptance}
+                        beingChanged={r.beingChanged}
                         locale={locale}
                       />
                       <RfqValidityMeta
@@ -153,35 +154,4 @@ function formatTotal(r: RfqSummary, locale: string): string {
   const total = r.totalAtAgreedPrice ?? r.totalAtCustomerPrice;
   if (total === null) return '—';
   return formatMoney(total, r.currency, locale);
-}
-
-function RfqStatusBadge({
-  status,
-  awaiting,
-  locale,
-}: {
-  status: RfqStatus;
-  awaiting: boolean;
-  locale: string;
-}): ReactNode {
-  const t = tForLocale(locale);
-  if (awaiting) {
-    return (
-      <span className="industria-status industria-status--processing">
-        {t('account.quoteRequestStatus.awaitingAcceptance')}
-      </span>
-    );
-  }
-  const tone: Record<RfqStatus, string> = {
-    Pending: 'industria-status--processing',
-    'Created from admin': 'industria-status--processing',
-    Approved: 'industria-status--paid',
-    Completed: 'industria-status--delivered',
-    Canceled: 'industria-status--draft',
-    Expired: 'industria-status--draft',
-    // `specs/219-quote-base-document/` (FR-050) — closed, as Canceled and Expired.
-    Superseded: 'industria-status--draft',
-  };
-  const cls = tone[status] ?? 'industria-status--draft';
-  return <span className={`industria-status ${cls}`}>{quoteRequestStatusLabel(t, status)}</span>;
 }

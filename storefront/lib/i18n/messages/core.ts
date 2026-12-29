@@ -586,7 +586,8 @@ export const core = defineMessages({
     // which was Polish whatever the shop's language.
     'quoteRequests.actions.acceptRevision': 'Accept revision',
     'quoteRequests.actions.reject': 'Reject',
-    'quoteRequests.actions.rejectReasonPlaceholder': 'Reason for rejection (optional)',
+    // `specs/225-quote-decline-reasons/` (FR-030).
+    'quoteRequests.actions.requestChange': 'Ask for a change',
     'quoteRequests.actions.placeOrder': 'Place order from this quote',
     // Issue #85: the cookie-consent banner's own chrome. The sentence inside it
     // is the operator's `cookieconsent.message` CMS block, not a key.
@@ -1197,7 +1198,7 @@ export const core = defineMessages({
     'quoteRequests.resubmit': 'Złóż ponownie',
     'quoteRequests.actions.acceptRevision': 'Akceptuj wersję',
     'quoteRequests.actions.reject': 'Odrzuć',
-    'quoteRequests.actions.rejectReasonPlaceholder': 'Powód odrzucenia (opcjonalny)',
+    'quoteRequests.actions.requestChange': 'Poproś o zmianę',
     'quoteRequests.actions.placeOrder': 'Złóż zamówienie z tej oferty',
     'consent.dialogLabel': 'Zgoda na pliki cookie',
     'consent.decline': 'Odrzuć',

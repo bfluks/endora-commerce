@@ -28,6 +28,8 @@ function render(input: {
   canConvert?: boolean;
   canResubmit?: boolean;
   awaitingSeller?: boolean;
+  beingChanged?: boolean | undefined;
+  declineReasons?: Array<{ code: string; name: string }>;
 }): string {
   const gate = rfqValidityGate({
     status: input.status,
@@ -48,6 +50,10 @@ function render(input: {
       resubmitAction={noop}
       convertRefusal={input.convertRefusal ?? null}
       awaitingSeller={input.awaitingSeller ?? false}
+      beingChanged={'beingChanged' in input ? input.beingChanged : false}
+      declineReasons={input.declineReasons ?? []}
+      loadDeclineReasons={async () => input.declineReasons ?? []}
+      requestChangeAction={noop}
       {...(input.canConvert !== undefined ? { canConvert: input.canConvert } : {})}
       {...(input.canResubmit !== undefined ? { canResubmit: input.canResubmit } : {})}
     />,
@@ -164,7 +170,8 @@ describe('the action row speaks the page language', () => {
     const awaiting = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE });
     expect(awaiting).toContain('>Accept revision<');
     expect(awaiting).toContain('>Reject<');
-    expect(awaiting).toContain('placeholder="Reason for rejection (optional)"');
+    // Spec 225 moved the comment from a field in the row into the decline window.
+    expect(awaiting).toContain('>Comment (optional)</label>');
     expect(awaiting).not.toMatch(POLISH);
 
     const approved = render({ status: 'Approved', awaiting: false, expiresAt: FUTURE });
@@ -176,7 +183,7 @@ describe('the action row speaks the page language', () => {
     const awaiting = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE, locale: 'pl-PL' });
     expect(awaiting).toContain('>Akceptuj wersję<');
     expect(awaiting).toContain('>Odrzuć<');
-    expect(awaiting).toContain('placeholder="Powód odrzucenia (opcjonalny)"');
+    expect(awaiting).toContain('>Komentarz (opcjonalnie)</label>');
     expect(awaiting).not.toContain('Accept revision');
 
     const approved = render({ status: 'Approved', awaiting: false, expiresAt: FUTURE, locale: 'pl-PL' });
@@ -266,5 +273,91 @@ describe('a quote with a line only the seller can complete (#3558)', () => {
     const html = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE, awaitingSeller: true });
     expect(html).toContain('id="rfq-awaiting-seller-notice"');
     expect(disabledCount(html)).toBe(0);
+  });
+});
+
+/** `specs/225-quote-decline-reasons/` — the decline window and *Ask for a change* (FR-010, FR-030, FR-033). */
+describe('the answers to an offer (225)', () => {
+  const REASONS = [
+    { code: 'price_too_high', name: 'Price too high' },
+    { code: 'delivery_time', name: 'Delivery time' },
+    { code: 'other', name: 'Other' },
+  ];
+  const t = tForLocale('en-US');
+  const ACCEPT = `>${t('quoteRequests.actions.acceptRevision')}<`;
+  const REJECT = `>${t('quoteRequests.actions.reject')}<`;
+  const ASK = `>${t('quoteRequests.actions.requestChange')}<`;
+  const radios = (html: string): string[] =>
+    [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map((m) => /value="([^"]*)"/.exec(m[0])?.[1] ?? '');
+
+  it('offers the active reasons in list order, as one named group', () => {
+    const html = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE, declineReasons: REASONS });
+    expect(radios(html)).toEqual(['price_too_high', 'delivery_time', 'other']);
+    expect([...html.matchAll(/<input[^>]*type="radio"[^>]*name="([^"]*)"/g)].map((m) => m[1])).toEqual([
+      'reasonCode',
+      'reasonCode',
+      'reasonCode',
+    ]);
+    expect(html).toMatch(/role="radiogroup"[^>]*aria-labelledby="[^"]+"/);
+  });
+
+  it('offers no reason when the list has none, and keeps the comment', () => {
+    const html = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE, declineReasons: [] });
+    expect(radios(html)).toEqual([]);
+    expect(html).not.toContain('role="radiogroup"');
+    expect(html).toMatch(/<textarea[^>]*name="reason"/);
+  });
+
+  it('offers Reject and no Accept on a quote being changed', () => {
+    const awaiting = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE });
+    expect(awaiting).toContain(ACCEPT);
+    const html = render({ status: 'Pending', awaiting: false, beingChanged: true, expiresAt: FUTURE, declineReasons: REASONS });
+    expect(html).toContain(REJECT);
+    expect(radios(html)).toEqual(['price_too_high', 'delivery_time', 'other']);
+    expect(html).not.toContain(ACCEPT);
+    expect(html).not.toContain(ASK);
+  });
+
+  it.each([
+    ['ahead', FUTURE],
+    ['passed', PAST],
+    ['absent', null],
+  ] as const)('offers Ask for a change beside Accept while an offer awaits the answer, its date %s', (_label, expiresAt) => {
+    const html = render({ status: 'Pending', awaiting: true, expiresAt });
+    expect(html).toContain(ASK);
+    expect(html.indexOf(ACCEPT)).toBeLessThan(html.indexOf(ASK));
+    expect(html).not.toMatch(new RegExp(`<button[^>]*disabled=""[^>]*${ASK}`));
+  });
+
+  it('offers Ask for a change on an operator’s offer awaiting the answer too', () => {
+    expect(render({ status: 'Created from admin', awaiting: true, expiresAt: FUTURE })).toContain(ASK);
+  });
+
+  it.each([
+    ['a request the seller has not answered', { status: 'Pending', awaiting: false }],
+    ['an accepted quote', { status: 'Approved', awaiting: false }],
+    ['a closed quote', { status: 'Canceled', awaiting: false }],
+    ['a quote being changed', { status: 'Pending', awaiting: false, beingChanged: true }],
+  ] as const)('does not offer Ask for a change on %s', (_label, input) => {
+    expect(render({ ...input, expiresAt: FUTURE })).not.toContain(ASK);
+  });
+
+  it('does not offer Ask for a change when the backend knows no change requests, and still offers the rest', () => {
+    const html = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE, beingChanged: undefined });
+    expect(html).not.toContain(ASK);
+    expect(html).toContain(ACCEPT);
+    expect(html).toContain(REJECT);
+  });
+
+  it('keeps every answer beside the note about a line only the seller can complete (#3558)', () => {
+    const awaiting = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE, awaitingSeller: true });
+    expect(awaiting).toContain('id="rfq-awaiting-seller-notice"');
+    for (const control of [ACCEPT, ASK, REJECT]) expect(awaiting).toContain(control);
+    expect(disabledCount(awaiting)).toBe(0);
+
+    const changing = render({ status: 'Pending', awaiting: false, beingChanged: true, expiresAt: FUTURE, awaitingSeller: true });
+    expect(changing).toContain('id="rfq-awaiting-seller-notice"');
+    expect(changing).toContain(REJECT);
+    expect(changing).not.toContain(ACCEPT);
   });
 });

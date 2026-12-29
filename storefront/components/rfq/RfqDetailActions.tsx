@@ -1,8 +1,15 @@
 import type { ReactNode } from 'react';
 import { tForLocale } from '../../lib/i18n/messages';
+import type { QuoteDeclineReasonRef } from '@endora-commerce/contracts';
 import type { RfqStatus } from '../../lib/api/rfq';
 import type { RfqValidityGate } from '../../lib/quote-requests/validity';
 import { RfqValidityNotice } from './RfqValidityNotice';
+import { RfqRejectDialog, type RfqRejectInput, type RfqRejectRefusal } from './RfqRejectDialog';
+import {
+  RfqChangeRequestDialog,
+  type RfqChangeRequestInput,
+  type RfqChangeRequestRefusal,
+} from './RfqChangeRequestDialog';
 
 /**
  * The action row on the buyer's quote-request detail, lifted out of the page so
@@ -11,8 +18,8 @@ import { RfqValidityNotice } from './RfqValidityNotice';
  * markup. The page itself is an async Server Component that reads a session and
  * calls the API, and the storefront harness is SSR-only.
  *
- * Presentational and pure: the four server actions arrive as props, exactly as
- * `CartApprovalBanner` takes its own.
+ * Presentational: the server actions arrive as props, exactly as
+ * `CartApprovalBanner` takes its own; *Reject* and *Ask for a change* open their windows.
  *
  * The order inside it is the owner's decision of 2026-08-29 read at the level
  * of one component: the notice comes **before** the controls it disables, so
@@ -30,7 +37,18 @@ export interface RfqDetailActionsProps {
   gate: RfqValidityGate;
   locale: string;
   acceptAction: (formData: FormData) => Promise<void>;
-  rejectAction: (formData: FormData) => Promise<void>;
+  rejectAction: (input: RfqRejectInput) => Promise<{ refusal: RfqRejectRefusal } | void>;
+  /** `specs/225-quote-decline-reasons/` (FR-030) — the change-request window's action. */
+  requestChangeAction: (input: RfqChangeRequestInput) => Promise<{ refusal: RfqChangeRequestRefusal } | void>;
+  /** The active decline reasons, in list order; empty = none is asked (FR-010). */
+  declineReasons: readonly QuoteDeclineReasonRef[];
+  loadDeclineReasons: () => Promise<QuoteDeclineReasonRef[] | null>;
+  /**
+   * `specs/225-quote-decline-reasons/` (FR-033) — a change is requested and the seller has not
+   * answered: *Reject* stays, *Accept* goes. `undefined` = a backend without change requests, which
+   * is not offered *Ask for a change* either.
+   */
+  beingChanged?: boolean | undefined;
   convertAction: (formData: FormData) => Promise<void>;
   resubmitAction: (formData: FormData) => Promise<void>;
   /**
@@ -74,6 +92,10 @@ export function RfqDetailActions({
   locale,
   acceptAction,
   rejectAction,
+  requestChangeAction,
+  declineReasons,
+  loadDeclineReasons,
+  beingChanged,
   convertAction,
   resubmitAction,
   canConvert = true,
@@ -102,7 +124,15 @@ export function RfqDetailActions({
   const showResubmitRefusal = canResubmit && convertRefusal !== null && outsideOrgActionStatus;
   // Note even when both abilities are off: the sentence still explains why the actions are gone.
   const showOutsideOrgNote = convertRefusal !== null && outsideOrgActionStatus;
-  const showAwaitingSeller = awaitingSeller && (status === 'Approved' || awaitingCustomerRevisionAcceptance);
+  const changing = beingChanged === true;
+  // `specs/225-quote-decline-reasons/` (FR-013, FR-030) — the request's own rule: an open quote whose
+  // offer awaits the answer, whatever its date says.
+  const awaitingAnswer = awaitingCustomerRevisionAcceptance && !changing;
+  const offerChange =
+    awaitingAnswer && beingChanged !== undefined && (status === 'Pending' || status === 'Created from admin');
+  // Issue #3558 — what the note says (only the seller can complete a line) holds while a change is
+  // requested too, and it takes no answer away: every one stays beside it.
+  const showAwaitingSeller = awaitingSeller && (status === 'Approved' || awaitingCustomerRevisionAcceptance || changing);
 
   return (
     <>
@@ -130,45 +160,43 @@ export function RfqDetailActions({
       ) : null}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {awaitingCustomerRevisionAcceptance ? (
-          <>
-            <form action={acceptAction}>
-              <input type="hidden" name="rfqId" value={rfqId} />
-              <input type="hidden" name="expectedRevisionNumber" value={currentRevisionNumber} />
-              <button
-                type="submit"
-                className="btn btn--dark"
-                disabled={gate.acceptBlocked}
-                aria-describedby={gate.acceptBlocked ? NOTICE_ID : undefined}
-              >
-                {t('quoteRequests.actions.acceptRevision')}
-              </button>
-            </form>
-            {/*
-              Reject is never gated. !1137 refuses it nowhere: declining a
-              lapsed offer consumes no price the seller committed to, and
-              refusing it would leave the buyer no way to clear a row they have
-              already been told is dead.
-            */}
-            <form action={rejectAction} style={{ display: 'flex', gap: 8 }}>
-              <input type="hidden" name="rfqId" value={rfqId} />
-              <input type="hidden" name="expectedRevisionNumber" value={currentRevisionNumber} />
-              <input
-                type="text"
-                name="reason"
-                placeholder={t('quoteRequests.actions.rejectReasonPlaceholder')}
-                style={{
-                  border: '1px solid var(--line)',
-                  borderRadius: 'var(--r-sm)',
-                  padding: '8px 10px',
-                  width: 240,
-                }}
-              />
-              <button type="submit" className="btn btn--outline">
-                {t('quoteRequests.actions.reject')}
-              </button>
-            </form>
-          </>
+        {awaitingAnswer ? (
+          <form action={acceptAction}>
+            <input type="hidden" name="rfqId" value={rfqId} />
+            <input type="hidden" name="expectedRevisionNumber" value={currentRevisionNumber} />
+            <button
+              type="submit"
+              className="btn btn--dark"
+              disabled={gate.acceptBlocked}
+              aria-describedby={gate.acceptBlocked ? NOTICE_ID : undefined}
+            >
+              {t('quoteRequests.actions.acceptRevision')}
+            </button>
+          </form>
+        ) : null}
+        {offerChange ? (
+          <RfqChangeRequestDialog
+            rfqId={rfqId}
+            expectedRevisionNumber={currentRevisionNumber}
+            locale={locale}
+            requestChangeAction={requestChangeAction}
+          />
+        ) : null}
+        {/*
+          Reject is never gated. !1137 refuses it nowhere: declining a lapsed offer consumes no
+          price the seller committed to, and refusing it would leave the buyer no way to clear a
+          row they have already been told is dead. Spec 225 (FR-033) keeps it on a quote being
+          changed.
+        */}
+        {awaitingAnswer || changing ? (
+          <RfqRejectDialog
+            rfqId={rfqId}
+            expectedRevisionNumber={currentRevisionNumber}
+            locale={locale}
+            reasons={declineReasons}
+            loadReasons={loadDeclineReasons}
+            rejectAction={rejectAction}
+          />
         ) : null}
 
         {showConvertRefusal ? (

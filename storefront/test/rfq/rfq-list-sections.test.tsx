@@ -128,4 +128,17 @@ describe('account quote-request list — Current and Closed sections (FR-038)', 
     expect(html).toContain('RFQ-x1');
     expect(sectionLinks(html)).toEqual([]);
   });
+
+  it('shows Being changed in place of the status of a quote being changed (T035)', async () => {
+    sections.current.data = [
+      { ...summary('c1', 'Pending'), awaitingCustomerRevisionAcceptance: false, beingChanged: true },
+      { ...summary('c2', 'Pending'), awaitingCustomerRevisionAcceptance: true, beingChanged: false },
+    ];
+    const html = await render('current');
+    const row = (id: string): string => /<tr>(?:(?!<\/tr>)[\s\S])*<\/tr>/g.exec(html.slice(html.indexOf(`RFQ-${id}`) - 40))?.[0] ?? '';
+    expect(row('c1')).toContain(t('account.quoteRequestStatus.beingChanged'));
+    expect(row('c1')).not.toContain(t('account.quoteRequestStatus.pending'));
+    expect(row('c2')).toContain(t('account.quoteRequestStatus.awaitingAcceptance'));
+    expect(row('c2')).not.toContain(t('account.quoteRequestStatus.beingChanged'));
+  });
 });

@@ -948,6 +948,8 @@ export const account = defineMessages({
     'account.quoteRequestStatus.canceled': 'Cancelled',
     'account.quoteRequestStatus.expired': 'Expired',
     'account.quoteRequestStatus.superseded': 'Superseded',
+    // `specs/225-quote-decline-reasons/` (FR-030) — in place of the status, as *awaiting* is.
+    'account.quoteRequestStatus.beingChanged': 'Being changed',
     'account.quoteRequest.notFound': 'Quote request not found.',
     'account.quoteRequest.backToList': '← Quote requests',
     'account.quoteRequest.heading': 'Quote request #{number}',
@@ -998,6 +1000,30 @@ export const account = defineMessages({
     'account.quoteRequest.acceptFailed': 'Could not accept the changes.',
     'account.quoteRequest.rejectFailed': 'Could not reject the changes.',
     'account.quoteRequest.resubmitFailed': 'Could not submit the request again.',
+    // `specs/225-quote-decline-reasons/` (contracts/ui.md, FR-010 – FR-034) — who closed a quote and
+    // why, the quote being changed, and the two answer windows.
+    'account.quoteRequest.closed.byCustomer': 'Closed by you or your colleague.',
+    'account.quoteRequest.closed.bySeller': 'Closed by the seller.',
+    'account.quoteRequest.closed.unrecorded': 'This quote request was cancelled.',
+    'account.quoteRequest.closed.reason': 'Reason:',
+    'account.quoteRequest.closed.comment': 'Comment:',
+    'account.quoteRequest.beingChanged.notice': 'A change to this offer was requested. The seller is preparing an answer.',
+    'account.quoteRequest.beingChanged.requested': 'Requested {date}',
+    'account.quoteRequest.decline.title': 'Reject the offer',
+    'account.quoteRequest.decline.reasons': 'Reason',
+    'account.quoteRequest.decline.comment': 'Comment (optional)',
+    'account.quoteRequest.decline.hint': 'The seller will see your reason and comment.',
+    'account.quoteRequest.decline.confirm': 'Reject offer',
+    'account.quoteRequest.decline.pending': 'Rejecting…',
+    'account.quoteRequest.decline.reasonMissing': 'Choose a reason.',
+    'account.quoteRequest.change.title': 'Ask for a change',
+    'account.quoteRequest.change.comment': 'What should change?',
+    'account.quoteRequest.change.hint': 'The seller will read this and send a new offer. Until then the offer cannot be accepted.',
+    'account.quoteRequest.change.confirm': 'Send request',
+    'account.quoteRequest.change.pending': 'Sending…',
+    'account.quoteRequest.change.commentMissing': 'Write what should change.',
+    'account.quoteRequest.change.rateLimited': 'Too many attempts. Wait a minute and try again.',
+    'account.quoteRequest.change.failed': 'Could not send the request. Try again.',
 
     // Shopping lists (`/shopping-lists`, `/shopping-lists/[id]`, `components/shopping-lists/`).
     'account.shoppingLists.heading': 'Shopping lists',
@@ -1099,6 +1125,15 @@ export const account = defineMessages({
     'account.quoteRequest.error.VERSION_CONFLICT':
       'This quote request was changed in the meantime. Refresh the page and try again.',
     'account.quoteRequest.error.FAILED': 'Something went wrong with this quote request. Please try again.',
+    'account.quoteRequest.error.RFQ_BEING_CHANGED':
+      'A change to this offer was requested, so it cannot be accepted now. The seller is preparing an answer.',
+    'account.quoteRequest.error.RFQ_CHANGE_ALREADY_REQUESTED':
+      'A change to this offer has already been requested, perhaps by a colleague. The seller is preparing an answer.',
+    'account.quoteRequest.error.RFQ_NO_OFFER_TO_CHANGE': 'No offer is waiting for your answer, so there is nothing to change.',
+    'account.quoteRequest.error.RFQ_DECLINE_REASON_REQUIRED':
+      'A reason is now required. We have updated the list: choose a reason and confirm again.',
+    'account.quoteRequest.error.RFQ_DECLINE_REASON_UNAVAILABLE':
+      'The reason you chose is no longer offered. We have updated the list: check it and confirm again.',
     // `specs/199-quote-request-parties/` (FR-024, fallback B) — the convert refusals. The channel's
     // name cannot travel in `?error=` (issue #745): `.named` takes it from the buyer's quote detail
     // (`lib/quote-requests/error-notice.ts`); the two others leave it out, for when there is none, and
@@ -2048,6 +2083,7 @@ export const account = defineMessages({
     'account.quoteRequestStatus.canceled': 'Anulowane',
     'account.quoteRequestStatus.expired': 'Wygasłe',
     'account.quoteRequestStatus.superseded': 'Zastąpione',
+    'account.quoteRequestStatus.beingChanged': 'W trakcie zmian',
     'account.quoteRequest.notFound': 'Nie znaleziono zapytania ofertowego.',
     'account.quoteRequest.backToList': '← Zapytania ofertowe',
     'account.quoteRequest.heading': 'Zapytanie #{number}',
@@ -2097,6 +2133,28 @@ export const account = defineMessages({
     'account.quoteRequest.acceptFailed': 'Nie udało się zaakceptować zmian.',
     'account.quoteRequest.rejectFailed': 'Nie udało się odrzucić zmian.',
     'account.quoteRequest.resubmitFailed': 'Nie udało się ponownie złożyć zapytania.',
+    'account.quoteRequest.closed.byCustomer': 'Zamknięte przez Ciebie lub inną osobę z Twojej firmy.',
+    'account.quoteRequest.closed.bySeller': 'Zamknięte przez sprzedawcę.',
+    'account.quoteRequest.closed.unrecorded': 'To zapytanie ofertowe zostało anulowane.',
+    'account.quoteRequest.closed.reason': 'Powód:',
+    'account.quoteRequest.closed.comment': 'Komentarz:',
+    'account.quoteRequest.beingChanged.notice': 'Poproszono o zmianę tej oferty. Sprzedawca przygotowuje odpowiedź.',
+    'account.quoteRequest.beingChanged.requested': 'Wysłano {date}',
+    'account.quoteRequest.decline.title': 'Odrzuć ofertę',
+    'account.quoteRequest.decline.reasons': 'Powód',
+    'account.quoteRequest.decline.comment': 'Komentarz (opcjonalnie)',
+    'account.quoteRequest.decline.hint': 'Sprzedawca zobaczy powód i komentarz.',
+    'account.quoteRequest.decline.confirm': 'Odrzuć ofertę',
+    'account.quoteRequest.decline.pending': 'Odrzucanie…',
+    'account.quoteRequest.decline.reasonMissing': 'Wybierz powód.',
+    'account.quoteRequest.change.title': 'Poproś o zmianę',
+    'account.quoteRequest.change.comment': 'Co należy zmienić?',
+    'account.quoteRequest.change.hint': 'Sprzedawca przeczyta Twoją wiadomość i przyśle nową ofertę. Do tego czasu nie można jej zaakceptować.',
+    'account.quoteRequest.change.confirm': 'Wyślij prośbę',
+    'account.quoteRequest.change.pending': 'Wysyłanie…',
+    'account.quoteRequest.change.commentMissing': 'Napisz, co należy zmienić.',
+    'account.quoteRequest.change.rateLimited': 'Zbyt wiele prób. Odczekaj minutę i spróbuj ponownie.',
+    'account.quoteRequest.change.failed': 'Nie udało się wysłać prośby. Spróbuj ponownie.',
 
     'account.shoppingLists.heading': 'Listy zakupów',
     'account.shoppingLists.intro':
@@ -2193,6 +2251,15 @@ export const account = defineMessages({
     'account.quoteRequest.error.VERSION_CONFLICT':
       'To zapytanie ofertowe zostało w międzyczasie zmienione. Odśwież stronę i spróbuj ponownie.',
     'account.quoteRequest.error.FAILED': 'Coś poszło nie tak z tym zapytaniem ofertowym. Spróbuj ponownie.',
+    'account.quoteRequest.error.RFQ_BEING_CHANGED':
+      'Poproszono o zmianę tej oferty, więc nie można jej teraz zaakceptować. Sprzedawca przygotowuje odpowiedź.',
+    'account.quoteRequest.error.RFQ_CHANGE_ALREADY_REQUESTED':
+      'O zmianę tej oferty już poproszono, być może zrobiła to inna osoba z Twojej firmy. Sprzedawca przygotowuje odpowiedź.',
+    'account.quoteRequest.error.RFQ_NO_OFFER_TO_CHANGE': 'Żadna oferta nie czeka na Twoją odpowiedź, więc nie ma czego zmieniać.',
+    'account.quoteRequest.error.RFQ_DECLINE_REASON_REQUIRED':
+      'Teraz trzeba podać powód. Odświeżyliśmy listę: wybierz powód i potwierdź ponownie.',
+    'account.quoteRequest.error.RFQ_DECLINE_REASON_UNAVAILABLE':
+      'Wybrany powód nie jest już dostępny. Odświeżyliśmy listę: sprawdź ją i potwierdź ponownie.',
     'account.quoteRequest.error.RFQ_CHANNEL_MISMATCH':
       'Ta oferta została przygotowana dla kanału sprzedaży, który nie ma sklepu internetowego, w którym można ją zamówić. Poproś opiekuna handlowego o złożenie zamówienia.',
     'account.quoteRequest.error.RFQ_CHANNEL_MISMATCH.named':

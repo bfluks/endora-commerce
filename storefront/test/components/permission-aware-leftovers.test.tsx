@@ -144,6 +144,9 @@ describe('quote-request detail — "place order" needs `carts.create`', () => {
         locale="en-US"
         acceptAction={async () => undefined}
         rejectAction={async () => undefined}
+        requestChangeAction={async () => undefined}
+        declineReasons={[]}
+        loadDeclineReasons={async () => []}
         convertAction={async () => undefined}
         resubmitAction={async () => undefined}
         {...(canConvert === undefined ? {} : { canConvert })}
@@ -181,6 +184,9 @@ describe('quote-request detail — "resubmit" needs `quote_requests.create` (FR-
         locale="en-US"
         acceptAction={async () => undefined}
         rejectAction={async () => undefined}
+        requestChangeAction={async () => undefined}
+        declineReasons={[]}
+        loadDeclineReasons={async () => []}
         convertAction={async () => undefined}
         resubmitAction={async () => undefined}
         {...(canResubmit === undefined ? {} : { canResubmit })}
