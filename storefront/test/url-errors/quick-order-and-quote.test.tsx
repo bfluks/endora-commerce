@@ -131,6 +131,8 @@ vi.mock('../../lib/api/rfq', async () => {
     },
     acceptRevision: refuse,
     rejectRevision: refuse,
+    requestRfqChange: refuse,
+    listDeclineReasons: async () => [],
     convertRfqToOrder: refuse,
     resubmitRfq: refuse,
   };
@@ -324,12 +326,53 @@ describe('quote request — the actions redirect with a code', () => {
 
   it.each([
     ['acceptAction', 'ACCEPT_FAILED'],
-    ['rejectAction', 'REJECT_FAILED'],
     ['convertAction', 'CONVERT_FAILED'],
     ['resubmitAction', 'RESUBMIT_FAILED'],
   ])('%s carries %s for a refusal it cannot name', async (name, code) => {
     failure = new StorefrontApiError(500, 'INTERNAL', 'Database exploded.');
     expect(await run(name)).toBe(`/quote-requests/${rfq.id}?error=${code}`);
+  });
+
+  /**
+   * `specs/225-quote-decline-reasons/` — the decline and the change request run in a window: a code
+   * the page names still travels, while a refusal it cannot name is answered to the window, which
+   * keeps what was typed. Neither carries the API's sentence.
+   */
+  describe('from the answer windows (225)', () => {
+    const windowAction = async (name: string) => {
+      const action = actionsOf(await quoteTree()).get(name);
+      if (!action) throw new Error(`the quote page hands no ${name}`);
+      return action as (input: Record<string, unknown>) => Promise<unknown>;
+    };
+    const input = { rfqId: rfq.id, expectedRevisionNumber: 2, comment: 'Too dear' };
+
+    it.each([
+      ['rejectQuoteAction', 'VERSION_CONFLICT'],
+      ['rejectQuoteAction', 'RFQ_SUPERSEDED'],
+      ['requestQuoteChangeAction', 'RFQ_CHANGE_ALREADY_REQUESTED'],
+      ['requestQuoteChangeAction', 'RFQ_NO_OFFER_TO_CHANGE'],
+    ])('%s carries %s', async (name, code) => {
+      failure = new StorefrontApiError(409, code, 'Sentence from the API.');
+      const action = await windowAction(name);
+      expect(await redirectOf(() => action(input))).toBe(`/quote-requests/${rfq.id}?error=${code}`);
+    });
+
+    it.each([
+      ['rejectQuoteAction', 'RFQ_DECLINE_REASON_REQUIRED', 'reasonRequired'],
+      ['rejectQuoteAction', 'RFQ_DECLINE_REASON_UNAVAILABLE', 'reasonUnavailable'],
+      ['rejectQuoteAction', 'INTERNAL', 'failed'],
+      ['requestQuoteChangeAction', 'RATE_LIMITED', 'rateLimited'],
+      ['requestQuoteChangeAction', 'INTERNAL', 'failed'],
+    ])('%s answers %s to the window as %s, without a redirect', async (name, code, refusal) => {
+      failure = new StorefrontApiError(code === 'INTERNAL' ? 500 : 422, code, 'Database exploded.');
+      const action = await windowAction(name);
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        expect(await action(input)).toEqual({ refusal });
+      } finally {
+        error.mockRestore();
+      }
+    });
   });
 });
 
