@@ -2090,7 +2090,7 @@ export const account = defineMessages({
     'account.quoteRequest.event.superseded': 'Zastąpiona nowszą ofertą',
     'account.quoteRequest.event.variantCompleted': 'Sprzedawca ustalił wariant pozycji',
     'account.quoteRequest.line.needsVariant': 'Sprzedawca musi ustalić wariant',
-    'account.quoteRequest.event.changeRequested': 'Poproszono o zmianę',
+    'account.quoteRequest.event.changeRequested': 'Wysłano prośbę o zmianę oferty',
     'account.quoteRequest.event.createdBasedOn': 'Na podstawie wcześniejszej oferty',
     'account.quoteRequest.basedOn': 'Na podstawie oferty',
     'account.quoteRequest.newerQuote': 'Nowsza oferta',

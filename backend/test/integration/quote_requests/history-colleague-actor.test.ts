@@ -122,4 +122,28 @@ describe('146 — History attributes a colleague\'s decision to the user who mad
     expect(decision[0]?.actor).toMatchObject({ kind: 'customer', customerAccountId: bId, email: B_EMAIL });
     expect(decision[0]?.reason).toBe('Too expensive for Q4');
   });
+
+  it('B asks for a change to A\'s offer: the entry names B, and A cannot accept meanwhile (225, FR-030)', async () => {
+    const { id, revision } = await offered();
+    const asked = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/quote-requests/${id}/request-change`,
+      cookies: B,
+      payload: { expectedRevisionNumber: revision, comment: 'Two deliveries, please' },
+    });
+    expect(asked.statusCode, asked.body).toBe(200);
+    const entries = (await history(id)).filter((e) => e.kind === 'change_requested');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.actor).toMatchObject({ kind: 'customer', customerAccountId: bId, email: B_EMAIL });
+    expect(entries[0]?.note).toBe('Two deliveries, please');
+
+    const refused = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/quote-requests/${id}/accept-revision`,
+      cookies: A,
+      payload: { expectedRevisionNumber: revision },
+    });
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect((refused.json() as { error: { code: string } }).error.code).toBe('RFQ_BEING_CHANGED');
+  });
 });
