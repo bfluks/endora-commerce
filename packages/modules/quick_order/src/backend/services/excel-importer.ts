@@ -1,5 +1,7 @@
 import exceljs from 'exceljs';
-import { rowsFromTable, type ParseOutcome } from './import-rows.js';
+import { QUICK_ORDER_IMPORT_MAX_COLUMNS } from '@endora-commerce/contracts';
+import { assertWorkbookWithinLimits } from './import-limits.js';
+import { rowsFromTable, type ParseOutcome, type TableRow } from './import-rows.js';
 
 /**
  * Parse an `.xlsx` workbook into the shared `NormalizedRow[]` (feature 039,
@@ -8,8 +10,14 @@ import { rowsFromTable, type ParseOutcome } from './import-rows.js';
  *
  * The dependency on `exceljs` is isolated to this adapter — the rest of the
  * import pipeline only ever sees normalized rows.
+ *
+ * `exceljs` reads the whole workbook at once, so the workbook is measured
+ * first (`import-limits.ts`): one that expands past the limit, or whose sheet
+ * holds more rows than the import ceiling, is refused before it is parsed. A
+ * row is read no further right than {@link QUICK_ORDER_IMPORT_MAX_COLUMNS}.
  */
 export async function parseXlsxRows(content: Buffer): Promise<ParseOutcome> {
+  assertWorkbookWithinLimits(content);
   const workbook = new exceljs.Workbook();
   // Hand exceljs a plain ArrayBuffer slice: @types/node now types Buffer as
   // the generic `Buffer<ArrayBufferLike>`, which is not assignable to the
@@ -29,22 +37,18 @@ export async function parseXlsxRows(content: Buffer): Promise<ParseOutcome> {
     return typeof text === 'string' ? text.trim() : String(cell.value ?? '').trim();
   };
 
-  let header: string[] = [];
   let headerColumnCount = 0;
-  const dataRows: Array<{ rowNumber: number; raw: string; cells: string[] }> = [];
+  const rows: TableRow[] = [];
 
   worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-    if (rowNumber === 1) {
-      headerColumnCount = row.cellCount;
-      header = Array.from({ length: headerColumnCount }, (_, i) => cellText(row.getCell(i + 1)));
-      return;
-    }
-    const columnCount = Math.max(headerColumnCount, row.cellCount);
+    if (rows.length === 0) headerColumnCount = Math.min(row.cellCount, QUICK_ORDER_IMPORT_MAX_COLUMNS);
+    const columnCount = Math.min(Math.max(headerColumnCount, row.cellCount), QUICK_ORDER_IMPORT_MAX_COLUMNS);
     const cells = Array.from({ length: columnCount }, (_, i) => cellText(row.getCell(i + 1)));
     if (cells.every((c) => c.length === 0)) return;
-    dataRows.push({ rowNumber, raw: cells.join(','), cells });
+    rows.push({ rowNumber, raw: cells.join(','), cells });
   });
 
-  if (header.length === 0) return { headerOk: false, rows: [] };
-  return rowsFromTable(header, dataRows);
+  const [headerRow, ...dataRows] = rows;
+  if (headerRow === undefined) return { headerOk: false, rows: [] };
+  return rowsFromTable(headerRow, dataRows);
 }

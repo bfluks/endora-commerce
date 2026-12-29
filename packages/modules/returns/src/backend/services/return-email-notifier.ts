@@ -1,9 +1,13 @@
 import type { EmailMailerPort, TransactionalEmailSender } from '@endora-commerce/contracts';
 import { rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 import type { ReturnCase } from '../entities/return-case.entity.js';
-import type { ReturnNotifier } from './return-authorization-service.js';
+import type { ReturnNotifier } from './return-transition-service.js';
 import { buildReturnAuthorizedEmail } from '../email-templates/return-authorized.js';
 import { buildReturnRejectedEmail } from '../email-templates/return-rejected.js';
+import { goodsNotExpected } from '../domain/reimbursement-deadline.js';
+import { caseReference } from '../domain/case-reference.js';
+import type { CaseLanguageResolver } from './notification-context.js';
+import { customerMessageFor, type AccountMessageCode } from './notifications/customer-message.js';
 
 /** Resolves a customer account's email address (injected to avoid importing
  *  the customer_accounts module's internals into returns). */
@@ -51,8 +55,22 @@ export type ReturnEmailLog = (message: string, context: Record<string, unknown>)
 /** Feature 047 — optional transactional-email wiring (admin-editable templates). */
 export interface ReturnNotifierEmailOptions {
   getTransactionalEmailSender?: () => TransactionalEmailSender | undefined;
-  resolveLanguage?: (salesChannelId: string) => Promise<string>;
+  resolveLanguage?: CaseLanguageResolver;
   log?: ReturnEmailLog;
+  /**
+   * `specs/181-guest-complaints/` FR-044 — a guest case's current tracking link on the
+   * case's channel, `<storefront>/returns/track/<token>`, re-derived at send time; `''` without a base.
+   */
+  guestTrackingUrl?: (rc: { id: string; salesChannelId: string }, trackingVersion: number, language: string) => Promise<string>;
+}
+
+/** Where one of the two e-mails goes: the account's address, or a guest's (181 research R-7). */
+type Recipient = { readonly to: string; readonly guest: null } | { readonly to: string; readonly guest: { code: string; trackingUrl: string } };
+
+/** What the templates tell a return from a complaint by (#3347): "yes" or empty, as `offPlatform` is. */
+function kindVariables(rc: ReturnCase): { isReturn: string; isComplaint: string } {
+  const complaint = rc.kind === 'complaint';
+  return { isReturn: complaint ? '' : 'yes', isComplaint: complaint ? 'yes' : '' };
 }
 
 /**
@@ -83,10 +101,10 @@ export class ReturnEmailNotifier implements ReturnNotifier {
     this.log = emailOptions.log ?? ((message, context): void => console.warn(message, context));
   }
 
-  private async language(salesChannelId: string): Promise<string> {
+  private async language(rc: ReturnCase): Promise<string> {
     if (!this.emailOptions.resolveLanguage) return 'en-US';
     try {
-      return await this.emailOptions.resolveLanguage(salesChannelId);
+      return await this.emailOptions.resolveLanguage(rc);
     } catch {
       return 'en-US';
     }
@@ -95,26 +113,42 @@ export class ReturnEmailNotifier implements ReturnNotifier {
   async authorized(rc: ReturnCase): Promise<ReturnEmailResult> {
     const kind = 'return_authorized';
     if (!rc.rmaNumber) return this.notSent(rc, kind, 'no_rma');
-    const to = await this.resolveCustomerEmail(rc.customerAccountId);
-    if (!to) return this.notSent(rc, kind, 'no_recipient');
+    const recipient = await this.recipientOf(rc, kind);
+    if (!recipient) return this.notSent(rc, kind, 'no_recipient');
+    const { to } = recipient;
     const rmaNumber = rc.rmaNumber;
     const sender = this.emailOptions.getTransactionalEmailSender?.();
     try {
+      if (recipient.guest) {
+        // A guest has only the template sender: the legacy builder links an account.
+        if (!sender) return this.notSent(rc, recipient.guest.code, 'no_transport');
+        return await this.sendGuest(sender, rc, recipient.guest.code, to, `${recipient.guest.code}:${rc.id}:${rmaNumber}`, {
+          caseReference: caseReference(rc),
+          rmaNumber,
+          trackingUrl: recipient.guest.trackingUrl,
+        });
+      }
       if (sender) {
         const outcome = await sender.send({
           code: kind,
           salesChannelId: rc.salesChannelId,
-          language: await this.language(rc.salesChannelId),
+          language: await this.language(rc),
           to,
           messageId: `${kind}:${rc.id}`,
-          variables: { rmaNumber, returnCaseId: rc.id },
+          variables: {
+            rmaNumber,
+            returnCaseId: rc.id,
+            ...kindVariables(rc),
+            goodsExpected: goodsNotExpected(rc) ? '' : 'yes',
+            goodsNotExpected: goodsNotExpected(rc) ? 'yes' : '',
+          },
           meta: { returnCaseId: rc.id, kind },
         });
         if (outcome.status !== 'sent') return this.notSent(rc, kind, outcome.status);
         return { sent: true };
       }
       const outcome = await this.mailer.send(
-        buildReturnAuthorizedEmail({ to, rmaNumber, returnCaseId: rc.id }),
+        buildReturnAuthorizedEmail({ to, rmaNumber, returnCaseId: rc.id, kind: rc.kind, goodsNotExpected: goodsNotExpected(rc) }),
       );
       if (outcome.status !== 'sent') return this.notSent(rc, kind, outcome.status);
       return { sent: true };
@@ -125,32 +159,80 @@ export class ReturnEmailNotifier implements ReturnNotifier {
 
   async rejected(rc: ReturnCase): Promise<ReturnEmailResult> {
     const kind = 'return_rejected';
-    const to = await this.resolveCustomerEmail(rc.customerAccountId);
-    if (!to) return this.notSent(rc, kind, 'no_recipient');
+    const recipient = await this.recipientOf(rc, kind);
+    if (!recipient) return this.notSent(rc, kind, 'no_recipient');
+    const { to } = recipient;
     const reason = rc.rejectionReason ?? '';
     const sender = this.emailOptions.getTransactionalEmailSender?.();
     try {
+      if (recipient.guest) {
+        if (!sender) return this.notSent(rc, recipient.guest.code, 'no_transport');
+        return await this.sendGuest(sender, rc, recipient.guest.code, to, `${recipient.guest.code}:${rc.id}`, {
+          caseReference: caseReference(rc),
+          rejectionReason: reason,
+          trackingUrl: recipient.guest.trackingUrl,
+        });
+      }
       if (sender) {
         const outcome = await sender.send({
           code: kind,
           salesChannelId: rc.salesChannelId,
-          language: await this.language(rc.salesChannelId),
+          language: await this.language(rc),
           to,
           messageId: `${kind}:${rc.id}`,
-          variables: { reason, returnCaseId: rc.id },
+          variables: { reason, returnCaseId: rc.id, ...kindVariables(rc) },
           meta: { returnCaseId: rc.id, kind },
         });
         if (outcome.status !== 'sent') return this.notSent(rc, kind, outcome.status);
         return { sent: true };
       }
       const outcome = await this.mailer.send(
-        buildReturnRejectedEmail({ to, reason, returnCaseId: rc.id }),
+        buildReturnRejectedEmail({ to, reason, returnCaseId: rc.id, kind: rc.kind }),
       );
       if (outcome.status !== 'sent') return this.notSent(rc, kind, outcome.status);
       return { sent: true };
     } catch (error) {
       return this.contained(rc, kind, error);
     }
+  }
+
+  /**
+   * Who receives `kind` about `rc` — `customerMessageFor`'s decision (181 research R-7):
+   * the account's address, or a guest case's verified address with its tracking link.
+   * `null`: nobody (no account address, an erased guest case, no link to give).
+   */
+  private async recipientOf(rc: ReturnCase, kind: AccountMessageCode): Promise<Recipient | null> {
+    const message = customerMessageFor(rc, kind);
+    if (message === null) return null;
+    if (message.audience === 'customer') {
+      const to = await this.resolveCustomerEmail(message.customerAccountId);
+      return to ? { to, guest: null } : null;
+    }
+    const trackingUrl =
+      rc.trackingVersion != null ? ((await this.emailOptions.guestTrackingUrl?.(rc, rc.trackingVersion, await this.language(rc))) ?? '') : '';
+    if (trackingUrl === '') return null;
+    return { to: message.to, guest: { code: message.code, trackingUrl } };
+  }
+
+  private async sendGuest(
+    sender: TransactionalEmailSender,
+    rc: ReturnCase,
+    code: string,
+    to: string,
+    messageId: string,
+    variables: Record<string, string>,
+  ): Promise<ReturnEmailResult> {
+    const outcome = await sender.send({
+      code,
+      salesChannelId: rc.salesChannelId,
+      language: await this.language(rc),
+      to,
+      messageId,
+      variables,
+      meta: { returnCaseId: rc.id, kind: code },
+    });
+    if (outcome.status !== 'sent') return this.notSent(rc, code, outcome.status);
+    return { sent: true };
   }
 
   /**

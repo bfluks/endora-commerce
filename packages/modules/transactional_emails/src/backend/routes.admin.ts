@@ -2,11 +2,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   createEmailBlockRequestSchema,
   createEmailTemplateRequestSchema,
+  emailEmbedPreviewQuerySchema,
   emailScopeQuerySchema,
   patchEmailBlockRequestSchema,
   patchEmailTemplateRequestSchema,
   previewEmailRequestSchema,
   putEmailBrandingRequestSchema,
+  resetEmailBrandingQuerySchema,
   putEmailBlockContentRequestSchema,
   putEmailContentQuerySchema,
   putEmailContentRequestSchema,
@@ -112,6 +114,12 @@ export async function registerTransactionalEmailsAdminRoutes(
     return reply.code(204).send();
   });
 
+  // Issue #3776 — every block and template as a send would draw it, for the editor's preview.
+  app.get(`${base}/embeds`, { preHandler: requireAdmin(READ) }, async (request) => {
+    const q = emailEmbedPreviewQuerySchema.parse(request.query);
+    return { data: await service.previewEmbeds(q) };
+  });
+
   // --- Branding (read + write) -------------------------------------------
   app.get(`${base}/branding`, { preHandler: requireAdmin(READ) }, async (request) => {
     const q = emailScopeQuerySchema.parse(request.query);
@@ -125,16 +133,27 @@ export async function registerTransactionalEmailsAdminRoutes(
     });
     return { data };
   });
+  // Issue #1588 — a sales channel goes back to the all-channels value.
+  app.delete(`${base}/branding`, { preHandler: requireAdmin(WRITE) }, async (request) => {
+    const q = resetEmailBrandingQuerySchema.parse(request.query);
+    const data = await branding.reset(q.salesChannelId, q.fields, {
+      actorAdminUserId: resolveAdminUserId(request),
+    });
+    return { data };
+  });
 
   // --- Email definitions --------------------------------------------------
-  app.get(base, { preHandler: requireAdmin(READ) }, async () => ({
-    data: { items: await service.list() },
+  // Issue #1809 — the e-mails are named in the language the response is read in.
+  app.get(base, { preHandler: requireAdmin(READ) }, async (request) => ({
+    data: { items: await service.list(await request.responseLanguage()) },
   }));
 
   app.get(`${base}/:code`, { preHandler: requireAdmin(READ) }, async (request) => {
     const { code } = request.params as { code: string };
     const q = transactionalEmailDetailQuerySchema.parse(request.query);
-    return { data: await service.getDetail(code, q.salesChannelId ?? null, q.language) };
+    return {
+      data: await service.getDetail(code, q.salesChannelId ?? null, q.language, await request.responseLanguage()),
+    };
   });
 
   app.put(`${base}/:code/content`, { preHandler: requireAdmin(WRITE) }, async (request) => {
@@ -145,7 +164,6 @@ export async function registerTransactionalEmailsAdminRoutes(
       code,
       { salesChannelId: q.salesChannelId ?? null, language: q.language },
       { subject: body.subject, content: body.content as PuckDataTree, ...(body.expectedVersion !== undefined ? { expectedVersion: body.expectedVersion } : {}) },
-      { adminUserId: resolveAdminUserId(request) },
     );
     return { data };
   });
@@ -153,11 +171,7 @@ export async function registerTransactionalEmailsAdminRoutes(
   app.delete(`${base}/:code/content`, { preHandler: requireAdmin(WRITE) }, async (request) => {
     const { code } = request.params as { code: string };
     const q = putEmailContentQuerySchema.parse(request.query);
-    const data = await service.resetContent(
-      code,
-      { salesChannelId: q.salesChannelId ?? null, language: q.language },
-      { adminUserId: resolveAdminUserId(request) },
-    );
+    const data = await service.resetContent(code, { salesChannelId: q.salesChannelId ?? null, language: q.language });
     return { data };
   });
 
@@ -178,7 +192,7 @@ export async function registerTransactionalEmailsAdminRoutes(
     const result = await commandBus.run(
       makeSetTransactionalEmailActiveCommand({ code, active: body.active }, defaults),
     );
-    return { data: await service.summary(result.code) };
+    return { data: await service.summary(result.code, await request.responseLanguage()) };
   });
 
   app.post(`${base}/:code/preview`, { preHandler: requireAdmin(READ) }, async (request) => {

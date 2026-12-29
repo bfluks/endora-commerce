@@ -9,6 +9,7 @@ import type {
 } from '@endora-commerce/contracts';
 import { StockAllocation } from '../entities/stock-allocation.entity.js';
 import { StockLevel } from '../entities/stock-level.entity.js';
+import { countedRows, perVariantProducts, productStockMode } from './stock-scope.js';
 import {
   DEFAULT_WAREHOUSE_CODE,
   DEFAULT_WAREHOUSE_ID,
@@ -39,11 +40,16 @@ export class InventoryStockReadService implements InventoryStockReadPort {
     options?: { warehouseId?: string },
   ): Promise<StockLevelRecord[]> {
     if (productIds.length === 0) return [];
-    const rows = await this.emFactory().find(StockLevel, {
+    const em = this.emFactory();
+    const rows = await em.find(StockLevel, {
       productId: { $in: [...productIds] },
       ...(options?.warehouseId ? { warehouseId: options.warehouseId } : {}),
     });
-    return rows.map(toStockLevelRecord);
+    const perVariant = await perVariantProducts(em, productIds);
+    return rows.map((row) => ({
+      ...toStockLevelRecord(row),
+      counted: !row.retiredAt && Boolean(row.variantId) === perVariant.has(row.productId),
+    }));
   }
 
   /**
@@ -177,22 +183,60 @@ export class InventoryStockReadService implements InventoryStockReadPort {
     );
     if (warehouses.length === 0) return [];
 
+    // Issue #3558 — the row the variant draws on. While the variants share the product's stock,
+    // whatever is reserved on any row of the product is taken off its quantity, as at placement.
+    const shared = (await productStockMode(em, input.productId)) === 'shared';
+    const stockVariantId = shared ? null : (input.variantId ?? null);
     const stock = await em.find(StockLevel, {
       productId: input.productId,
-      variantId: input.variantId ?? null,
+      ...(shared ? {} : { variantId: stockVariantId }),
       warehouseId: { $in: warehouses.map((w) => w.id) },
     });
-    const byWarehouse = new Map(stock.map((s) => [s.warehouseId, s]));
+    const byWarehouse = new Map<string, number>();
+    for (const row of stock) {
+      const onHand = (row.variantId ?? null) === stockVariantId ? row.onHand : 0;
+      byWarehouse.set(row.warehouseId, (byWarehouse.get(row.warehouseId) ?? 0) + onHand - row.reserved);
+    }
 
     return warehouses.map((warehouse) => {
-      const level = byWarehouse.get(warehouse.id);
       return {
         warehouseId: warehouse.id,
         warehouseCode: warehouse.code,
-        available: level ? level.onHand - level.reserved : 0,
+        available: byWarehouse.get(warehouse.id) ?? 0,
         isDefault: defaultIds.has(warehouse.id),
       };
     });
+  }
+
+  /**
+   * Issue #1624 — the Inventory list's low / out definitions
+   * (`StockLevelService.listRoster`) as a correlated predicate for `catalog`'s
+   * products list. Correlated on `stock_levels`' leading `product_id` index
+   * column, so it is one index probe per candidate row, inside the caller's
+   * statement — nothing is loaded into the process.
+   */
+  stockStatePredicate(
+    state: 'low' | 'out',
+    columns: { productId: string; manageStock: string; lowStockThreshold: string },
+  ): { sql: string; params: string[] } {
+    const productId = quotedColumn(columns.productId);
+    const manageStock = quotedColumn(columns.manageStock);
+    const threshold = quotedColumn(columns.lowStockThreshold);
+    // `count(*) > 0`: an aggregate without `group by` answers one row even over
+    // no rows, and a product with no stock row is neither low nor out.
+    const stocked = `select 1 from stock_levels sl where sl.product_id = ${productId} and ${countedRows('sl')} having count(*) > 0`;
+    if (state === 'out') {
+      return {
+        sql: `(${manageStock} is not false and exists (${stocked} and coalesce(sum(sl.on_hand), 0) <= 0))`,
+        params: [],
+      };
+    }
+    return {
+      sql:
+        `(${manageStock} is not false and ${threshold} is not null and exists (${stocked} ` +
+        `and sum(sl.on_hand) > 0 and sum(sl.on_hand) <= ${threshold}))`,
+      params: [],
+    };
   }
 }
 
@@ -237,4 +281,16 @@ export function toWarehouseChannelAssignmentRecord(
     sortOrder: assignment.sortOrder,
     createdAt: assignment.createdAt,
   };
+}
+
+/**
+ * A caller's column reference, accepted only as one or two double-quoted
+ * lower-case identifiers (`"id"`, `"products"."id"`), so the predicate above can
+ * splice it without a request value ever reaching the SQL.
+ */
+export function quotedColumn(ref: string): string {
+  if (!/^"[a-z_][a-z0-9_]*"(\."[a-z_][a-z0-9_]*")?$/.test(ref)) {
+    throw new Error(`inventoryStockReadPort: "${ref}" is not a quoted column reference.`);
+  }
+  return ref;
 }

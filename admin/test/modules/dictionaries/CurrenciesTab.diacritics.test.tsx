@@ -43,8 +43,6 @@ const bundle = passthroughBundle('dictionaries', [
   'currencies.searchPlaceholder',
   'currencies.addCurrency',
   'currencies.decimalPlaces',
-  'action.moveUp',
-  'action.moveDown',
 ]);
 
 function currency(overrides: Pick<DictionaryCurrency, 'code' | 'label' | 'symbol'>): DictionaryCurrency {
@@ -86,7 +84,7 @@ async function renderTab(): Promise<void> {
   listCurrencies.mockResolvedValue({ data: ROWS });
   listLanguages.mockResolvedValue({ data: [] });
   listTranslations.mockResolvedValue({ data: [] });
-  renderWithI18n(<CurrenciesTab />, bundle);
+  renderWithI18n(<CurrenciesTab canWrite />, bundle);
   await waitFor(() => expect(visibleCodes()).toEqual(['PLN', 'CHF', 'DKK']));
 }
 

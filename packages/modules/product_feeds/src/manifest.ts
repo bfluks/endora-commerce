@@ -2,7 +2,9 @@ import {
   defineModuleManifest,
   defineModuleSettingsManifest,
   PRODUCT_FEED_SETTING_CODES,
+  type ModuleCliCommand,
 } from '@endora-commerce/contracts';
+import type { ModuleContext } from '@endora-commerce/platform/kernel';
 
 /**
  * Product Feed module — feature 067.
@@ -264,6 +266,76 @@ export const manifest = defineModuleManifest({
   activation: { settingCode: PRODUCT_FEED_SETTING_CODES.ACTIVATION, default: true },
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },
+  /**
+   * `specs/202-product-visibility-rules/` D27 (FR-087; threat model TM-22) — an administrator
+   * whose product visibility is restricted may not create, duplicate or download a product feed,
+   * rotate its token or save its delivery settings. Non-binding: `product_visibility_rules` is
+   * deactivatable and off by default, and `product_feeds` must not become undeactivatable with it
+   * or require it.
+   */
+  nonBindingDependencies: [
+    {
+      moduleId: 'product_visibility_rules',
+      name: 'adminProductVisibilityPort',
+      kind: 'degrades-without',
+      whenAbsent:
+        'Product feeds are created, duplicated, rotated, downloaded and delivered as today; no administrator is refused for their product visibility',
+      reason:
+        'Spec 202 (FR-087): a feed file holds every product of its selection with prices, whatever the ' +
+        'administrator may see, so feed create, duplicate, token rotate, both file downloads and the delivery ' +
+        'target update refuse an administrator whose role is mapped to a visibility category or fail-closed. ' +
+        'Presence is probed in front of the port (`index.ts`, the shared `createDegradingAdminProductVisibility` ' +
+        'shell); absent reads as the system scope, so nobody is refused, and a call made while present is never caught.',
+    },
+  ],
+  /**
+   * Issue #631 (#86) — the feed form's three state refusals, which were `400
+   * VALIDATION_FAILED` with an English `field: message` literal the envelope
+   * never replaces. They are this module's first declared codes: the five older
+   * `PRODUCT_FEED_*` codes stay with `catalog`, where the deleted prefix chain
+   * routed them, and this module raises them with no sentence. Those three
+   * carry no tokens: each is one refusal, and its values travel as scalar
+   * `details`.
+   */
+  errorCodes: [
+    { code: 'PRODUCT_FEED_CURRENCY_NOT_OFFERED' },
+    { code: 'PRODUCT_FEED_LANGUAGE_INACTIVE' },
+    { code: 'PRODUCT_FEED_SLUG_TAKEN' },
+    { code: 'PRODUCT_FEED_TAXONOMY_SCHEDULE_INVALID' },
+    /**
+     * Issue #3271 — a feed schedule that can never run. Every raise carries the
+     * problem as its token (`CronExpressionProblemCode`), so the sentence names
+     * the field that is wrong.
+     */
+    {
+      code: 'PRODUCT_FEED_SCHEDULE_INVALID',
+      tokens: [
+        'invalid_cron_expression',
+        'minute_out_of_range',
+        'hour_out_of_range',
+        'day_of_month_out_of_range',
+        'month_out_of_range',
+        'weekday_out_of_range',
+        'minute_step_below_one',
+        'hour_step_below_one',
+        'day_of_month_step_below_one',
+        'month_step_below_one',
+        'weekday_step_below_one',
+        'minute_range_reversed',
+        'hour_range_reversed',
+        'day_of_month_range_reversed',
+        'month_range_reversed',
+        'weekday_range_reversed',
+        // Issue #2950 — BullMQ 6's cron-parser 5 refuses a value named twice.
+        'minute_value_repeated',
+        'hour_value_repeated',
+        'day_of_month_value_repeated',
+        'month_value_repeated',
+        'weekday_value_repeated',
+        'date_never_occurs',
+      ],
+    },
+  ],
   permissions: [
     {
       code: PRODUCT_FEEDS_READ_PERMISSION,
@@ -286,7 +358,8 @@ export const manifest = defineModuleManifest({
       icon: 'Rss',
       targetRoute: '/product-feeds',
       requiredPermission: PRODUCT_FEEDS_READ_PERMISSION,
-      keywords: ['feed', 'feed produktowy', 'google merchant', 'meta', 'katalog', 'xml', 'csv'],
+      keywords: ['feed', 'google merchant', 'meta', 'xml', 'csv'],
+      keywordsKey: 'actions.openProductFeeds.keywords',
       weight: 250,
     },
     {
@@ -296,7 +369,8 @@ export const manifest = defineModuleManifest({
       icon: 'PlusCircle',
       targetRoute: '/product-feeds/new',
       requiredPermission: PRODUCT_FEEDS_WRITE_PERMISSION,
-      keywords: ['feed', 'nowy feed', 'feed produktowy', 'google merchant', 'meta'],
+      keywords: ['feed', 'google merchant', 'meta'],
+      keywordsKey: 'actions.createProductFeed.keywords',
       weight: 251,
     },
     {
@@ -306,7 +380,8 @@ export const manifest = defineModuleManifest({
       icon: 'FileText',
       targetRoute: '/product-feeds/templates',
       requiredPermission: PRODUCT_FEEDS_READ_PERMISSION,
-      keywords: ['szablon feedu', 'template', 'feed', 'xml', 'csv', 'pola'],
+      keywords: ['template', 'feed', 'xml', 'csv'],
+      keywordsKey: 'actions.openFeedTemplates.keywords',
       weight: 252,
     },
     {
@@ -318,7 +393,8 @@ export const manifest = defineModuleManifest({
       icon: 'Upload',
       targetRoute: '/product-feeds/templates/import',
       requiredPermission: PRODUCT_FEEDS_WRITE_PERMISSION,
-      keywords: ['import', 'szablon feedu', 'template', 'wczytaj', 'json'],
+      keywords: ['import', 'template', 'json'],
+      keywordsKey: 'actions.importFeedTemplate.keywords',
       weight: 253,
     },
     {
@@ -333,7 +409,8 @@ export const manifest = defineModuleManifest({
       // mapping needs the write one, and the palette row is the way in rather
       // than the save (issue #232).
       requiredPermission: PRODUCT_FEEDS_READ_PERMISSION,
-      keywords: ['taksonomia', 'mapowanie kategorii', 'kategorie', 'google merchant', 'meta'],
+      keywords: ['google merchant', 'meta'],
+      keywordsKey: 'actions.openFeedCategoryMapping.keywords',
       weight: 254,
     },
     {
@@ -346,15 +423,29 @@ export const manifest = defineModuleManifest({
       icon: 'Download',
       targetRoute: '/product-feeds/taxonomy-revisions',
       requiredPermission: PRODUCT_FEEDS_READ_PERMISSION,
-      keywords: [
-        'aktualizacja taksonomii',
-        'nowa wersja',
-        'wersja taksonomii',
-        'pobieranie taksonomii',
-        'taxonomy update',
-        'revision',
-      ],
+      keywords: ['taxonomy update', 'revision'],
+      keywordsKey: 'actions.openFeedTaxonomyRevisions.keywords',
       weight: 255,
     },
   ],
 });
+
+/**
+ * The former name of `settings reencrypt-secrets`, kept for one release (issue #3721).
+ */
+export const cliCommands: ReadonlyArray<ModuleCliCommand<ModuleContext>> = [
+  {
+    name: 'reencrypt-secrets',
+    summary: 'The former name of `settings reencrypt-secrets`, which covers the feed tokens too.',
+    help: `usage: product_feeds reencrypt-secrets [--dry-run] [--batch-size=<n>]
+
+Runs \`settings reencrypt-secrets\` with the same arguments. That command re-encrypts every value
+stored under SETTINGS_SECRET_ENCRYPTION_KEY, the feed tokens among them. Use it instead:
+this one will be removed in the next release.
+
+  --dry-run         count what would be re-encrypted and write nothing
+  --batch-size=<n>  rows per batch (default 500)`,
+    run: async (context) =>
+      (await import('./backend/cli/reencrypt-secrets.js')).reencryptSecrets(context),
+  },
+];

@@ -1,5 +1,6 @@
 import { apiGetAuthed, apiMutate } from './mutations';
 import type { RequestContext } from './client';
+import type { QuickOrderBuildResponse } from '@endora-commerce/contracts';
 
 /**
  * Quick-order bindings (feature 039). All endpoints require an authenticated
@@ -15,7 +16,9 @@ export type QuickOrderRejectionReason =
   | 'malformed_row'
   | 'variant_not_resolved'
   | 'variant_ambiguous'
-  | 'row_limit_exceeded';
+  | 'row_limit_exceeded'
+  /** Feature 155 — the product's total across the file is below its pieces minimum. */
+  | 'below_minimum';
 
 export interface RecognizedQuickOrderItem {
   line: number;
@@ -31,6 +34,12 @@ export interface RejectedQuickOrderItem {
   line: number;
   raw: string;
   reason: QuickOrderRejectionReason;
+  /** Feature 155 — on `below_minimum`: the product's pieces minimum. */
+  minimum?: number;
+  /** Feature 155 — on `below_minimum`: the file total the verdict used. */
+  productTotal?: number;
+  /** Issue #3410 — on `product_not_found`: more than one product has this SKU in a different letter case. */
+  ambiguousLetterCase?: boolean;
 }
 
 export interface QuickOrderImportSummary {
@@ -38,6 +47,8 @@ export interface QuickOrderImportSummary {
   rejectedCount: number;
   mergedCount: number;
   truncated: boolean;
+  /** Issue #3384 — the file has no usable `sku,quantity` header row. */
+  missingHeader?: boolean;
 }
 
 export interface QuickOrderImportResponse {
@@ -48,21 +59,22 @@ export interface QuickOrderImportResponse {
 
 export type QuickOrderTarget = 'cart' | 'quote_request';
 
-export interface QuickOrderBuildResponse {
-  target: QuickOrderTarget;
-  cartId?: string;
-  checkoutUrl?: string;
-  quoteRequestId?: string;
-  quoteRequestBusinessId?: string;
-}
+/**
+ * The build's response and one line of its report, from `@endora-commerce/contracts`
+ * (feature 194). Target `cart`: `addedCount` and `rejected` are always present, and every line not
+ * added is in `rejected`, keyed by its request `index`, with a `reason` to switch on.
+ */
+export type { QuickOrderBuildResponse, QuickOrderBuildReportLine } from '@endora-commerce/contracts';
 
 export interface QuickOrderSearchResult {
   productId: string;
   sku: string;
   name: string;
   slug: string;
-  status: 'draft' | 'active' | 'inactive';
+  status: 'active' | 'inactive';
   matchedOn?: Array<'sku' | 'name' | 'attribute'>;
+  /** Issue #3558 — its product page offers the variants; it cannot be added from the search. */
+  variantRequired?: boolean;
 }
 
 /** Import a pasted CSV blob. */
@@ -178,7 +190,14 @@ export async function upsertQuickOrderPreference(
 
 export interface QuickOrderOneClickEligibility {
   enabled: boolean;
-  reason?: 'setting_disabled' | 'missing_defaults' | 'ineligible_default' | null;
+  /** `@endora-commerce/contracts`' `quickOrderOneClickEligibilitySchema` — the member's role first. */
+  reason?:
+    | 'permission_required'
+    | 'cart_approval_required'
+    | 'setting_disabled'
+    | 'missing_defaults'
+    | 'ineligible_default'
+    | null;
 }
 
 export interface QuickOrderNextAction {
@@ -198,9 +217,12 @@ export async function getOneClickEligibility(
   // Required: one-click buy is switched on per sales channel, so the question
   // has to be asked for the channel the buyer is on — see `placeOneClickOrder`.
   ctx: RequestContext,
+  variantId?: string | null,
 ): Promise<QuickOrderOneClickEligibility> {
+  const query = new URLSearchParams({ productId });
+  if (variantId) query.set('variantId', variantId);
   return apiGetAuthed<QuickOrderOneClickEligibility>({
-    path: `/api/v1/quick-order/one-click/eligibility?productId=${encodeURIComponent(productId)}`,
+    path: `/api/v1/quick-order/one-click/eligibility?${query}`,
     sessionCookie,
     ctx,
   });

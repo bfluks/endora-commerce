@@ -10,8 +10,9 @@ import {
 import type {
   AdminActionView,
   GetAdminActionsResponse,
-  SupportedAdminLanguage,
+  TranslationLanguage,
 } from '@endora-commerce/contracts';
+import { useSurfaceFlagsKey } from '@endora-commerce/admin-kit/lib';
 import { getAdminActions } from './api.js';
 
 /**
@@ -37,7 +38,8 @@ export interface AdminActionsContextValue {
 const AdminActionsContext = createContext<AdminActionsContextValue | null>(null);
 
 export interface AdminActionsProviderProps {
-  language: SupportedAdminLanguage;
+  /** The admin language — any enabled translation language (spec 206). */
+  language: TranslationLanguage;
   /** Optional pre-supplied response; tests use this to skip the boot fetch. */
   initial?: GetAdminActionsResponse;
   children: ReactNode;
@@ -49,6 +51,9 @@ export function AdminActionsProvider(props: AdminActionsProviderProps): ReactNod
   const [isLoading, setIsLoading] = useState(initial == null);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
+  // `specs/209-quote-led-crm/` T057 — the server drops an action whose `whenSetting` does not
+  // hold, so a changed surface flag (a settings write re-reads presence) re-reads the list.
+  const surfaceFlagsKey = useSurfaceFlagsKey();
 
   const refresh = useCallback(async (): Promise<void> => {
     setTick((n) => n + 1);
@@ -75,7 +80,7 @@ export function AdminActionsProvider(props: AdminActionsProviderProps): ReactNod
     return () => {
       cancelled = true;
     };
-  }, [language, tick]);
+  }, [language, tick, surfaceFlagsKey]);
 
   const value = useMemo<AdminActionsContextValue>(
     () => ({ actions, isLoading, error, refresh }),

@@ -2,11 +2,15 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   adminCartsListQuerySchema,
   adminRejectCartSchema,
-  setCartApprovalPolicySchema,
+  setCartApprovalLimitRequestSchema,
   ERROR_CODES,
+  isUuidShape,
+  type CartApprovalLimitView,
+  type OrganizationDetailsPort,
 } from '@endora-commerce/contracts';
+import { orgInScope } from '@endora-commerce/platform/tenancy';
 import type { CartAdminService } from './services/cart-admin-service.js';
-import type { CartApprovalService } from './services/cart-approval-service.js';
+import type { CartApprovalLimitService } from './services/cart-approval-limit-service.js';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 
@@ -17,18 +21,20 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
  *   - GET    /api/v1/admin/carts/:id              carts:read
  *   - GET    /api/v1/admin/carts/:id/audit        carts:read
  *   - POST   /api/v1/admin/carts/:id/reject       carts:reject
- *   - GET    /api/v1/admin/organizations/:id/cart-approval-policy   customers:manage
- *   - PATCH  /api/v1/admin/organizations/:id/cart-approval-policy   customers:manage
+ *   - GET    /api/v1/admin/organizations/:id/cart-approval-limit   carts:approval_limit:write
+ *   - PUT    /api/v1/admin/organizations/:id/cart-approval-limit   carts:approval_limit:write
+ *
+ * The operator's proxy for the per-Organization cart-approval policy
+ * (`GET`/`PATCH /api/v1/admin/organizations/:id/cart-approval-policy`) is
+ * removed with the policy (`specs/170-organization-roles/`, OR-3): approval is
+ * a role's `carts.order_without_approval`, which the Organization's
+ * administrator grants.
  */
 
 export interface CartsAdminRoutesDeps {
   cartAdminService: CartAdminService;
-  /**
-   * Feature 027 US4 — platform-admin proxy for the per-Organization
-   * `requires_cart_approval` policy. Optional so legacy compositions
-   * still build; production wires it.
-   */
-  cartApprovalService?: CartApprovalService;
+  cartApprovalLimits: Pick<CartApprovalLimitService, 'view' | 'set'>;
+  organizations: Pick<OrganizationDetailsPort, 'findById'>;
   requireAdmin: RequireAdminFactory;
   /**
    * Resolves the admin user id from the authenticated session. Used as
@@ -41,7 +47,46 @@ export async function registerCartsAdminRoutes(
   app: FastifyInstance,
   deps: CartsAdminRoutesDeps,
 ): Promise<void> {
-  const { cartAdminService, requireAdmin, resolveAdminUserId } = deps;
+  const { cartAdminService, cartApprovalLimits, organizations, requireAdmin, resolveAdminUserId } = deps;
+
+  /** An Organization the operator reaches; any other is a 404, as it is on its own screen. */
+  const assertOrganizationReached = async (organizationId: string): Promise<void> => {
+    if (
+      !isUuidShape(organizationId) ||
+      !(await orgInScope(organizationId)) ||
+      !(await organizations.findById(organizationId))
+    ) {
+      throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Organization not found.');
+    }
+  };
+
+  app.get<{ Params: { id: string } }>(
+    '/api/v1/admin/organizations/:id/cart-approval-limit',
+    { preHandler: requireAdmin('carts:approval_limit:write') },
+    async (request): Promise<{ data: CartApprovalLimitView }> => {
+      await assertOrganizationReached(request.params.id);
+      return { data: await cartApprovalLimits.view(request.params.id) };
+    },
+  );
+
+  app.put<{ Params: { id: string } }>(
+    '/api/v1/admin/organizations/:id/cart-approval-limit',
+    {
+      preHandler: requireAdmin('carts:approval_limit:write'),
+      schema: { body: setCartApprovalLimitRequestSchema },
+    },
+    async (request): Promise<{ data: CartApprovalLimitView }> => {
+      const adminUserId = resolveAdminUserId(request);
+      if (!adminUserId) {
+        throw new HttpError(401, ERROR_CODES.UNAUTHORIZED, 'Admin session required.');
+      }
+      await assertOrganizationReached(request.params.id);
+      const { limit } = setCartApprovalLimitRequestSchema.parse(request.body);
+      return {
+        data: await cartApprovalLimits.set({ organizationId: request.params.id, limit, by: { adminUserId } }),
+      };
+    },
+  );
 
   app.get(
     '/api/v1/admin/carts',
@@ -98,71 +143,4 @@ export async function registerCartsAdminRoutes(
       return cartAdminService.reject(request.params.id, adminUserId, body.reason);
     },
   );
-
-  /**
-   * Feature 027 US4 — admin proxy for the per-Organization
-   * `requires_cart_approval` policy. Same semantics as the Org-Admin
-   * self-service route under `/api/v1/organization/policies/cart-approval`
-   * but the actor is a platform admin (and consequently the audit
-   * row's actor_type is `platform_admin`).
-   */
-  if (deps.cartApprovalService) {
-    /**
-     * The read half, added by feature 091's P7b
-     * (`contracts/admin-component-contribution.md` §10.5).
-     *
-     * This module owned the `PATCH` and no `GET`, so the panel that rendered
-     * the toggle took its initial value as a prop from `organizations`' detail
-     * payload. As an `organization.detail.after` contribution it has no such
-     * prop — the other three contributors want neither it nor the request — so
-     * it reads its own state here.
-     *
-     * **`customers:manage`, the same code as the `PATCH`**, so read and write
-     * agree on one code: an operator who can see the toggle can use it, which
-     * is what a contribution's `requiredPermission` exists to guarantee. The
-     * response is the `PATCH`'s own `cartApprovalPolicyResponseSchema` shape,
-     * for the same reason one code is better than two.
-     */
-    app.get<{ Params: { id: string } }>(
-      '/api/v1/admin/organizations/:id/cart-approval-policy',
-      { preHandler: requireAdmin('customers:manage') },
-      async (request) => {
-        const org = await deps.cartApprovalService!.getPolicyByAdmin(request.params.id);
-        return {
-          data: {
-            organizationId: org.id,
-            requiresCartApproval: org.requiresCartApproval,
-            updatedAt: org.updatedAt.toISOString(),
-          },
-        };
-      },
-    );
-
-    app.patch<{ Params: { id: string } }>(
-      '/api/v1/admin/organizations/:id/cart-approval-policy',
-      {
-        preHandler: requireAdmin('customers:manage'),
-        schema: { body: setCartApprovalPolicySchema },
-      },
-      async (request) => {
-        const adminUserId = resolveAdminUserId(request);
-        if (!adminUserId) {
-          throw new HttpError(401, ERROR_CODES.UNAUTHORIZED, 'Admin session required.');
-        }
-        const body = setCartApprovalPolicySchema.parse(request.body);
-        const org = await deps.cartApprovalService!.setPolicyByAdmin(
-          request.params.id,
-          adminUserId,
-          body.requiresCartApproval,
-        );
-        return {
-          data: {
-            organizationId: org.id,
-            requiresCartApproval: org.requiresCartApproval,
-            updatedAt: org.updatedAt.toISOString(),
-          },
-        };
-      },
-    );
-  }
 }

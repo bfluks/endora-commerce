@@ -1,13 +1,16 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
+import type { Redis } from 'ioredis';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type {
+  AdminI18nTranslatePort,
   AdminRolePort,
   AssetReadPort,
   AssetsLibraryPort,
   DocumentRenderPort,
   DocumentTypeRegistryPort,
   CorrectiveInvoicePort,
+  DebitNotePort,
   CustomerAccountReadPort,
   EmailDefaultsRegistryPort,
   ErpSaleDocumentWritePort,
@@ -17,41 +20,83 @@ import type {
   InvoicePaidHostPort,
   InvoiceLedgerRoutingPort,
   InvoicePdfPort,
+  OrderTransferDetailsPort,
   InvoiceReadPort,
+  IssuedCorrectionReadPort,
+  OrderEmailLanguagePort,
   OrderReadPort,
+  OrganizationPermissionPort,
+  PaymentAttemptStatus,
+  PaidOrderRecipientsPort,
+  PaymentReadPort,
+  ReturnCaseCommandPort,
+  ReturnRefundSettledEventV1,
+  UnfinishedSettlementReadPort,
+  ReturnRefundReadPort,
+  SettingNoticeRegistryPort,
   SettingWriteValidatorRegistryPort,
   SettingsAdminPort,
   TransactionalEmailSender,
 } from '@endora-commerce/contracts';
+import { ORDER_HOOKABLE_ACTIONS, RETURN_REFUND_SETTLED_EVENT, moneySum } from '@endora-commerce/contracts';
+
+/**
+ * A payment attempt whose amount was captured: paid, or paid and since
+ * refunded in part or in full (a refund is the return's to record, not the
+ * invoice's).
+ */
+const CAPTURED: ReadonlySet<PaymentAttemptStatus> = new Set(['paid', 'partially_refunded', 'refunded']);
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { effectiveState, enterSystemScope, lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  effectiveState,
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import { z } from 'zod';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { FastifyRequest } from 'fastify';
 import type { InvoicePlacementApplyPort } from '../ports/index.js';
 import { invoicesModule, type InvoicesModuleOptions, type InvoicesModuleHandle } from './plugin.js';
+import { startDeferredInvoiceSweep } from './workers/deferred-invoice-sweep-worker.js';
+import { createInvoiceEmailProducer, startInvoiceEmails, type InvoiceEmailProducer } from './workers/invoice-email-worker.js';
 import { CorrectiveInvoiceProvider } from './services/corrective-invoice.js';
 import { ErpSaleDocumentWritePortService } from './services/erp-sale-document-write-port.js';
 import { InvoicePdfBlockRegistry } from './services/invoice-pdf-block-registry.js';
 import { InvoiceAttachmentFetchRegistry } from './services/invoice-attachment-fetch-registry.js';
 import { InvoicePlacementApplyService } from './services/invoice-placement-apply-port.js';
 import { InvoiceCopyHostService } from './services/invoice-copy-host.service.js';
+import { IssuedCorrectionReadService } from './services/issued-correction-read-port.js';
 import { InvoiceReadService, createInvoicePdfPort } from './services/invoice-read-port.js';
 import type { InvoiceNumberGenerator } from './services/invoice-number-generator.js';
+import { createDocumentTimeZoneResolver } from './services/document-day.js';
 import { NumberingConfigurationService } from './services/numbering-configuration.js';
 import { createNumberingPatternValidator } from './services/numbering-write-validator.js';
+import { createProformaOnOrderNotice } from './services/proforma-on-order.js';
 import {
   createAssetImageLoader,
-  createChannelLanguageResolver,
+  createChannelUrlFactsResolver,
+  createPayerNoticeResolver,
   createRecipientEmailResolver,
+  createReturnRefundsLookup,
 } from './services/cross-module-context.js';
 import { INVOICE_ISSUED_DEFAULT } from './email-templates/invoice-issued.default.js';
+import { DEBIT_NOTE_ISSUED_DEFAULT, INVOICE_CORRECTION_ISSUED_DEFAULT } from './email-templates/return-documents.default.js';
+import { PROFORMA_ISSUED_DEFAULT } from './email-templates/proforma-issued.default.js';
 import { InvoiceExternalAttachment } from './entities/invoice-external-attachment.entity.js';
 import { InvoiceLine } from './entities/invoice-line.entity.js';
+import { InvoiceDeferredIssue } from './entities/invoice-deferred-issue.entity.js';
 import { InvoiceNumberCounter } from './entities/invoice-number-counter.entity.js';
+import { DebitNote } from './entities/debit-note.entity.js';
+import { DebitNoteLine } from './entities/debit-note-line.entity.js';
 import { createInvoiceDocumentType } from './document/invoice-document-type.js';
+import type { InvoicesTranslate } from './invoices-prose.js';
 import { GRANT_DONE_SETTING, grantDocumentTemplatesAccess } from './document/document-templates-grant.js';
 import { Invoice } from './entities/invoice.entity.js';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import {
+  INVOICES_MERGE_PARTICIPATION_KEY,
+  InvoiceOrganizationMergeParticipant,
+} from './merge/organization-merge-participant.js';
 
 /**
  * `invoices` — a document module with a late-bound verifier (feature 072,
@@ -60,7 +105,7 @@ import { Invoice } from './entities/invoice.entity.js';
  * **`InvoicesBridge` is gone** (`specs/110-instance-repository/` T118c). Six
  * options used to be one contributed object — naming the acting admin,
  * resolving the calling customer, finding the transactional e-mail sender and a
- * recipient address, picking a channel's language, and loading logo bytes from
+ * recipient address, picking the e-mail's language, and loading logo bytes from
  * `assets_library` — written as closures in `backend/src/composition.ts` and
  * again in `backend/test/helpers/test-server.ts`. Re-derived member by member,
  * none was a composition's answer to give:
@@ -72,8 +117,8 @@ import { Invoice } from './entities/invoice.entity.js';
  *    `transactionalEmailSenderAccessor`, an accessor because that module
  *    announces its sender later than this one composes;
  *  - the recipient address is `customer_accounts`' published record, the
- *    channel's language a read of the platform's own entity, and the logo bytes
- *    `assets_library`' `assetReadPort` — all three in
+ *    order's language `orders`' `orderEmailLanguagePort`, and the logo bytes
+ *    `assets_library`' `assetReadPort` — the first and the last in
  *    `services/cross-module-context.ts`, so the mappings are testable with
  *    nothing composed.
  *
@@ -95,13 +140,21 @@ import { Invoice } from './entities/invoice.entity.js';
  * Same distinction `pwa`'s auto-trigger resolvers drew — absence removes a
  * feature, it does not weaken a check.
  *
- * `audit` and `auditLog` are two different sinks and both stop being optional:
- * the first records issuance and correction (FR-035), the second is the
- * co-transactional sink for template writes. An invoice is a legal document, so
- * "issued but unrecorded" is the wrong failure to leave reachable by omission.
+ * `commandBus` and `auditLog` are both required: issuance and correction run
+ * as the `invoice.issued` and `invoice.corrected` Commands, whose bus records
+ * their one entry in the document's own transaction (FR-035, issue #2474), and
+ * the second is the co-transactional sink for template writes. An invoice is a
+ * legal document, so "issued but unrecorded" is the wrong failure to leave
+ * reachable by omission.
  */
 
 export interface InvoicesCradle {
+  /** Whether this process consumes queues, and the connection to build a consumer on (issue #2903). */
+  readonly processRunsWorkers: boolean;
+  readonly moduleQueueRedis: Redis | undefined;
+  /** Issue #3513 — the producing side of the e-mails about an issued document. */
+  readonly invoiceEmailProducer: InvoiceEmailProducer;
+  readonly commandBus: CommandBus;
   readonly emFactory: () => EntityManager;
   readonly eventBus: EventBus;
   readonly auditLogService: AuditPort;
@@ -130,6 +183,15 @@ export interface InvoicesCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // This module's bundle, for the invoice labels and line names it writes in
+  // the invoice's language (issue #95). Resolved per call, so the gate stays live.
+  const translate: InvoicesTranslate = (key, language, params) =>
+    lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate(
+      'invoices',
+      key,
+      language,
+      params,
+    );
   ctx.di.register({
     /**
      * Feature 078, D-95.3 / D-95.4 — the boot-time numbering configuration.
@@ -181,8 +243,12 @@ export function registerModule(ctx: ModuleContext): void {
       })
       .singleton(),
 
+    invoiceEmailProducer: ctx
+      .asFunction(({ moduleQueueRedis }: InvoicesCradle) => createInvoiceEmailProducer(moduleQueueRedis))
+      .singleton(),
+
     invoices: ctx
-      .asFunction(({ emFactory, eventBus, auditLogService }: InvoicesCradle) => {
+      .asFunction(({ emFactory, eventBus, auditLogService, commandBus }: InvoicesCradle) => {
         const cradle = (): InvoicesCradle => ctx.cradle<InvoicesCradle>();
         const result = invoicesModule({
           emFactory,
@@ -193,6 +259,12 @@ export function registerModule(ctx: ModuleContext): void {
           // `orders` an operator had switched off. `orders` is already a
           // binding dependency of this manifest and the edge stays fail-closed.
           orderReadPort: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
+          // Which of the Organization's ERP-imported sale documents a buyer
+          // reads: the order-invoice rule (`orders.view_organization`).
+          // `organizations` is already a binding dependency of this manifest
+          // and is non-deactivatable, so the edge adds no off-state.
+          organizationPermissions: lazyPort<OrganizationPermissionPort>(ctx, 'organizationPermissionPort'),
+          translate,
           assetReadPort: lazyPort<AssetReadPort>(ctx, 'assetReadPort'),
           assetsLibrary: lazyPort<AssetsLibraryPort>(ctx, 'assetsLibraryPort'),
           // Feature 134, T061 — this module's own registry, not a connector's
@@ -200,14 +272,15 @@ export function registerModule(ctx: ModuleContext): void {
           // `null` for a provider that is absent, off or unknown.
           saleDocumentAttachments: cradle().invoiceAttachmentFetchRegistry,
           eventBus,
-          audit: auditLogService,
+          enqueueIssuedEmail: (invoiceId) => cradle().invoiceEmailProducer.enqueue(invoiceId),
+          commandBus,
+          log: ctx.log,
           auditLog: auditLogService,
           settingsService: lazyPort<InvoicesModuleOptions['settingsService']>(
             ctx,
             'settingsReadPort',
           ),
-          requireAdmin: (permission) => async (req, reply) =>
-            ctx.cradle<InvoicesCradle>().requireAdmin(permission)(req, reply),
+          requireAdmin: deferRequireAdmin(() => ctx.cradle<InvoicesCradle>().requireAdmin),
           requireCustomer: (req, reply) =>
             ctx.cradle<InvoicesCradle>().requireCustomer(req, reply),
           // T118c — the platform's own actor resolvers, read per request. Both
@@ -226,11 +299,45 @@ export function registerModule(ctx: ModuleContext): void {
           resolveRecipientEmail: createRecipientEmailResolver(
             lazyPort<CustomerAccountReadPort>(ctx, 'customerAccountReadPort'),
           ),
-          resolveLanguage: createChannelLanguageResolver(emFactory),
+          // Issue #3387 — the payer's people, from `related_payers` when it is present.
+          resolvePayerNotice: createPayerNoticeResolver(
+            (moduleId) => effectiveState.isPresent(moduleId),
+            () => lazyPort<PaidOrderRecipientsPort>(ctx, 'paidOrderRecipientsPort'),
+          ),
+          resolveLanguage: (order) => lazyPort<OrderEmailLanguagePort>(ctx, 'orderEmailLanguagePort').languageOf(order),
+          channelUrlFactsFor: createChannelUrlFactsResolver(emFactory),
           loadAssetImage: createAssetImageLoader(lazyPort<AssetReadPort>(ctx, 'assetReadPort')),
           // `specs/152-compare-pdf-template/` — every invoice PDF is produced
           // by `document_templates`, which this manifest binds (owner answer N2).
           documents: lazyPort<DocumentRenderPort>(ctx, 'documentRenderPort'),
+          // Issue #417 — what was captured for an order, from `payments` when
+          // it is present (a `degrades-without` dependency of this manifest).
+          capturedPayments: {
+            capturedFor: async (orderId) => {
+              if (!effectiveState.isPresent('payments')) return null;
+              const captured = (await lazyPort<PaymentReadPort>(ctx, 'paymentReadPort').listByOrderId(orderId)).filter(
+                (p) => CAPTURED.has(p.status),
+              );
+              if (captured.length === 0) return null;
+              // Each captured attempt once, and what was refunded from it (review of PR #423).
+              return {
+                captured: moneySum(captured.map((p) => p.amount)),
+                refunded: moneySum(captured.map((p) => p.refundedAmount)),
+              };
+            },
+          },
+          // What the order's settled return cases refunded, took back and
+          // reduced (issues #428, #435, #876, #1364), from `returns` when it
+          // is present (a `degrades-without` dependency of this manifest).
+          returnRefunds: createReturnRefundsLookup(
+            (moduleId) => effectiveState.isPresent(moduleId),
+            () => lazyPort<ReturnRefundReadPort>(ctx, 'returnRefundReadPort'),
+            // Issue #2754 — the corrections a complaint settled before the
+            // order's first VAT invoice waits for, issued straight after it.
+            () => lazyPort<ReturnCaseCommandPort>(ctx, 'returnCaseCommandPort'),
+            // Issue #2903 — a return being settled, which that invoice waits for.
+            () => lazyPort<UnfinishedSettlementReadPort>(ctx, 'unfinishedSettlementReadPort'),
+          ),
           ledgerRouting: {
             numberingModeFor: async (salesChannelId) => {
               if (!effectiveState.isPresent('invoice_ledger')) return 'endora';
@@ -278,6 +385,16 @@ export function registerModule(ctx: ModuleContext): void {
       })
       .singleton(),
   );
+  /**
+   * Issue #2787 (PR 3) — the debit note a return's damages are documented by.
+   * Gated like every name here: with `invoices` off, resolving it answers
+   * `MODULE_DISABLED`, and `returns` (a `degrades-without` edge) records the
+   * note `unavailable` instead of asking.
+   */
+  ctx.di.providePort<DebitNotePort>(
+    'debitNotePort',
+    ctx.asFunction(({ invoices }: InvoicesCradle) => invoices.handle.debitNoteService).singleton(),
+  );
   ctx.di.providePort(
     'invoiceNumberGenerator',
     ctx.asFunction(({ invoices }: InvoicesCradle) => invoices.handle.numberGenerator).singleton(),
@@ -297,6 +414,12 @@ export function registerModule(ctx: ModuleContext): void {
     ctx.asFunction(({ emFactory }: InvoicesCradle) => new InvoiceReadService(emFactory)).singleton(),
   );
 
+  // Issue #2903 — what the correction issued under a key credits, line by line.
+  ctx.di.providePort<IssuedCorrectionReadPort>(
+    'issuedCorrectionReadPort',
+    ctx.asFunction(({ emFactory }: InvoicesCradle) => new IssuedCorrectionReadService(emFactory)).singleton(),
+  );
+
   ctx.di.providePort<ErpSaleDocumentWritePort>(
     'erpSaleDocumentWritePort',
     ctx
@@ -304,13 +427,26 @@ export function registerModule(ctx: ModuleContext): void {
       .singleton(),
   );
 
+  // Issue #3302 — how a buyer pays by bank transfer, for `orders`' confirmation e-mail.
+  ctx.di.providePort<OrderTransferDetailsPort>(
+    'orderTransferDetailsPort',
+    ctx.asFunction(({ invoices }: InvoicesCradle) => invoices.handle.transferDetails).singleton(),
+  );
+
   ctx.di.providePort<InvoicePdfPort>(
     'invoicePdfPort',
-    ctx.asFunction(() => createInvoicePdfPort()).singleton(),
+    ctx
+      .asFunction(({ invoices }: InvoicesCradle) =>
+        createInvoicePdfPort({
+          invoiceService: invoices.handle.invoiceService,
+          documents: lazyPort<DocumentRenderPort>(ctx, 'documentRenderPort'),
+        }),
+      )
+      .singleton(),
   );
 
   /**
-   * The proforma order placement opens, on the **caller's** `EntityManager`
+   * The empty proforma order placement opened until 0.118.0, on the **caller's** `EntityManager`
    * (feature 080, T048; D-169).
    *
    * `orders` imported this module's `Invoice` class for it until T048 — a
@@ -325,9 +461,10 @@ export function registerModule(ctx: ModuleContext): void {
    *
    * It is a **gated** registration like every other name here, which is the
    * half `orders` writing the row itself could never have: an operator who has
-   * switched invoicing off now gets no proforma, instead of one written into a
-   * switched-off module's table. `orders` declares the edge `degrades-without`
-   * and asks presence before the call.
+   * switched invoicing off gets no row in a switched-off module's table.
+   *
+   * No core module calls it since issue #3448: placement writes no document. It
+   * stays registered while the port is deprecated.
    */
   ctx.di.providePort<InvoicePlacementApplyPort>(
     'invoicePlacementApplyPort',
@@ -357,11 +494,11 @@ export function registerModule(ctx: ModuleContext): void {
     'correctiveInvoicePort',
     ctx
       .asFunction(
-        ({ emFactory, eventBus, auditLogService }: InvoicesCradle) =>
+        ({ emFactory, eventBus, commandBus }: InvoicesCradle) =>
           new CorrectiveInvoiceProvider(
             emFactory,
             () => numberGenerator,
-            auditLogService,
+            commandBus,
             eventBus,
             {
               numberingModeFor: async (salesChannelId) => {
@@ -379,6 +516,11 @@ export function registerModule(ctx: ModuleContext): void {
                 ).activeVendorModuleId();
               },
             },
+            // A line is named in the languages of the invoice it corrects (issues #885, #2556).
+            { translate },
+            lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
+            // A document is dated in its channel's zone (issue #3424).
+            createDocumentTimeZoneResolver(lazyPort<InvoicesModuleOptions['settingsService']>(ctx, 'settingsReadPort')),
           ),
       )
       .singleton(),
@@ -396,6 +538,70 @@ export function registerModule(ctx: ModuleContext): void {
     await ctx
       .cradle<InvoicesCradle>()
       .invoices.handle.autoIssueReactor.onOrderStatusChanged(payload);
+  });
+
+  // Issue #3448 — the proforma of an order placed with a bank transfer, where the channel asks for
+  // it. An outbox row, written with the order and delivered after it commits, at least once.
+  ctx.commandHooks([
+    {
+      id: 'proforma-on-order',
+      on: ORDER_HOOKABLE_ACTIONS.place,
+      phase: 'afterCommit',
+      handler: ({ data }) =>
+        ctx
+          .cradle<InvoicesCradle>()
+          .invoices.handle.proformaOnOrder.afterPlacement({ id: data.orderId, salesChannelId: data.salesChannelId }),
+    },
+  ] as const);
+
+  /**
+   * Issue #2903 — a return finished: the order's automatic invoice that waited
+   * for it is issued. A settlement whose decision was dropped finishes nothing
+   * and emits nothing, and an event can be lost; the sweep below covers both.
+   */
+  ctx.subscribe(RETURN_REFUND_SETTLED_EVENT, async (payload) => {
+    const { orderId } = payload as unknown as ReturnRefundSettledEventV1;
+    if (orderId) await ctx.cradle<InvoicesCradle>().invoices.handle.autoIssueReactor.resume(orderId);
+  });
+
+  /**
+   * Issue #3284 — a correction just issued is e-mailed to the buyer, as an
+   * invoice is, when `invoices.email.send_on_issue` is on.
+   */
+  ctx.subscribe('invoice.corrected.v1', async (payload) => {
+    const { invoiceId } = payload as unknown as { invoiceId: string };
+    await ctx.cradle<InvoicesCradle>().invoices.handle.emailDispatcher.issued(invoiceId);
+  });
+
+  // The clock of the waiting invoices (issue #2903): a Job Scheduler and its
+  // consumer, attached in a routes body as every worker in the tree is —
+  // see `workers/deferred-invoice-sweep-worker.ts`.
+  ctx.routes(async (app) => {
+    const cradle = ctx.cradle<InvoicesCradle>();
+    const { deferredInvoices, autoIssueReactor } = cradle.invoices.handle;
+    await startDeferredInvoiceSweep({
+      processRunsWorkers: cradle.processRunsWorkers,
+      moduleQueueRedis: cradle.moduleQueueRedis,
+      hasWaiting: () => deferredInvoices.hasWaiting(),
+      resumeAll: () => autoIssueReactor.resumeAll(),
+      log: ctx.log,
+      attach: (worker) => ctx.worker(worker, { logger: app.log }),
+      onClose: (close) => {
+        app.addHook('onClose', close);
+      },
+    });
+  });
+
+  // The e-mails about an issued document (issue #3513): `workers/invoice-email-worker.ts`.
+  ctx.routes(async (app) => {
+    const cradle = ctx.cradle<InvoicesCradle>();
+    app.addHook('onClose', () => cradle.invoiceEmailProducer.close());
+    startInvoiceEmails({
+      dispatcher: cradle.invoices.handle.emailDispatcher,
+      processRunsWorkers: cradle.processRunsWorkers,
+      moduleQueueRedis: cradle.moduleQueueRedis,
+      attach: (worker) => ctx.worker(worker, { logger: app.log }),
+    });
   });
 
   ctx.routes(async (app) => {
@@ -427,6 +633,16 @@ export function registerModule(ctx: ModuleContext): void {
     // that fails closed.
     const defaults = lazyPort<EmailDefaultsRegistryPort>(ctx, 'emailDefaultsPort');
     defaults.register('invoice_issued', INVOICE_ISSUED_DEFAULT, 'invoices');
+    defaults.register('invoice_correction_issued', INVOICE_CORRECTION_ISSUED_DEFAULT, 'invoices');
+    defaults.register('debit_note_issued', DEBIT_NOTE_ISSUED_DEFAULT, 'invoices');
+    defaults.register('proforma_issued', PROFORMA_ISSUED_DEFAULT, 'invoices');
+  });
+
+  // Issue #3448 — the setting that issues proformas says when it cannot. What it asks runs when the
+  // Settings screen is read, never at boot; the registry filters it by contributor, as below.
+  const proformaOnOrderNotice = createProformaOnOrderNotice({
+    channels: (language) => ctx.cradle<InvoicesCradle>().invoices.handle.proformaOnOrder.channels(language),
+    missingIn: (channelId) => ctx.cradle<InvoicesCradle>().invoices.handle.proformaOnOrder.missingIn(channelId),
   });
 
   /**
@@ -446,6 +662,7 @@ export function registerModule(ctx: ModuleContext): void {
       'settingWriteValidatorRegistry',
     );
     validators.register(createNumberingPatternValidator());
+    lazyPort<SettingNoticeRegistryPort>(ctx, 'settingNoticeRegistry').register(proformaOnOrderNotice);
   });
 
   /**
@@ -479,6 +696,8 @@ export function registerModule(ctx: ModuleContext): void {
       createInvoiceDocumentType({
         contributed: invoicePdfBlockRegistry,
         loadAssetImage: invoices.handle.loadAssetImage,
+        translate,
+        issuedLabels: invoices.handle.issuedLabels,
       }),
     );
   });
@@ -490,26 +709,44 @@ export function registerModule(ctx: ModuleContext): void {
    * (D-68): with invoicing off nothing is written, and the grant runs the first
    * boot invoicing is present again. Once it has run, a hidden setting says so
    * and it never runs again.
+   *
+   * It opens no scope of its own. The platform runs every boot hook inside the
+   * system scope it enters for that module (`boot: invoices`, entry point
+   * `boot`), so the hook already crosses organisations and that access is
+   * already recorded. `enterSystemScope` is for starting a detached execution
+   * — a worker, a timer — and calling it here recorded a second widening on
+   * every boot, labelled `worker` although nothing but the boot ran it.
    */
   ctx.onBoot(async () => {
     if (!effectiveState.isPresent('invoices')) return;
     const settings = lazyPort<InvoicesModuleOptions['settingsService']>(ctx, 'settingsReadPort');
     const settingsAdmin = lazyPort<SettingsAdminPort>(ctx, 'settingsAdminService');
-    await enterSystemScope('invoices: one-time document template access grant', () =>
-      grantDocumentTemplatesAccess({
-        roles: lazyPort<AdminRolePort>(ctx, 'adminRolePort'),
-        isDone: () => settings.get(GRANT_DONE_SETTING, null, z.boolean()),
-        markDone: async () => {
-          await settingsAdmin.setValueForAllChannels(GRANT_DONE_SETTING, true, null, { actorAdminUserId: null });
-        },
-      }).then((outcome) => {
-        if (outcome.status === 'granted' && outcome.roleCodes.length > 0) {
-          ctx.log.info({ roleCodes: outcome.roleCodes }, '[invoices] granted document template access to roles');
-        }
-      }),
-    );
+    const outcome = await grantDocumentTemplatesAccess({
+      roles: lazyPort<AdminRolePort>(ctx, 'adminRolePort'),
+      isDone: () => settings.get(GRANT_DONE_SETTING, null, z.boolean()),
+      markDone: async () => {
+        await settingsAdmin.setValueForAllChannels(GRANT_DONE_SETTING, true, null, { actorAdminUserId: null });
+      },
+    });
+    if (outcome.status === 'granted' && outcome.roleCodes.length > 0) {
+      ctx.log.info({ roleCodes: outcome.roleCodes }, '[invoices] granted document template access to roles');
+    }
   });
 
+  /**
+   * `specs/192-organization-merge/` T044 — this module's part of an
+   * Organization merge: the loser's invoices move to the survivor in the
+   * `records` phase, through `invoice.merge_reassign`; the issued documents are
+   * not touched (FR-043). Registration only; the platform's runner calls it.
+   */
+  ctx.merge.participate(
+    'organization',
+    INVOICES_MERGE_PARTICIPATION_KEY,
+    new InvoiceOrganizationMergeParticipant({
+      emFactory: () => ctx.cradle<InvoicesCradle>().emFactory(),
+      commandBus: () => ctx.cradle<InvoicesCradle>().commandBus,
+    }),
+  );
 }
 
 /**
@@ -526,6 +763,9 @@ export function registerModule(ctx: ModuleContext): void {
 export const entities = [
   InvoiceLine,
   InvoiceNumberCounter,
+  InvoiceDeferredIssue,
+  DebitNote,
+  DebitNoteLine,
   InvoiceExternalAttachment,
   Invoice,
 ];

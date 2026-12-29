@@ -1,38 +1,51 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
+  AdminI18nTranslatePort,
+  TransactionalEmailSender,
   CustomerAccountReadPort,
   EmailDefaultsRegistryPort,
   GatewayRefundRegistryPort,
+  OrderEmailLanguagePort,
+  OrderAmountDueReadPort,
   OrderReadPort,
-  OrderTransitionPort,
+  OrderCommandPort,
   PaymentAdapterRegistryPort,
   PaymentEmailRendererPort,
   PaymentMethodReadPort,
   PaymentReadPort,
   PaymentReferencePort,
   PaymentRefundPort,
+  PaymentRefundRecordReadPort,
+  PaymentRefundRouteReadPort,
   ReceivePaymentPort,
 } from '@endora-commerce/contracts';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { EventBus } from '@endora-commerce/platform/events';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
 import { lazyPort } from '@endora-commerce/platform/kernel';
+import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import type { OrganizationReadPort } from '@endora-commerce/platform/kernel';
-import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
+import type { RequireAdminFactory, SettingsReadPort } from '@endora-commerce/platform/kernel';
 import { builtInPaymentAdapters } from './adapters/built-in-adapters.js';
 import { Payment } from './entities/payment.entity.js';
+import { PaymentRefundRecord } from './entities/payment-refund-record.entity.js';
 import {
   ReceivePaymentHandler,
   type OrderPaymentStatusApplyPort,
+  type OrderPaymentSettlementEffectsPort,
   type PaymentEventBus,
 } from './services/receive-payment-handler.js';
 import { PaymentService } from './services/payment-service.js';
 import { PaymentRetryService } from './services/payment-retry-service.js';
+import { PaymentRefundRouteReadService } from './services/payment-refund-route-read-port.js';
+import { PaymentRefundRecordReadService } from './services/payment-refund-record-read-port.js';
 import { PaymentReadService } from './services/payment-read-port.js';
 import { PaymentReferenceService } from './services/payment-reference-port.js';
 import { PaymentPlacementApplyService } from './services/payment-placement-apply-port.js';
 import type { PaymentPlacementApplyPort } from '@endora-commerce/mod-orders/ports';
 import { PaymentRefundProvider } from './services/payment-refund.js';
+import { PAYMENT_ERASE_STATEMENT_REASON_ACTION, PaymentRefundLedger } from './services/payment-refund-ledger.js';
 import { gatewayRefundRegistry } from './services/registry-singleton.js';
 import { PaymentEmailNotifier } from './services/payment-email-notifier.js';
 import { resolvePaymentEmailRenderer } from './services/payment-email-renderer.js';
@@ -60,9 +73,9 @@ import { PAYMENT_STATUS_CHANGED_DEFAULT } from './email-templates/transactional-
  *
  * The order-status registry is already a port `delivery_methods` provides, and
  * the manifest already declares that dependency. The transactional-email sender
- * stays contributed: `transactional_emails` announces it through a callback a
- * root holds, later than this module composes, so a port would point the
- * dependency at a module that does not yet have the value.
+ * is `transactional_emails`' own accessor, read at every e-mail. It used to be
+ * contributed by the root, so an installation whose root contributes nothing
+ * sent no payment e-mail (issue #3109).
  *
  * **The four built-in adapters came home in T143a cluster 6.** They live in
  * this module (`adapters/built-in-adapters.ts`); `payment_methods` merely holds
@@ -77,6 +90,8 @@ import { PAYMENT_STATUS_CHANGED_DEFAULT } from './email-templates/transactional-
 export interface PaymentsCradle {
   readonly emFactory: () => EntityManager;
   readonly eventBus: EventBus;
+  /** The refund ledger's two writes run through it (issue #1630). */
+  readonly commandBus: CommandBus;
   readonly requireAdmin: RequireAdminFactory;
   /** How this composition authenticates and names the buyer on the retry route. */
   readonly requireCustomer: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
@@ -85,7 +100,9 @@ export interface PaymentsCradle {
   readonly organizationReadPort: OrganizationReadPort;
   /** Owned by `payment_methods`: the table this module's adapters are listed in. */
   readonly paymentAdapterRegistry: PaymentAdapterRegistryPort;
-  /** Contribution point: absent means a payment-status e-mail is not sent. */
+  /** Owned by `transactional_emails`: the platform's e-mail sender. */
+  readonly transactionalEmailSenderAccessor: () => TransactionalEmailSender | undefined;
+  /** The sender of this module's e-mail; a composition may contribute its own. */
   readonly paymentEmailSender: PaymentEmailNotifierDeps['getTransactionalEmailSender'];
   readonly paymentEmailNotifier: PaymentEmailNotifier;
   /**
@@ -123,26 +140,29 @@ export function registerModule(ctx: ModuleContext): void {
      */
     gatewayRefundRegistry: ctx.asFunction(() => gatewayRefundRegistry).singleton(),
 
-    // Contribution point, defaulted to no sender: a deployment without a
-    // transactional-email surface sends nothing rather than failing to settle.
+    // `transactional_emails`' sender, read at every e-mail: that module exposes it after this one composes,
+    // and may be off. A composition that contributes its own sender replaces this one, so an e-mail goes out
+    // once either way (issue #3109).
     paymentEmailSender: ctx
-      .asFunction((): PaymentsCradle['paymentEmailSender'] => () => undefined)
+      .asFunction(
+        (): PaymentsCradle['paymentEmailSender'] => () => ctx.cradle<PaymentsCradle>().transactionalEmailSenderAccessor(),
+      )
       .singleton(),
 
     paymentEmailNotifier: ctx
       .asFunction(
-        ({ emFactory }: PaymentsCradle) =>
+        () =>
           new PaymentEmailNotifier({
-            emFactory,
             orderRead: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
+            emailLanguage: lazyPort<OrderEmailLanguagePort>(ctx, 'orderEmailLanguagePort'),
             customerAccountRead: lazyPort<CustomerAccountReadPort>(
               ctx,
               'customerAccountReadPort',
             ),
-            // Read per call: a root contributes the sender after
-            // `transactional_emails` announces it, which is later than this.
             getTransactionalEmailSender: () =>
               ctx.cradle<PaymentsCradle>().paymentEmailSender(),
+            translator: lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService'),
+            settings: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),
           }),
       )
       .singleton(),
@@ -172,7 +192,9 @@ export function registerModule(ctx: ModuleContext): void {
       .asFunction(
         () =>
           new PaymentRetryService({
+            log: ctx.log,
             orderRead: lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
+            orderAmountDue: lazyPort<OrderAmountDueReadPort>(ctx, 'orderAmountDueReadPort'),
             customerAccountRead: lazyPort<CustomerAccountReadPort>(
               ctx,
               'customerAccountReadPort',
@@ -181,9 +203,6 @@ export function registerModule(ctx: ModuleContext): void {
             // singleton is a gate that keeps answering after an operator
             // switches the owner off.
             paymentService: lazyPort<PaymentService>(ctx, 'paymentService'),
-            // The terminality read (feature 085 Phase D): the same port the
-            // settlement handler writes through, resolved for its read half.
-            orderTransition: lazyPort<OrderTransitionPort>(ctx, 'orderTransitionPort'),
             paymentAdapterRegistry: () =>
               ctx.cradle<PaymentsCradle>().paymentAdapterRegistry,
             // No `catch` around the port call, for the reason `orders` and
@@ -208,18 +227,45 @@ export function registerModule(ctx: ModuleContext): void {
    * `gatewayRefundRegistry` — this module's registry — so a root's instance
    * refunded through a switched-off `payments`. The bridge `returns` receives
    * forwards to this name per settlement, which is where the gate belongs.
+   *
+   * The ledger is this module's own table and Commands (issue #1630): it caps a
+   * gateway refund at what the payment can still refund and replays a refund
+   * already made for the same idempotency key. The bus is read per call, as
+   * `credit_limits` reads it.
    */
+  const statementReasonErasure = ctx.erasureGrant(PAYMENT_ERASE_STATEMENT_REASON_ACTION);
   ctx.di.providePort<PaymentRefundPort>(
     'paymentRefundPort',
     ctx
       .asFunction(
-        () =>
+        ({ emFactory }: PaymentsCradle) =>
           new PaymentRefundProvider(
+            lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
+            lazyPort<PaymentMethodReadPort>(ctx, 'paymentMethodReadPort'),
+            new PaymentRefundLedger(emFactory, () => ctx.cradle<PaymentsCradle>().commandBus, statementReasonErasure),
+          ),
+      )
+      .singleton(),
+  );
+
+  // Issue #905 — how an order's payment can be given back.
+  ctx.di.providePort<PaymentRefundRouteReadPort>(
+    'paymentRefundRouteReadPort',
+    ctx
+      .asFunction(
+        () =>
+          new PaymentRefundRouteReadService(
             lazyPort<OrderReadPort>(ctx, 'orderReadPort'),
             lazyPort<PaymentMethodReadPort>(ctx, 'paymentMethodReadPort'),
           ),
       )
       .singleton(),
+  );
+
+  // Issue #2903 — what became of a refund asked under a key.
+  ctx.di.providePort<PaymentRefundRecordReadPort>(
+    'paymentRefundRecordReadPort',
+    ctx.asFunction(({ emFactory }: PaymentsCradle) => new PaymentRefundRecordReadService(emFactory)).singleton(),
   );
 
   // ---------------------------------------------------------------------------
@@ -353,7 +399,8 @@ export function registerModule(ctx: ModuleContext): void {
    * three of a kind, and the difference is which transaction each runs in:
    * `paymentMethodReadPort` is a read of a row the settlement never writes,
    * `orderPaymentStatusApplyPort` is the co-transactional write above, and
-   * `orderTransitionPort` is called after the commit.
+   * `orderCommandPort` (`orderTransitionPort` until 0.113.0,
+   * `specs/186-aggregate-ports/`) is called after the commit.
    *
    * **`orderTransitionPort` replaces two of the three names this used to take**
    * (feature 085 Phase D). `orderStatusAnnouncePort` goes because the transition
@@ -371,14 +418,30 @@ export function registerModule(ctx: ModuleContext): void {
           new ReceivePaymentHandler(
             emFactory,
             lazyPort<PaymentMethodReadPort>(ctx, 'paymentMethodReadPort'),
-            lazyPort<OrderTransitionPort>(ctx, 'orderTransitionPort'),
+            lazyPort<OrderCommandPort>(ctx, 'orderCommandPort'),
             lazyPort<OrderPaymentStatusApplyPort>(ctx, 'orderPaymentStatusApplyPort'),
+            lazyPort<OrderPaymentSettlementEffectsPort>(ctx, 'orderPaymentSettlementEffectsPort'),
             ctx.log,
             eventBus as PaymentEventBus,
+            lazyPort<OrderAmountDueReadPort>(ctx, 'orderAmountDueReadPort'),
           ),
       )
       .singleton(),
   );
+
+  ctx.subscribe('order.created.v1', async (payload) => {
+    const { orderId } = payload as unknown as { orderId: string };
+    await ctx.cradle<PaymentsCradle>().receivePaymentHandler.announceSettledAtPlacement(orderId);
+  });
+
+  // An order that is over is not paid any more: the addresses its payments were started on go.
+  ctx.subscribe('order.status_changed.v1', async (payload) => {
+    const { orderId } = payload as unknown as { orderId: string };
+    await withSystemScope('payments: gateway addresses of a closed order', async () => {
+      const orders = lazyPort<OrderReadPort>(ctx, 'orderReadPort');
+      if (await orders.isTerminal(orderId)) await ctx.cradle<PaymentsCradle>().paymentService.forgetGatewayUrls(orderId);
+    });
+  });
 
   ctx.subscribe('payment.received.v1', async (payload) => {
     const { orderId } = payload as unknown as { orderId: string };
@@ -398,6 +461,7 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.routes(async (app) => {
     const { requireAdmin } = ctx.cradle<PaymentsCradle>();
     await registerPaymentsRoutes(app, {
+      orderAmountDue: lazyPort<OrderAmountDueReadPort>(ctx, 'orderAmountDueReadPort'),
       requireAdmin,
       // Lazily, even though the module owns both ports: route *registration*
       // runs inside `buildServer` whatever the module's effective state is, so
@@ -477,9 +541,10 @@ export function registerModule(ctx: ModuleContext): void {
  * the package pass of `check-entity-tenant-classification`. A missing array is
  * answered with `[]` — zero entities registered, no error anywhere.
  *
- * One class, and the one that used to cross a boundary: `orders` constructed
- * `Payment` directly until T048, which was the last cross-module entity-class
- * reach in the tree. What crosses now is `PaymentPlacementApplyPort`, and D-168
- * leaves a stranger no supported spelling for the class itself.
+ * `Payment` is the one that used to cross a boundary: `orders` constructed it
+ * directly until T048, which was the last cross-module entity-class reach in
+ * the tree. What crosses now is `PaymentPlacementApplyPort`, and D-168 leaves a
+ * stranger no supported spelling for the class itself. `PaymentRefundRecord`
+ * is the refund ledger's (issue #1630) and never crosses.
  */
-export const entities = [Payment];
+export const entities = [Payment, PaymentRefundRecord];

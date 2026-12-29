@@ -69,14 +69,17 @@ const ORDER_ID = '00000000-0000-4000-8000-0000000000f1';
 
 const REGISTRY = [{ moduleId: 'payments', contributions: payments.contributions }];
 
-const BUNDLE = passthroughBundle('core', [
-  'common.state.loading',
-  'common.state.error',
-  'orderDetail.payments.title',
-  'orderDetail.payments.empty',
-  'orderDetail.invoices.title',
-  'orderDetail.invoices.empty',
-]);
+const BUNDLE = {
+  ...passthroughBundle('core', [
+    'common.state.loading',
+    'common.state.error',
+    'orderDetail.payments.title',
+    'orderDetail.payments.empty',
+    'orderDetail.invoices.title',
+    'orderDetail.invoices.empty',
+  ]),
+  payments: { 'orderPayments.settlementMismatch': 'differs: {notified} vs {expected}' },
+};
 
 function renderZone(options: {
   readonly permissions?: readonly string[];
@@ -136,6 +139,83 @@ describe('payments contributes the order detail payment zone', () => {
     expect(container.textContent).toContain('orderDetail.invoices.title');
     expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/orders/${ORDER_ID}/payments`);
     expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/invoices?filter[orderId]=${ORDER_ID}`);
+  });
+
+  it('links a ready invoice to the admin PDF route, not the buyer route (issue #1341)', async () => {
+    const INVOICE_ID = '00000000-0000-4000-8000-0000000000f2';
+    getSpy.mockImplementation(async (url: string) => {
+      if (url.startsWith(`/api/v1/admin/orders/${ORDER_ID}/payments`)) return { data: [] };
+      if (url.startsWith('/api/v1/admin/invoices')) {
+        return {
+          data: [
+            {
+              id: INVOICE_ID,
+              kind: 'invoice',
+              number: 'FV 1/2026',
+              issuedAt: '2026-11-17T10:00:00.000Z',
+              currency: 'PLN',
+              total: 123,
+              status: 'ready',
+              pdfReady: true,
+            },
+          ],
+        };
+      }
+      throw new Error(`unexpected url ${url}`);
+    });
+    const container = renderZone({});
+    await waitFor(() => expect(container.querySelector('a[href]')).not.toBeNull());
+    const href = container.querySelector('a[href]')?.getAttribute('href') ?? '';
+    // The operator's session is an admin one: the customer-only
+    // `/api/v1/orders/:id/invoice` refuses it, and it may not be this row.
+    expect(href.endsWith(`/api/v1/admin/invoices/${INVOICE_ID}/pdf`)).toBe(true);
+    expect(href).not.toContain(`/api/v1/orders/${ORDER_ID}/invoice`);
+  });
+
+  /**
+   * A settlement whose amount or currency differs from what was owed leaves the
+   * attempt pending; the ledger says so on that attempt, with both amounts as
+   * their exact decimal text (a reported 100.004 must not read as 100.00).
+   */
+  it('shows a settlement difference on a pending attempt, and not once the attempt is paid', async () => {
+    const row = {
+      id: 'pay-1',
+      status: 'awaiting_payment',
+      amount: 100,
+      refundedAmount: 0,
+      currency: 'PLN',
+      paidAt: null,
+      refundedAt: null,
+      updatedAt: null,
+      externalReference: null,
+      refundReference: null,
+      failureReason: null,
+      attemptNo: 1,
+      settlementMismatch: {
+        expectedAmount: '100.00',
+        expectedCurrency: 'PLN',
+        notifiedAmount: '100.004',
+        notifiedCurrency: 'PLN',
+      },
+    };
+    getSpy.mockImplementation(async (url: string) => {
+      if (url.startsWith(`/api/v1/admin/orders/${ORDER_ID}/payments`)) return { data: [row] };
+      if (url.startsWith('/api/v1/admin/invoices')) return { data: [] };
+      throw new Error(`unexpected url ${url}`);
+    });
+    const container = renderZone({});
+    await waitFor(() => expect(container.textContent).toContain('differs: 100.004 PLN vs 100.00 PLN'));
+
+    getSpy.mockImplementation(async (url: string) => {
+      if (url.startsWith(`/api/v1/admin/orders/${ORDER_ID}/payments`)) {
+        return { data: [{ ...row, status: 'paid', paidAt: '2026-12-07T10:00:00.000Z' }] };
+      }
+      if (url.startsWith('/api/v1/admin/invoices')) return { data: [] };
+      throw new Error(`unexpected url ${url}`);
+    });
+    const paid = renderZone({});
+    await waitFor(() => expect(paid.textContent).toContain('orderDetail.payments.title'));
+    expect(paid.textContent).not.toContain('differs:');
   });
 
   it('renders nothing while the module is switched off, and fetches no chunk', async () => {

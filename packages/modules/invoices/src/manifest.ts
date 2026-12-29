@@ -14,11 +14,17 @@ export const INVOICES_SETTING_CODES = {
   SELLER_TAX_ID: 'invoices.seller.tax_id',
   SELLER_COMPANY_DATA: 'invoices.seller.company_data',
   AUTO_ISSUE_TRIGGER_STATUS: 'invoices.auto_issue.trigger_status',
+  /** Issue #2556 — the language a document is issued in first; the buyer's is printed beside it. */
+  PRIMARY_LANGUAGE: 'invoices.primary_language',
+  /** Issue #3448 — whether placing an order to be paid by transfer issues its proforma. */
+  PROFORMA_ISSUE_ON_ORDER: 'invoices.proforma.issue_on_order',
   EMAIL_SEND_ON_ISSUE: 'invoices.email.send_on_issue',
   EMAIL_DELIVERY_MODE: 'invoices.email.delivery_mode',
   NUMBERING_INVOICE_PATTERN: 'invoices.numbering.invoice.pattern',
   NUMBERING_PROFORMA_PATTERN: 'invoices.numbering.proforma.pattern',
   NUMBERING_CORRECTION_PATTERN: 'invoices.numbering.correction.pattern',
+  /** Issue #2787 (PR 3) — the debit notes' series. */
+  NUMBERING_DEBIT_NOTE_PATTERN: 'invoices.numbering.debit_note.pattern',
   STOREFRONT_BASE_URL: 'invoices.storefront_base_url',
 } as const;
 
@@ -64,9 +70,28 @@ export const invoicesSettingsManifest = defineModuleSettingsManifest({
       defaultValue: '',
     },
     {
+      code: INVOICES_SETTING_CODES.PROFORMA_ISSUE_ON_ORDER,
+      name: 'Proforma for bank transfer orders',
+      description: "Placing an order to be paid by transfer issues its proforma and uses a number. Fill in the seller's account first.",
+      groupCode: 'invoices',
+      valueType: 'boolean',
+      defaultValue: false,
+    },
+    {
+      code: INVOICES_SETTING_CODES.PRIMARY_LANGUAGE,
+      name: 'Primary language of invoices',
+      description:
+        "The language of your accounting and KSeF. The order's language is printed beside it when that is another one.",
+      groupCode: 'invoices',
+      valueType: 'string',
+      defaultValue: 'pl-PL',
+      enumOptions: ['pl-PL', 'en-US'],
+    },
+    {
       code: INVOICES_SETTING_CODES.EMAIL_SEND_ON_ISSUE,
       name: 'Email invoice on issue',
-      description: 'When enabled, the invoice is emailed to the customer automatically once issued.',
+      description:
+        'When enabled, an invoice, a correction or a debit note is emailed to the customer automatically once issued.',
       groupCode: 'invoices',
       valueType: 'boolean',
       defaultValue: false,
@@ -125,6 +150,18 @@ export const invoicesSettingsManifest = defineModuleSettingsManifest({
       previousDefaultValues: ['KOR {seq}/{YYYY}'],
     },
     {
+      // Issue #2787 (PR 3) — debit notes for damages withheld on returns are
+      // numbered in a series of their own. New, so it has no previous default;
+      // the system-default channel is pinned to `NK {seq}/{YYYY}` like the others.
+      code: INVOICES_SETTING_CODES.NUMBERING_DEBIT_NOTE_PATTERN,
+      name: 'Debit note numbering pattern',
+      description:
+        'Format for debit-note numbers (damages withheld on returns). Tokens: {seq}, {seq:N} (zero-padded), {channel} (the sales channel code), {YYYY}, {YY}, {MM}. The sequence resets yearly, per channel, while the number itself must be unique across the whole platform — so a pattern shared by two channels needs {channel} in it.',
+      groupCode: 'invoices',
+      valueType: 'string',
+      defaultValue: 'NK {seq}/{channel}/{YYYY}',
+    },
+    {
       code: INVOICES_SETTING_CODES.STOREFRONT_BASE_URL,
       name: 'Storefront base URL (for invoice email links)',
       description:
@@ -180,6 +217,11 @@ export const manifest = defineModuleManifest({
   // `admin_roles` is where the one-time grant of the document-template
   // permissions writes (N3); it is non-deactivatable.
   dependencies: [
+    // `_i18n` owns `adminI18nService`, from which an invoice's PDF labels and
+    // non-product line names are taken in the invoice's language (issue #95).
+    // It declares `activation.nonDeactivatable`, so the edge costs no operator
+    // an activation control.
+    '_i18n',
     'admin_roles',
     'assets_library',
     'auth',
@@ -199,6 +241,48 @@ export const manifest = defineModuleManifest({
       reason:
         'InvoiceService.issue holds pending only when the ledger module is present and numbering is vendor.',
     },
+    {
+      moduleId: 'payments',
+      name: 'paymentReadPort',
+      kind: 'degrades-without',
+      whenAbsent:
+        "An issued invoice records as paid the order's stored total when the order is paid, and nothing otherwise.",
+      reason:
+        'InvoiceService.issue records as paid what was captured for the order (issue #417), which the payments module knows.',
+    },
+    {
+      moduleId: 'returns',
+      name: 'returnRefundReadPort',
+      kind: 'degrades-without',
+      whenAbsent:
+        'An issued invoice deducts from what was paid only the refunds the payments module recorded; a return refunded by hand or credited to the credit limit is not deducted.',
+      reason:
+        'InvoiceService.issue deducts the refunds a settled return made outside payments (issue #428), which the returns module records.',
+    },
+    {
+      moduleId: 'returns',
+      name: 'returnCaseCommandPort',
+      kind: 'degrades-without',
+      whenAbsent: 'An issued VAT invoice is followed by no corrective invoice: no complaint can be waiting for one.',
+      reason:
+        'InvoiceService.issue issues, straight after an order\'s first VAT invoice, the corrective invoices of the complaints settled before it (issue #2754), through the returns module.',
+    },
+    {
+      moduleId: 'returns',
+      name: 'unfinishedSettlementReadPort',
+      kind: 'degrades-without',
+      whenAbsent: 'A VAT invoice is issued without asking whether a return of the order is still being settled: no return can be.',
+      reason:
+        'InvoiceService.issue refuses, and automatic issuing defers, the first VAT invoice of an order with a return whose settlement was started and not finished (issue #2903), which the returns module knows.',
+    },
+    {
+      moduleId: 'related_payers',
+      name: 'paidOrderRecipientsPort',
+      kind: 'degrades-without',
+      whenAbsent: 'The invoice e-mail of an order another organization pays for goes to the buyer alone.',
+      reason:
+        'InvoiceEmailDispatcher sends the invoice also to the payer\'s members who see the orders it pays for (issue #3387), which the related_payers module knows.',
+    },
   ],
   settings: invoicesSettingsManifest,
   i18n: { bundlesDir: 'i18n' },
@@ -217,17 +301,63 @@ export const manifest = defineModuleManifest({
         { key: 'invoice.downloadUrl', label: 'Download link', sampleValue: 'https://shop.example.com/orders/…' },
       ],
     },
+    // Issue #3284 — sent under the same setting as the invoice.
+    {
+      code: 'invoice_correction_issued',
+      name: 'Corrective invoice issued',
+      group: 'invoices',
+      variables: [
+        { key: 'invoice.number', label: 'Corrective invoice number', sampleValue: 'FK 3/2026' },
+        { key: 'invoice.total', label: 'Corrected amount', sampleValue: '14.13' },
+        { key: 'invoice.currency', label: 'Currency', sampleValue: 'PLN' },
+        { key: 'order.businessId', label: 'Order number', sampleValue: 'ORD-1042' },
+        { key: 'invoice.downloadUrl', label: 'Download link', sampleValue: 'https://shop.example.com/orders/…' },
+      ],
+    },
+    {
+      code: 'debit_note_issued',
+      name: 'Debit note issued',
+      group: 'invoices',
+      variables: [
+        { key: 'debitNote.number', label: 'Debit note number', sampleValue: 'NK 1/2026' },
+        { key: 'debitNote.total', label: 'Debit note total', sampleValue: '2.00' },
+        { key: 'debitNote.currency', label: 'Currency', sampleValue: 'PLN' },
+        { key: 'order.businessId', label: 'Order number', sampleValue: 'ORD-1042' },
+        { key: 'debitNote.downloadUrl', label: 'Link to the return', sampleValue: 'https://shop.example.com/returns/…' },
+      ],
+    },
+    // Issue #3459 — a proforma is a request for payment and has a template of its own.
+    {
+      code: 'proforma_issued',
+      name: 'Proforma issued',
+      group: 'invoices',
+      variables: [
+        { key: 'proforma.number', label: 'Proforma number', sampleValue: 'PF 26/2026' },
+        { key: 'proforma.total', label: 'Proforma total', sampleValue: '6648.15' },
+        { key: 'proforma.currency', label: 'Currency', sampleValue: 'PLN' },
+        { key: 'order.businessId', label: 'Order number', sampleValue: 'ORD-1042' },
+        { key: 'proforma.orderUrl', label: 'Order page link', sampleValue: 'https://shop.example.com/orders/…' },
+      ],
+    },
   ],
   permissions: [
-    { code: 'invoices:read', label: 'View invoices and download invoice PDFs' },
+    // Issue #177 (advisory, D-175) — the list filters by organization with the
+    // shared organization picker, which lists through `customers:read`.
+    {
+      code: 'invoices:read',
+      label: 'View invoices and download invoice PDFs',
+      requires: ['customers:read'],
+    },
     { code: 'invoices:write', label: 'Issue/correct invoices and configure invoicing' },
   ],
   /**
-   * The three error codes this module owns — feature 090 Phase 3
+   * The error codes this module owns — feature 090 Phase 3
    * (`specs/090-module-owned-error-codes/contracts/error-code-declaration.md`
    * §1.1). This is where each sentence is looked up from: `errors.<CODE>` in this
-   * module's own `i18n/{en,pl}.json`, which already holds all three in both
-   * languages.
+   * module's own `i18n/{en,pl}.json`, which holds all of them in both
+   * languages. The first three came from the routing capture described below;
+   * `INVOICE_ORDER_REFUNDED` was minted later (issue #417) and is recorded in
+   * `MINTED_ERROR_CODES` instead.
    *
    * The list is answer-preserving, not a judgement (§6.2 and §6.5): it is exactly
    * what the prefix chain in `@endora-commerce/mod-i18n` routes here today,
@@ -274,11 +404,14 @@ export const manifest = defineModuleManifest({
    *   and lose the other.
    * - `INVOICE_NOT_READY` — neither raise site passes `details` at all, so it
    *   carries no token.
+   * - `INVOICE_ORDER_REFUNDED` — `invoice-service.ts` raises it without
+   *   `details`, so it carries no token.
    *
-   * The bundle holds a sentence for all four and for no fifth, and
+   * The bundle holds a sentence for each of these keys and for no other, and
    * `backend/test/unit/invoices/error-sentences.test.ts` enumerates the same
-   * seven keys by hand. Both agree with the raise sites; neither is the
-   * authority, because a token nobody has written a sentence for is still a token
+   * sixteen keys by hand (eight before issue #633). Both agree with the raise
+   * sites; neither is the authority, because a token nobody has written a
+   * sentence for is still a token
    * (`specs/090-module-owned-error-codes/migration-runbook.md` §5).
    */
   errorCodes: [
@@ -288,6 +421,39 @@ export const manifest = defineModuleManifest({
       code: 'INVOICE_NUMBER_PATTERN_COLLIDES',
       tokens: ['no_sequence_token', 'other_channel'],
     },
+    // Minted by issue #417 (owner ruling of 2026-10-24): `invoice-service.ts`
+    // refuses to invoice an order refunded in full before it was invoiced. No
+    // `details`, so no token.
+    { code: 'INVOICE_ORDER_REFUNDED' },
+    // Minted by issue #2903 — the first VAT invoice of an order waits for a
+    // return whose settlement was started and not finished. One reason, so no
+    // token; `details.reference` names the return.
+    { code: 'INVOICE_RETURN_UNFINISHED' },
+    // Issue #633 (#86) — business refusals of issuance and correction that were
+    // `VALIDATION_FAILED` with an English sentence. `seller-settings.ts` raises
+    // the first; `corrective-invoice.ts` the four correction refusals, which
+    // reach an operator settling a return. The two `details.code` tokens the
+    // currency and lines-total refusals used to carry are gone: each code has
+    // one reason, except the two tokens declared below.
+    { code: 'INVOICE_SELLER_DATA_MISSING' },
+    { code: 'INVOICE_CORRECTION_CURRENCY_MISMATCH' },
+    { code: 'INVOICE_CORRECTION_TOTAL_EXCEEDS_LINES', tokens: ['below_charges'] },
+    { code: 'INVOICE_CORRECTION_EXCEEDS_RATE_REMAINING' },
+    {
+      code: 'INVOICE_CORRECTION_EXCEEDS_CHARGE_REMAINING',
+      tokens: ['delivery', 'payment_surcharge'],
+    },
+    { code: 'INVOICE_CORRECTION_EMPTY' },
+    // Issue #2787 (PR 3) — `debit-note-service.ts` refuses a debit note with
+    // no line or no amount. Its `details` carry `returnCaseId`, no token.
+    { code: 'DEBIT_NOTE_EMPTY' },
+    // Issue #2903 — the same service refuses a note asked again for a case
+    // with other amounts than the note issued for it states. No token.
+    { code: 'DEBIT_NOTE_AMOUNT_CHANGED' },
+    // Issue #3448 — `invoice-service.ts` refuses a second proforma, naming the
+    // issued one's number, and a proforma for a cancelled order. No token.
+    { code: 'PROFORMA_ALREADY_ISSUED' },
+    { code: 'PROFORMA_ORDER_CANCELLED' },
   ],
   actions: [
     {
@@ -297,8 +463,23 @@ export const manifest = defineModuleManifest({
       icon: 'FileText',
       targetRoute: '/invoices',
       requiredPermission: 'invoices:read',
-      keywords: ['invoices', 'faktury', 'vat', 'billing'],
+      keywords: ['invoices', 'vat', 'billing'],
+      keywordsKey: 'actions.openInvoices.keywords',
       weight: 240,
+    },
+    {
+      // Issue #2787 (PR 3) — the debit notes damages withheld on returns are
+      // documented by: a tab of Invoices, reached under ⌘K too.
+      id: 'open-debit-notes',
+      labelKey: 'actions.openDebitNotes.label',
+      descriptionKey: 'actions.openDebitNotes.description',
+      icon: 'FileText',
+      targetRoute: '/invoices/debit-notes',
+      entryApiRoute: '/api/v1/admin/debit-notes',
+      requiredPermission: 'invoices:read',
+      keywords: ['debit notes', 'damages'],
+      keywordsKey: 'actions.openDebitNotes.keywords',
+      weight: 238,
     },
   ],
   activation: { settingCode: 'invoices.enabled', default: true },
@@ -412,4 +593,19 @@ export const manifest = defineModuleManifest({
   blockCategories: [
     { key: 'invoice', titleKey: 'blocks.category.invoice', contexts: ['invoice'], weight: 10 },
   ],
+  /**
+   * `specs/192-organization-merge/` T044 — an Organization merge re-points the
+   * loser's invoices to the survivor in the `records` phase; the printed
+   * document is unchanged (FR-043, `contracts/participant-dispositions.md` §A).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'invoices',
+        phase: 'records',
+        references: [{ entity: 'Invoice', property: 'organizationId', disposition: 're_point' }],
+      },
+    ],
+  },
 });

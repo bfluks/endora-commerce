@@ -13,8 +13,10 @@ import {
   SEED_ADDRESS_DELIVERY_ID,
   SEED_DELIVERY_METHOD_ID,
   SEED_PAYMENT_METHOD_ID,
+  topUpStock,
 } from '../../helpers/seed-commerce.js';
 import { withModuleOff } from '../../helpers/off-state.js';
+import { withModulesDeactivated } from '../../helpers/modules-deactivated.js';
 import { TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { CRM_SETTING_CODES } from '../../../../packages/modules/crm/src/manifest.js';
 import {
@@ -126,7 +128,7 @@ describe('crm — documents created from an Opportunity (US10)', () => {
     h = await setupBackendServer();
     orderChannelId = await systemDefaultSalesChannelId(h.em());
     await restoreDefaultCrmWorkflow(h.em());
-    await h.em().execute(`update "stock_levels" set "on_hand" = 10000`);
+    await topUpStock(h.em(), [SEED_PRODUCT_101_ID], 10_000);
     foreignOrganizationId = await seedCrmOrganization(h.em(), 'origin-foreign');
   });
 
@@ -425,7 +427,10 @@ describe('crm — documents created from an Opportunity (US10)', () => {
       const rep = await seedCrmSalesRep(h.em(), [TEST_ORGANIZATION_ID], ['rfqs:handle', 'crm:read', 'crm:write']);
       try {
         const opportunity = await createCrmOpportunity(h);
-        const rfq = await createQuoteRequest({ type: ORIGIN_TYPE, id: opportunity.id }, rep.cookies);
+        // FR-023: an unmapped rfqs:handle role is fail-closed while product_visibility_rules is on; the test server switches it on, the module ships off.
+        const rfq = await withModulesDeactivated(['product_visibility_rules'], () =>
+          createQuoteRequest({ type: ORIGIN_TYPE, id: opportunity.id }, rep.cookies),
+        );
         expect((await detail(opportunity.id)).links).toEqual([
           expect.objectContaining({ documentId: rfq.id, linkSource: 'created_from_opportunity' }),
         ]);
