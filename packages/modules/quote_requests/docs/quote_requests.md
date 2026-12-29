@@ -856,7 +856,9 @@ the quote says what to ship.
   to complete the quote, and cannot order it until then
   (`409 QUOTE_AWAITING_SELLER`). When the last missing variant is set, they are
   told once, by e-mail (`quote_request_customer_variant_completed`), in the
-  notification centre and by push. A basket already filled from the quote keeps its line without a
+  notification centre and by push — unless they have asked for a change to the
+  offer: the quote then still waits for the seller's answer, and nobody is told
+  that they can go on. A basket already filled from the quote keeps its line without a
   variant; the customer orders from the quote again.
 - **The validity date can move with the variant**, because the customer waited
   for the seller. The dialog shows the date and proposes a new one when it has
@@ -2245,6 +2247,7 @@ There are two sides.
 | A buyer re-submits a request (a new request) | as above | bell and e-mail |
 | A buyer accepts the offer | as above | bell |
 | A buyer rejects the offer | as above | bell |
+| A buyer asks for a change to the offer | as above | bell |
 | The request expires | e-mail, centre entry, push | bell |
 | An operator shares a quote prepared on the buyer's behalf | e-mail, centre entry, push | — |
 | An operator saves a new offer (revision) | e-mail, centre entry, push | — |
@@ -2267,7 +2270,7 @@ role change after the change was saved adds nobody.
 
 ### What each channel carries
 
-- **Buyer e-mail** — one of ten e-mails in the *Quote requests* group of
+- **Buyer e-mail** — one of eleven e-mails in the *Quote requests* group of
   **E-mail templates**, in the recipient's language when the request's sales
   channel offers it, else in that channel's default language (for a request
   raised with no channel, the language on the account, else English). It names the request number
@@ -2306,7 +2309,7 @@ number and nothing more.
 
 ### The e-mails
 
-All twelve are switched on by default. Their subject and content are edited
+All thirteen are switched on by default. Their subject and content are edited
 per language and sales channel, or each e-mail is switched off, under
 **E-mail templates**; each ships English and Polish defaults.
 
@@ -2322,6 +2325,7 @@ per language and sales channel, or each e-mail is switched off, under
 | `quote_request_customer_approved` | buyer side | an operator approves the request |
 | `quote_request_customer_canceled` | buyer side | an operator cancels the request |
 | `quote_request_customer_variant_completed` | buyer side | an operator sets the last missing variant of a quote the customer was waiting for |
+| `quote_request_customer_change_requested` | buyer side | a buyer asks for a change to the offer |
 | `quote_request_operator_submitted` | operator side | a buyer submits a request |
 | `quote_request_operator_resubmitted` | operator side | a buyer re-submits a request |
 
@@ -2329,7 +2333,8 @@ Every e-mail can use `quote.number`, `customer.name` (the recipient),
 `organization.name` and `channel.name`; the buyer e-mails also `quote.url`
 (empty when there is no link, and the button is then left out). Per e-mail:
 `actor.name` (the buyer who acted) for submitted, re-submitted, accepted,
-rejected and both operator e-mails; `quote.previousNumber` for both
+rejected, a requested change and both operator e-mails; `comment` (what the
+buyer asks for) for a requested change; `quote.previousNumber` for both
 re-submitted e-mails; `reason` for rejected and canceled; `quote.validUntil` for
 prepared (the date the share wrote), revised and approved; `quote.revisionNumber` for revised;
 `quote.lineCount` and `quote.adminUrl` (the link to the request in the admin

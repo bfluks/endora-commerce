@@ -847,7 +847,8 @@ mówiło, co wysłać.
   wprowadzeniem tej reguły albo z wariantem usuniętym później — czyta, że sprzedawca musi uzupełnić
   ofertę, i do tego czasu nie może jej zamówić (`409 QUOTE_AWAITING_SELLER`). Gdy ustalono ostatni
   brakujący wariant, dostaje jedną wiadomość: e-mailem (`quote_request_customer_variant_completed`),
-  w centrum powiadomień i jako push. Koszyk wypełniony wcześniej z tej oferty zachowuje pozycję bez wariantu; klient
+  w centrum powiadomień i jako push — chyba że poprosił o zmianę oferty: oferta nadal czeka wtedy
+  na odpowiedź sprzedawcy i nikt nie dostaje informacji, że może kontynuować. Koszyk wypełniony wcześniej z tej oferty zachowuje pozycję bez wariantu; klient
   składa zamówienie z oferty jeszcze raz.
 - **Razem z wariantem można przesunąć termin ważności**, bo klient czekał na sprzedawcę. Okno
   pokazuje termin i proponuje nowy, gdy obecny minął albo zostało do niego mniej niż tydzień:
@@ -2131,6 +2132,7 @@ Są dwie strony.
 | Kupujący składa zapytanie ponownie (nowe zapytanie) | jak wyżej | dzwonek i e-mail |
 | Kupujący akceptuje ofertę | jak wyżej | dzwonek |
 | Kupujący odrzuca ofertę | jak wyżej | dzwonek |
+| Kupujący prosi o zmianę oferty | jak wyżej | dzwonek |
 | Zapytanie wygasa | e-mail, wpis w centrum, push | dzwonek |
 | Operator udostępnia ofertę przygotowaną w imieniu kupującego | e-mail, wpis w centrum, push | — |
 | Operator zapisuje nową ofertę (rewizję) | e-mail, wpis w centrum, push | — |
@@ -2155,7 +2157,7 @@ nie dodaje.
 
 ### Co niesie każdy kanał
 
-- **E-mail do kupującego** — jeden z dziesięciu e-maili w grupie *Zapytania
+- **E-mail do kupującego** — jeden z jedenastu e-maili w grupie *Zapytania
   ofertowe* w **Szablonach e-maili**, w języku odbiorcy, o ile kanał sprzedaży zapytania
   go oferuje, a w przeciwnym razie w domyślnym języku tego kanału (dla zapytania
   złożonego bez kanału w języku zapisanym na koncie, a bez niego po angielsku). Podaje numer
@@ -2197,7 +2199,7 @@ więcej.
 
 ### E-maile
 
-Wszystkie dwanaście jest domyślnie włączonych. Ich temat i treść edytuje się —
+Wszystkie trzynaście jest domyślnie włączonych. Ich temat i treść edytuje się —
 dla każdego języka i kanału sprzedaży — albo wyłącza każdy z nich w **Szablonach
 e-maili**; każdy ma domyślną treść po angielsku i po polsku.
 
@@ -2213,6 +2215,7 @@ e-maili**; każdy ma domyślną treść po angielsku i po polsku.
 | `quote_request_customer_approved` | strona kupującego | operator zatwierdza zapytanie |
 | `quote_request_customer_canceled` | strona kupującego | operator anuluje zapytanie |
 | `quote_request_customer_variant_completed` | strona kupującego | operator ustala ostatni brakujący wariant w ofercie, na którą klient czekał |
+| `quote_request_customer_change_requested` | strona kupującego | kupujący prosi o zmianę oferty |
 | `quote_request_operator_submitted` | strona operatora | kupujący składa zapytanie |
 | `quote_request_operator_resubmitted` | strona operatora | kupujący składa zapytanie ponownie |
 
@@ -2220,7 +2223,8 @@ Każdy e-mail może używać `quote.number`, `customer.name` (odbiorca),
 `organization.name` i `channel.name`; e-maile do kupującego także `quote.url`
 (pusty, gdy nie ma odnośnika — przycisk jest wtedy pomijany). Dla
 poszczególnych e-maili: `actor.name` (kupujący, który działał) przy złożeniu,
-ponownym złożeniu, akceptacji, odrzuceniu i w obu e-mailach do operatora;
+ponownym złożeniu, akceptacji, odrzuceniu, prośbie o zmianę i w obu e-mailach
+do operatora; `comment` (treść prośby) przy prośbie o zmianę;
 `quote.previousNumber` w obu e-mailach o ponownym złożeniu; `reason` przy
 odrzuceniu i anulowaniu; `quote.validUntil` przy przygotowaniu (termin zapisany
 przez udostępnienie), rewizji i zatwierdzeniu; `quote.revisionNumber` przy rewizji; `quote.lineCount` oraz

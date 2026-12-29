@@ -1002,7 +1002,7 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.onBoot(() => {
     const registry = lazyPort<EmailDefaultsRegistryPort>(ctx, 'emailDefaultsPort');
     registry.register(QUOTE_REQUEST_PDF_EMAIL_CODE, QUOTE_REQUEST_PDF_EMAIL_DEFAULT, 'quote_requests');
-    // `specs/179-rfq-and-customer-notifications/` FR-020 — the eleven
+    // `specs/179-rfq-and-customer-notifications/` FR-020 — the thirteen
     // notification e-mails' defaults (en, pl), the same contribution.
     for (const [code, defaults] of Object.entries(QUOTE_NOTIFICATION_EMAIL_DEFAULTS)) {
       registry.register(code, defaults, 'quote_requests');
