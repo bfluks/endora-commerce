@@ -191,7 +191,7 @@ export function RfqDetailActions({
         {/*
           Reject is never gated. !1137 refuses it nowhere: declining a lapsed offer consumes no
           price the seller committed to, and refusing it would leave the buyer no way to clear a
-          row they have already been told is dead. Spec 225 (FR-033) keeps it on a quote being
+          row they have already been told is dead. specs/225-quote-decline-reasons (FR-033) keeps it on a quote being
           changed.
         */}
         {awaitingAnswer || changing ? (

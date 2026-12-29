@@ -24,7 +24,7 @@ const { POST } = await import('../../app/api/flash/route');
 const { ForgetFlash } = await import('../../components/ForgetFlash');
 const { readQuoteAnswerFlash, setQuoteAnswerFlash } = await import('../../lib/session');
 
-describe('the answer to a quote (spec 225)', () => {
+describe('the answer to a quote (specs/225-quote-decline-reasons)', () => {
   const QUOTE = '11111111-2222-4333-8444-555555555555';
   afterEach(() => jar.clear());
 

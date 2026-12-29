@@ -44,7 +44,7 @@ beforeEach(() => {
   answered.state = null;
 });
 
-describe('the decline without JavaScript, answered (225)', () => {
+describe('the decline without JavaScript, answered (specs/225-quote-decline-reasons)', () => {
   it('starts closed, empty and silent', () => {
     const html = render();
     expect(html).not.toMatch(/<details[^>]*\sopen=""/);

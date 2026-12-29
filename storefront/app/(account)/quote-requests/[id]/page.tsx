@@ -68,9 +68,9 @@ const CELL = '@max-[600px]:px-2 @max-[600px]:text-[12px]';
  * Customer Quote Request detail (feature 008 / T034). Mode-driven UI:
  *   - Pending without revision flag → read-only summary + "Submit again".
  *   - Pending or Created from admin with awaiting flag → comparison
- *     view + Accept, Ask for a change and Reject (spec 225: Reject opens a
+ *     view + Accept, Ask for a change and Reject (specs/225-quote-decline-reasons: Reject opens a
  *     window with the decline reasons).
- *   - Being changed (spec 225) → the seller is preparing an answer; Reject only.
+ *   - Being changed (specs/225-quote-decline-reasons) → the seller is preparing an answer; Reject only.
  *   - Approved / Completed / Canceled / Expired / Superseded → read-only summary.
  *
  * Approve-revision and reject-revision are server actions that hand

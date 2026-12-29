@@ -23,8 +23,8 @@ import { apiGet, type RequestContext } from './client';
  *   - PATCH /:id                          customer-side draft edit
  *   - POST  /:id/accept-revision         accept a sales-rep revision
  *   - POST  /:id/reject-revision         reject a revision, with a reason from the list
- *   - POST  /:id/request-change          ask for a change to an offer (spec 225)
- *   - GET   /decline-reasons             the active decline reasons (spec 225)
+ *   - POST  /:id/request-change          ask for a change to an offer (specs/225-quote-decline-reasons)
+ *   - GET   /decline-reasons             the active decline reasons (specs/225-quote-decline-reasons)
  *   - POST  /:id/resubmit                clone into a new Pending RFQ
  */
 
@@ -149,7 +149,7 @@ export interface RfqDetail {
   currentRevisionNumber: number;
   lastCustomerSeenRevisionNumber: number;
   headerNote: string | null;
-  /** The comment of a decline or cancel; on a quote closed before spec 225, its only text. */
+  /** The comment of a decline or cancel; on a quote closed before specs/225-quote-decline-reasons, its only text. */
   cancellationReason: string | null;
   /**
    * `specs/225-quote-decline-reasons/` (customer-api.md §5) — every field below is absent on an

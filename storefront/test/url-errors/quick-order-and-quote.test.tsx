@@ -367,7 +367,7 @@ describe('quote request — the actions redirect with a code', () => {
    * the page names still travels, while a refusal it cannot name is answered to the window, which
    * keeps what was typed. Neither carries the API's sentence.
    */
-  describe('from the answer windows (225)', () => {
+  describe('from the answer windows (specs/225-quote-decline-reasons)', () => {
     const windowAction = async (name: string) => {
       const action = actionsOf(await quoteTree()).get(name);
       if (!action) throw new Error(`the quote page hands no ${name}`);
@@ -478,10 +478,10 @@ describe('quote request — the actions redirect with a code', () => {
   });
 
   /**
-   * Spec 225 — *Reject* without JavaScript, where its window cannot open: a form whose refusal the
+   * specs/225-quote-decline-reasons — *Reject* without JavaScript, where its window cannot open: a form whose refusal the
    * buyer can act on comes back with what was sent, and whose other answers are redirects.
    */
-  describe('the decline without JavaScript (225)', () => {
+  describe('the decline without JavaScript (specs/225-quote-decline-reasons)', () => {
     const IDLE = { refusal: null };
     const formAction = async () => {
       const action = actionsOf(await quoteTree()).get('rejectQuoteFormAction');

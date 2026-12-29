@@ -2,7 +2,7 @@
 "@endora-commerce/mod-quote-requests": minor
 ---
 
-Customers answer an offer with a reason or a change request (spec 225).
+Customers answer an offer with a reason or a change request (`specs/225-quote-decline-reasons/`).
 
 - **Behaviour change of `POST /api/v1/quote-requests/:id/reject-revision`**: while the list of decline reasons has an active reason, a decline without `reasonCode` is refused with `422 RFQ_DECLINE_REASON_REQUIRED`. The refusal comes after `404` and the quote's own refusals (`RFQ_SUPERSEDED`, `RFQ_NOT_QUOTED`, `VERSION_CONFLICT`) and writes nothing. While the list is empty, or every reason is archived, a decline without a reason works as before. The operator's cancel and `quoteRequestCommandPort.cancel` do not require a reason.
 - The storefront's quote page: *Reject* opens a window with the active reasons in list order and an optional comment; while reasons are offered, confirming without one sends nothing. A *required* or *unavailable* refusal reloads the reasons and keeps the comment. *Ask for a change* stands beside *Accept* while an offer awaits the answer, also past its validity date, with one required comment of up to 2000 characters.

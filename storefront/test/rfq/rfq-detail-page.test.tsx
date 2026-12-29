@@ -340,7 +340,7 @@ describe('quote page — Submit again ability for outside-organization viewers',
 });
 
 /** `specs/225-quote-decline-reasons/` T035 (FR-021, FR-024, FR-030, FR-034). */
-describe('quote page — a closed quote and a quote being changed (225)', () => {
+describe('quote page — a closed quote and a quote being changed (specs/225-quote-decline-reasons)', () => {
   const saved = structuredClone(detail);
   afterEach(() => {
     for (const key of Object.keys(detail)) delete (detail as unknown as Record<string, unknown>)[key];

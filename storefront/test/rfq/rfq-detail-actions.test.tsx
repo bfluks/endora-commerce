@@ -172,7 +172,7 @@ describe('the action row speaks the page language', () => {
     const awaiting = render({ status: 'Pending', awaiting: true, expiresAt: FUTURE });
     expect(awaiting).toContain('>Accept revision<');
     expect(awaiting).toContain('>Reject<');
-    // Spec 225 moved the comment from a field in the row into the decline window.
+    // specs/225-quote-decline-reasons moved the comment from a field in the row into the decline window.
     expect(awaiting).toContain('>Comment (optional)</label>');
     expect(awaiting).not.toMatch(POLISH);
 
@@ -279,7 +279,7 @@ describe('a quote with a line only the seller can complete (#3558)', () => {
 });
 
 /** `specs/225-quote-decline-reasons/` — the decline window and *Ask for a change* (FR-010, FR-030, FR-033). */
-describe('the answers to an offer (225)', () => {
+describe('the answers to an offer (specs/225-quote-decline-reasons)', () => {
   const REASONS = [
     { code: 'price_too_high', name: 'Price too high' },
     { code: 'delivery_time', name: 'Delivery time' },

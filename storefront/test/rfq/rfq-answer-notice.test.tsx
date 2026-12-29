@@ -118,7 +118,7 @@ async function answer(outcome: 'rejected' | 'change-requested' | null): Promise<
 const forgets = (): number => fetchMock.mock.calls.filter(([url]) => url === '/api/flash?name=quote-answer').length;
 const notice = (): HTMLElement | null => host.querySelector('#rfq-answer-notice');
 
-describe('the notice of an answer (225)', () => {
+describe('the notice of an answer (specs/225-quote-decline-reasons)', () => {
   it('is focused and forgotten once it is shown', async () => {
     await answer('rejected');
     expect(notice()?.textContent).toBe(REJECTED);
