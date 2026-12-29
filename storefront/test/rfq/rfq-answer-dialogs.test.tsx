@@ -2,6 +2,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { redirect } from 'next/navigation';
 import { tForLocale } from '../../lib/i18n/messages';
 import type { RfqRejectInput, RfqRejectRefusal } from '../../components/rfq/RfqRejectDialog';
 import type { RfqChangeRequestInput, RfqChangeRequestRefusal } from '../../components/rfq/RfqChangeRequestDialog';
@@ -125,6 +126,8 @@ describe('the decline window (FR-010, FR-011)', () => {
     expect(group.getAttribute('aria-invalid')).toBe('true');
     expect(describedText(el, group)).toContain(t('account.quoteRequest.decline.reasonMissing'));
     expect(comment(el).value).toBe('Too expensive for us');
+    // On the list the sentence is about, not back on the confirm.
+    expect(document.activeElement).toBe(radios(el)[0]);
 
     await click(radios(el)[1]!);
     await click(confirmReject(el));
@@ -262,6 +265,18 @@ describe('the decline window when the list or the request fails', () => {
     expect(comment(el).value).toBe('Lead time');
   });
 
+  it('hands the redirect of a decline that went through to the router, not to the window', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const el = await openReject({ reasons: [], reject: async () => redirect(`/quote-requests/${RFQ_ID}`) });
+      // Rethrown for the router, which this harness lacks: `act` hands it on, and the root is gone.
+      await expect(click(confirmReject(el))).rejects.toMatchObject({ digest: expect.stringContaining('NEXT_REDIRECT') });
+      expect(error).not.toHaveBeenCalledWith('[quote-requests] reject did not complete', expect.anything());
+    } finally {
+      error.mockRestore();
+    }
+  });
+
   it('answers the offer that was on screen when the window opened', async () => {
     const reject = vi.fn(async () => undefined);
     const options = { reasons: [], reject };
@@ -295,6 +310,7 @@ describe('the change-request window (FR-030)', () => {
     expect(dialogOpen(el)).toBe(true);
     expect(comment(el).getAttribute('aria-invalid')).toBe('true');
     expect(describedText(el, comment(el))).toContain(t('account.quoteRequest.change.commentMissing'));
+    expect(document.activeElement).toBe(comment(el));
 
     await type(comment(el), 'Please quote 500 pieces instead of 300');
     await click(confirmChange(el));
@@ -334,6 +350,18 @@ describe('the change-request window (FR-030)', () => {
       await type(comment(el), 'Shorter delivery, please');
       await click(confirmChange(el));
       expect(error).toHaveBeenCalledWith(expect.any(String), lost);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('hands the redirect of a change request that went through to the router, not to the window', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const el = await openChange(async () => redirect(`/quote-requests/${RFQ_ID}`));
+      await type(comment(el), 'Shorter delivery, please');
+      await expect(click(confirmChange(el))).rejects.toMatchObject({ digest: expect.stringContaining('NEXT_REDIRECT') });
+      expect(error).not.toHaveBeenCalledWith('[quote-requests] change request did not complete', expect.anything());
     } finally {
       error.mockRestore();
     }
