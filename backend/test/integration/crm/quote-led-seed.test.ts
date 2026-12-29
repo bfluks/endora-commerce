@@ -54,7 +54,7 @@ describe('crm quote-led defaults — seeded once on the first switch-on', () => 
     expect(await sql(`select * from "crm_seed_marks"`)).toEqual([]);
   });
 
-  it('switching the mode on seeds the stock workflow: four new stages, eight mappings (219: superseded mapped), the edges', async () => {
+  it('switching the mode on seeds the stock workflow: five new stages, ten mappings (219: superseded, 225: the change triggers), the edges', async () => {
     const before = await stages();
     await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
     // The settings event is best-effort; the call the sweep makes is idempotent.
@@ -64,6 +64,7 @@ describe('crm quote-led defaults — seeded once on the first switch-on', () => 
     const added = after.filter((stage) => !before.some((old) => old.code === stage.code));
     expect(added.map((stage) => [stage.code, stage.kind])).toEqual([
       ['shared', 'open'],
+      ['being_changed', 'open'],
       ['expired', 'lost'],
       ['superseded', 'closed'],
       ['discarded', 'closed'],
@@ -80,6 +81,9 @@ describe('crm quote-led defaults — seeded once on the first switch-on', () => 
     expect(await mappings()).toEqual([
       { trigger_code: 'accepted', opportunity_status_code: 'won' },
       { trigger_code: 'canceled', opportunity_status_code: 'lost' },
+      // `specs/225-quote-decline-reasons/` FR-051 — a first switch-on maps the two change triggers.
+      { trigger_code: 'change_answered', opportunity_status_code: 'shared' },
+      { trigger_code: 'change_requested', opportunity_status_code: 'being_changed' },
       { trigger_code: 'converted', opportunity_status_code: 'won' },
       { trigger_code: 'draft_discarded', opportunity_status_code: 'discarded' },
       { trigger_code: 'expired', opportunity_status_code: 'expired' },
@@ -89,8 +93,9 @@ describe('crm quote-led defaults — seeded once on the first switch-on', () => 
       { trigger_code: 'superseded', opportunity_status_code: 'superseded' },
     ]);
     expect(await edges()).toEqual(
-      expect.arrayContaining(['new>shared', 'negotiation>won', 'shared>won', 'shared>superseded', 'qualified>discarded']),
+      expect.arrayContaining(['new>shared', 'negotiation>won', 'shared>won', 'shared>superseded', 'qualified>discarded', 'shared>being_changed', 'being_changed>shared', 'being_changed>lost']),
     );
+    expect(added.find((stage) => stage.code === 'being_changed')?.name).toEqual({ en: 'Being changed', pl: 'W trakcie zmian' });
   });
 
   it('off and on again seeds nothing more, even after a seeded stage was deleted', async () => {
@@ -124,5 +129,26 @@ describe('crm quote-led defaults — seeded once on the first switch-on', () => 
     expect((await mappings()).map((m) => m.trigger_code)).not.toContain('expired');
     const [mark] = await sql<{ summary: { kindMismatch: string[] } }>(`select "summary" from "crm_seed_marks"`);
     expect(mark?.summary.kindMismatch).toEqual(['expired']);
+  });
+
+  it('225 — an installation seeded before the change triggers gains neither the stage nor a mapping by switching on', async () => {
+    await restoreDefaultCrmWorkflow(h.em());
+    await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, false);
+    // What the release before left: its stages and mappings, and the mark.
+    await sql(
+      `insert into "crm_opportunity_statuses" ("id", "code", "name", "default_name", "kind", "is_initial", "weight", "color", "created_at", "updated_at")
+       values (gen_random_uuid(), 'shared', '{"en":"Quote shared"}'::jsonb, 'Quote shared', 'open', false, 50, '#64748b', now(), now())`,
+    );
+    await sql(
+      `insert into "crm_quote_trigger_mappings" ("id", "trigger_code", "opportunity_status_code", "created_at", "updated_at")
+       values (gen_random_uuid(), 'shared', 'shared', now(), now())`,
+    );
+    await sql(`insert into "crm_seed_marks" ("key", "applied_at", "summary") values ('quote_led_defaults', now(), '{}'::jsonb)`);
+
+    await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
+    expect(await seed()).toBe('already-seeded');
+    expect((await stages()).map((stage) => stage.code)).not.toContain('being_changed');
+    expect(await mappings()).toEqual([{ trigger_code: 'shared', opportunity_status_code: 'shared' }]);
+    expect((await edges()).filter((edge) => edge.includes('being_changed'))).toEqual([]);
   });
 });

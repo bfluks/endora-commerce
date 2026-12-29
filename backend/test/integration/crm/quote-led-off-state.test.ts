@@ -9,6 +9,7 @@ import {
   OpportunityStatusChangedEventV2Schema,
   QUOTE_REQUEST_WEBHOOK_EVENT_TYPES,
   RFQ_ASSIGNED_EVENT,
+  RFQ_CHANGE_REQUESTED_EVENT,
   RFQ_PARTIES_CHANGED_EVENT,
   RFQ_RESUBMITTED_EVENT,
   RFQ_SHARED_EVENT,
@@ -24,6 +25,7 @@ import {
 import { TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { setEscapeHatchAuditSink, type EscapeHatchAuditRecord } from '../../../src/tenancy/escape-hatch.js';
 import { CustomerAccount, Webhook } from '../../helpers/package-entities.js';
+import { withModuleOff } from '../../helpers/off-state.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import type { WebhookJobData } from '../../../../packages/modules/webhooks/src/backend/services/webhook-queue.js';
 import { CRM_SETTING_CODES } from '../../../../packages/modules/crm/src/manifest.js';
@@ -513,5 +515,68 @@ describe('crm quote-led mode off — today’s behaviour (FR-003, US5 1)', () =>
     expect(labels).not.toContain('nav.quotesBoard.label');
     // Only the entries this feature conditioned are judged; every other one stays as it was.
     expect(nav).toHaveLength((crmAdmin.nav ?? []).filter((entry) => entry.whenSetting?.equals !== true).length);
+  });
+
+  // `specs/225-quote-decline-reasons/` T055 (FR-063) — with the mode or the whole module off, a
+  // change request is the quote's business alone: it succeeds and CRM records nothing.
+  it('a change request succeeds and leaves no outcome with the mode off and with crm off; with both on it moves the card', async () => {
+    const changeOutcomes = (opportunityId: string) =>
+      count(`select count(*)::int as n from "crm_quote_change_outcomes" where "opportunity_id" = ?`, [opportunityId]);
+    const ask = (id: string) =>
+      whenCrmEventSettled(h, RFQ_CHANGE_REQUESTED_EVENT, (payload) => payload['rfqId'] === id, async () => {
+        const detail = await h.app.inject({ method: 'GET', url: `/api/v1/quote-requests/${id}`, cookies: CRM_CUSTOMER });
+        const revision = (detail.json() as { data: { currentRevisionNumber: number } }).data.currentRevisionNumber;
+        const res = await h.app.inject({
+          method: 'POST',
+          url: `/api/v1/quote-requests/${id}/request-change`,
+          cookies: CRM_CUSTOMER,
+          payload: { expectedRevisionNumber: revision, comment: 'Two deliveries, please' },
+        });
+        expect(res.statusCode, res.body).toBe(200);
+      });
+    const revise = async (id: string) => {
+      const res = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/admin/quote-requests/${id}`,
+        cookies: CRM_ADMIN,
+        headers: { 'if-match': `"${await adminVersion(id)}"` },
+        payload: { items: [{ productId: SEED_PRODUCT_101_ID, quantity: 4, agreedUnitPrice: 9 }] },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+
+    await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
+    try {
+      await (h.container.resolve('crmQuoteLedSeedService') as { ensureSeeded(): Promise<string> }).ensureSeeded();
+      const id = await adminDraft();
+      const [pair] = await sql<{ opportunity_id: string }>(
+        `select "opportunity_id" from "crm_quote_opportunities" where "quote_request_id" = ? and "state" = 'created'`,
+        [id],
+      );
+      const opportunityId = pair!.opportunity_id;
+      await share(id);
+
+      await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, false);
+      await ask(id);
+      expect(await changeOutcomes(opportunityId)).toBe(0);
+      await revise(id);
+      await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, true);
+
+      for (const axis of ['deactivated', 'platform-unavailable'] as const) {
+        await withModuleOff('crm', axis, async () => {
+          await ask(id);
+          await revise(id);
+        });
+        expect(await changeOutcomes(opportunityId), axis).toBe(0);
+      }
+
+      // Positive control: both on, the same request moves the card.
+      await ask(id);
+      await vi.waitFor(async () => expect(await changeOutcomes(opportunityId)).toBe(1), { timeout: 10_000, interval: 50 });
+      const [card] = await sql<{ status_code: string }>(`select "status_code" from "crm_opportunities" where "id" = ?`, [opportunityId]);
+      expect(card?.status_code).toBe('being_changed');
+    } finally {
+      await setCrmSetting(h, CRM_SETTING_CODES.QUOTE_LED_MODE, false);
+    }
   });
 });
