@@ -109,4 +109,23 @@ describe('146 — customer draft-edit rate limit [integration]', () => {
     const owner = await edit(mine.id, mine.version, 11);
     expect(owner.statusCode, owner.body).toBe(200);
   });
+
+  /**
+   * `specs/225-quote-decline-reasons/` T022 (customer-api.md §3, research R-05) — the change request
+   * takes the same limiter, in a bucket of its own route: refused requests count too.
+   */
+  it('refuses the 31st change request of one quote within a minute, and serves another quote', async () => {
+    const ask = (id: string) =>
+      h.app.inject({ method: 'POST', url: `/api/v1/quote-requests/${id}/request-change`, cookies: COOKIES, payload: { expectedRevisionNumber: 1, comment: 'x' } });
+    const first = await create();
+    for (let i = 0; i < 30; i += 1) {
+      const res = await ask(first.id);
+      expect(res.statusCode, res.body).not.toBe(429);
+    }
+    const refused = await ask(first.id);
+    expect(refused.statusCode, refused.body).toBe(429);
+    expect((refused.json() as { error: { code: string } }).error.code).toBe('RATE_LIMITED');
+    const other = await ask((await create()).id);
+    expect(other.statusCode, other.body).toBe(409);
+  });
 });
