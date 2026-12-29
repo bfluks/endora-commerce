@@ -127,7 +127,7 @@ export const MIGRATOR_DRIVING_TESTS: readonly MigratorDrivingTest[] = [
   {
     path: 'test/integration/quote_requests/decline-reasons-migration.test.ts',
     reason:
-      'Spec 225 T004: reverts and re-applies the quote_requests decline_reasons migration on ' +
+      'specs/225-quote-decline-reasons T004: reverts and re-applies the quote_requests decline_reasons migration on ' +
       'committed rows, statement by statement on one connection while another holds an open ' +
       'cancel, to prove the empty list, the constraints, the canceled_by backfill and its second ' +
       'pass, the repair statement and down()\'s refusal while a reason is stored. The migration ' +

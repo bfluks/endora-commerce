@@ -2,7 +2,7 @@
 "@endora-commerce/mod-quote-requests": minor
 ---
 
-Decline reasons for quotes (spec 225), backend. Nothing changes for anyone in this release: the list of reasons ships empty and no screen or API can add to it yet, so no reason is offered or required.
+Decline reasons for quotes (`specs/225-quote-decline-reasons/`), backend. Nothing changes for anyone in this release: the list of reasons ships empty and no screen or API can add to it yet, so no reason is offered or required.
 
 - A customer's decline (`POST /api/v1/quote-requests/:id/reject-revision`), an operator's cancel (`POST /api/v1/admin/quote-requests/:id/cancel`) and `quoteRequestCommandPort.cancel` accept an optional `reasonCode`. A named reason that does not exist or is archived is refused with `422 RFQ_DECLINE_REASON_UNAVAILABLE`, after the quote's own `404` and `409` refusals.
 - New routes `GET /api/v1/admin/quote-requests/decline-reasons` (`rfqs:read` or `rfqs:handle`) and `GET /api/v1/quote-requests/decline-reasons` (signed-in customers).

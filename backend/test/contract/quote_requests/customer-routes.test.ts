@@ -626,7 +626,7 @@ describe('Customer Quote Requests routes (US1)', () => {
    * reasons a signed-in customer is offered, and a declined quote's reason and closer. No write route
    * exists in this release, so the list is written directly.
    */
-  describe('225 — decline reasons', () => {
+  describe('specs/225-quote-decline-reasons — decline reasons', () => {
     const CUSTOMER = { b2b_session: 'stub-customer-session' };
     const sql = (statement: string, params: unknown[] = []) => h.em().fork().getConnection().execute(statement, params);
     const reasonRow = (id: string, code: string, defaultName: string, name: Record<string, string>, position: number, archived = false) =>

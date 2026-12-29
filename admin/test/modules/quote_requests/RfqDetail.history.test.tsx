@@ -433,7 +433,7 @@ describe.each<Language>(['en', 'pl'])('RfqHistory — %s', (language) => {
     expect(container.textContent).not.toMatch(/owner.unreachable/i);
   });
 
-  it('puts a decline reason above the comment, and leaves an entry without a reason as it was (spec 225, T010)', async () => {
+  it('puts a decline reason above the comment, and leaves an entry without a reason as it was (specs/225-quote-decline-reasons, T010)', async () => {
     answerHistory({
       truncated: false,
       entries: [

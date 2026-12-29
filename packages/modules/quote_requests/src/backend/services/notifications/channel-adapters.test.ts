@@ -501,7 +501,7 @@ describe('customer_email (FR-020 – FR-022, FR-024, T042)', () => {
     expect(d.sent[2]!.variables).toMatchObject({ quote: { revisionNumber: '4' } });
   });
 
-  describe('spec 225 — the e-mail\'s reason is the reason\'s name, then the comment (FR-022, R-08)', () => {
+  describe('specs/225-quote-decline-reasons — the e-mail\'s reason is the reason\'s name, then the comment (FR-022, R-08)', () => {
     const PRICE = Object.assign(new QuoteDeclineReason(), {
       code: 'price_too_high',
       defaultName: 'Price too high',

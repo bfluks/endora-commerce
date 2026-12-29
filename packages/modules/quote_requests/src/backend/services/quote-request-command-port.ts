@@ -77,7 +77,8 @@ export interface QuoteRequestCommandServiceDeps {
   readonly declineReasons: (ids: readonly (string | null | undefined)[]) => Promise<DeclineReasonDirectory>;
   /**
    * Who closed the quote of `id` by its latest `canceled` history entry, as the read port answers a
-   * *Canceled* quote whose `canceled_by` a release before 225 left null; `null` when it names nobody.
+   * *Canceled* quote whose `canceled_by` a release before `specs/225-quote-decline-reasons/` left
+   * null; `null` when it names nobody.
    */
   readonly closerFromHistory: (id: string) => Promise<'customer' | 'admin' | null>;
 }
@@ -215,7 +216,8 @@ export class QuoteRequestCommandService implements QuoteRequestCommandPort {
 
   /**
    * The record a write answers: a *Canceled* quote's with its decline reason, `null` for none, and its
-   * closer — read from history only for a quote whose column a release before 225 left null.
+   * closer — read from history only for a quote whose column a release before
+   * `specs/225-quote-decline-reasons/` left null.
    */
   async #record(rfq: QuoteRequest): Promise<QuoteRequestRecord> {
     if (rfq.status !== 'Canceled') return toQuoteRequestRecord(rfq);

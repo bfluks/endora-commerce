@@ -103,7 +103,7 @@ describe('quoteRequestCommandPort — the caller is decided first (spec 202, FR-
  * *Canceled* quote carries its decline reason, every name of it from the live list, and `null` for
  * a *Canceled* quote without one; a quote not *Canceled* carries `null` without a read of the list.
  */
-describe('quoteRequestCommandPort — the decline reason on the record (225)', () => {
+describe('quoteRequestCommandPort — the decline reason on the record (specs/225-quote-decline-reasons)', () => {
   const ID = '00000000-0000-4000-8000-000000000225';
   const REASON_ID = '00000000-0000-4000-8000-000000000226';
   const reason = Object.assign(new QuoteDeclineReason(), {

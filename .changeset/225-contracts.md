@@ -2,7 +2,7 @@
 "@endora-commerce/contracts": minor
 ---
 
-Quote decline reasons (spec 225). New, and every added field is optional, so earlier answers still parse:
+Quote decline reasons (`specs/225-quote-decline-reasons/`). New, and every added field is optional, so earlier answers still parse:
 
 - `quoteDeclineReasonCodeSchema` (`^[a-z0-9_]{1,64}$`) and `QUOTE_DECLINE_REASON_CODE_PATTERN`; `QUOTE_DECLINE_REASON_NAME_MAX` (120).
 - `createQuoteDeclineReasonSchema`, `updateQuoteDeclineReasonSchema`, `quoteDeclineReasonSchema`, `adminQuoteDeclineReasonListQuerySchema`, `adminQuoteDeclineReasonListResponseSchema`, `quoteDeclineReasonRefSchema` (`{ code, name }`), `customerQuoteDeclineReasonListResponseSchema`, `quoteCanceledBySchema`, and the type `QuoteDeclineReasonRecord`.

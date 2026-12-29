@@ -349,7 +349,7 @@ describe('Admin Quote Requests routes (US2)', () => {
    * list of reasons, and a cancelled quote's reason and closer in the list, the detail and the
    * history. The list is written directly: no write route exists in this release.
    */
-  describe('225 — decline reasons', () => {
+  describe('specs/225-quote-decline-reasons — decline reasons', () => {
     const ADMIN = { b2b_session: 'stub-admin-session' };
     const sql = (statement: string, params: unknown[] = []) => h.em().fork().getConnection().execute(statement, params);
     const listed = async (id: string) => {

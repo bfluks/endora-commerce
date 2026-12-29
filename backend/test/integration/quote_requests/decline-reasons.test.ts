@@ -236,7 +236,7 @@ describe('quote_requests — declining and cancelling with a reason', () => {
         };
       }
     ).handle();
-  const asPlatform = <T>(work: () => Promise<T>) => withSystemScopeActingFor(TEST_ADMIN_ID, 'spec 225: an operator', work);
+  const asPlatform = <T>(work: () => Promise<T>) => withSystemScopeActingFor(TEST_ADMIN_ID, 'specs/225-quote-decline-reasons: an operator', work);
   const inject = (method: 'GET' | 'POST' | 'PUT', url: string, cookies: Record<string, string>, payload?: unknown) =>
     h.app.inject({ method, url, cookies, ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }) });
   const codeOf = (res: { body: string }) => (JSON.parse(res.body) as { error?: { code: string } }).error?.code;
@@ -311,7 +311,7 @@ describe('quote_requests — declining and cancelling with a reason', () => {
     await seedOtherTestCustomer(h.em().fork());
     // A representative who reaches the other Organization only (the test Organization is a
     // colleague's), and a custom-role operator whom `own` visibility hides the quotes from.
-    await withSystemScope('spec 225: seed the operators', async () => {
+    await withSystemScope('specs/225-quote-decline-reasons: seed the operators', async () => {
       const em = h.orm.em.fork();
       let rep = await em.findOne(AdminRole, { code: 'sales_representative' });
       const grants = ['rfqs:handle', 'customers:read'];
