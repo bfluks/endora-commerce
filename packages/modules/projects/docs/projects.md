@@ -559,7 +559,9 @@ While it is off:
 
 Nothing is deleted. Every project, its stages and its history stay in the
 database, and everything is back exactly as it was when the module is switched
-on again.
+on again. With automatic values on, the list and analytics may take up to an
+hour to take in orders and quotes that changed meanwhile; a project's own screen
+is right at once.
 
 ## Settings
 
@@ -761,14 +763,17 @@ quotes linked to it. The setting **Automatic project values**
   refunds do not change it. A quote counts at the amount Quote Requests shows
   for it; when not all its lines are agreed, the value says *Partially agreed*
   or *Not yet agreed*, as the quote does.
-- **One currency.** The value is in the currency of the earliest placed order
-  that counts. Orders in another currency are left out, and the project names
-  them; no amount is ever converted.
+- **One currency.** A value from orders is in the currency of the earliest
+  placed order that counts. Orders in another currency are left out, and the
+  project names them. A value from a quote is in the quote's currency. No amount
+  is ever converted.
 
 **What is left out**: a cancelled order, an order in another currency, a quote
 without a price, and an order or a quote whose Organization changed after it
-was linked (it stays linked, but does not count). On *Linked records* each
-record says whether it counts and at which net amount, or why it is left out.
+was linked (it stays linked, but does not count). On *Linked records* a record
+that counts says so, with its net amount, and one left out because of its
+currency or its Organization says why. The others show no such note: their
+status says enough.
 
 The project's screen says where its value comes from: *From orders*, *From a
 quote* or *Entered by hand*. The list marks a value entered by hand.
@@ -797,8 +802,8 @@ That happens when you:
 - or when Quote Requests is switched off and the value comes from a quote.
 
 An administrator whose reach is limited to some Organizations may also see a
-value as unavailable in the list for a few seconds after a change, until it is
-refreshed; the project's own screen is right at once. An unavailable value shows
+value as unavailable in the list after a change, normally for less than a
+minute, until it is refreshed; the project's own screen is right at once. An unavailable value shows
 neither an amount nor a currency anywhere and names no record, and the money
 figures of *Analytics* count such projects apart from those without a value.
 

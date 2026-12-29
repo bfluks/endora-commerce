@@ -580,7 +580,9 @@ Gdy moduł jest wyłączony:
 
 Nic nie jest usuwane. Każdy projekt, jego etapy i historia zostają w bazie
 danych, a po ponownym włączeniu modułu wszystko wraca dokładnie do stanu
-sprzed wyłączenia.
+sprzed wyłączenia. Przy włączonych automatycznych wartościach lista i analityka
+mogą potrzebować do godziny, żeby uwzględnić zamówienia i zapytania ofertowe
+zmienione w tym czasie; ekran samego projektu jest od razu poprawny.
 
 ## Ustawienia
 
@@ -792,15 +794,17 @@ projektów** (`projects.automatic_values`, domyślnie wyłączone, w *Ustawienia
   dla niego moduł Zapytania ofertowe; gdy nie wszystkie jego pozycje są
   uzgodnione, wartość podaje *Częściowo uzgodnione* albo *Jeszcze nieuzgodnione*,
   tak jak zapytanie.
-- **Jedna waluta.** Wartość jest w walucie najwcześniej złożonego zamówienia,
-  które się liczy. Zamówienia w innej walucie są pomijane, a projekt je
-  wymienia; żadna kwota nie jest przeliczana.
+- **Jedna waluta.** Wartość z zamówień jest w walucie najwcześniej złożonego
+  zamówienia, które się liczy. Zamówienia w innej walucie są pomijane, a projekt
+  je wymienia. Wartość z zapytania ofertowego jest w walucie zapytania. Żadna
+  kwota nie jest przeliczana.
 
 **Co jest pomijane**: zamówienie anulowane, zamówienie w innej walucie, zapytanie
 ofertowe bez ceny oraz zamówienie lub zapytanie, którego organizacja zmieniła
 się po podpięciu (pozostaje podpięte, ale się nie liczy). W *Powiązanych
-dokumentach* każdy dokument mówi, czy się liczy i według jakiej kwoty netto,
-albo dlaczego jest pominięty.
+dokumentach* dokument, który się liczy, mówi o tym i podaje kwotę netto, a
+pominięty z powodu waluty lub organizacji podaje powód. Pozostałe nie mają
+takiej adnotacji: wystarcza ich status.
 
 Ekran projektu mówi, skąd pochodzi wartość: *Z zamówień*, *Z zapytania
 ofertowego* albo *Wpisana ręcznie*. Lista oznacza wartość wpisaną ręcznie.
@@ -830,8 +834,8 @@ wartości*. Dzieje się tak, gdy:
 - albo moduł Zapytania ofertowe jest wyłączony, a wartość pochodzi z zapytania.
 
 Administrator, którego dostęp jest ograniczony do niektórych organizacji, może
-też przez kilka sekund po zmianie widzieć wartość na liście jako niedostępną,
-dopóki nie zostanie odświeżona; ekran samego projektu jest od razu poprawny.
+też po zmianie widzieć wartość na liście jako niedostępną, zwykle krócej niż
+minutę, dopóki nie zostanie odświeżona; ekran samego projektu jest od razu poprawny.
 Niedostępna wartość nigdzie nie pokazuje kwoty ani waluty i nie wskazuje żadnego
 dokumentu, a wskaźniki kwot w *Analityce* liczą takie projekty osobno od
 projektów bez wartości.
