@@ -26,7 +26,14 @@ function service(latest: { outcome: string; target_status_code: string; detail: 
         return { triggerCode: 'contract_signed', opportunityStatusCode: 'proposal' };
     }
   });
-  const run = vi.fn(async () => true);
+  const run = vi.fn(async () => ({
+    written: true,
+    outcome: 'skipped',
+    targetStatusCode: 'proposal',
+    settled: false,
+    overtaken: false,
+    retry: false,
+  }));
   const error = vi.fn();
   const triggers = new QuoteTriggerService({
     emFactory: () => ({ execute, findOne }) as never,

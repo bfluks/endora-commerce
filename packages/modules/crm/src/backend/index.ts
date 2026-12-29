@@ -40,6 +40,8 @@ import {
   CRM_WEBHOOK_EVENT_TYPES,
   PROJECTS_EVENTS,
   RFQ_ASSIGNED_EVENT,
+  RFQ_CHANGE_ANSWERED_EVENT,
+  RFQ_CHANGE_REQUESTED_EVENT,
   RFQ_PARTIES_CHANGED_EVENT,
   RFQ_RESUBMITTED_EVENT,
   type AdminI18nTranslatePort,
@@ -867,6 +869,16 @@ export function registerModule(ctx: ModuleContext): void {
     const quoteRequestId = readEventId(payload, 'rfqId');
     if (quoteRequestId) await quoteTrigger('shared', quoteRequestId);
   });
+  // `specs/225-quote-decline-reasons/` FR-050 — a change requested, and one answered by a keep-open
+  // share. A revision that answers is `rfq.modified.v1`, handled above.
+  ctx.subscribe(RFQ_CHANGE_REQUESTED_EVENT, async (payload) => {
+    const quoteRequestId = readEventId(payload, 'rfqId');
+    if (quoteRequestId) await quoteTrigger('change_requested', quoteRequestId);
+  });
+  ctx.subscribe(RFQ_CHANGE_ANSWERED_EVENT, async (payload) => {
+    const quoteRequestId = readEventId(payload, 'rfqId');
+    if (quoteRequestId) await quoteTrigger('change_answered', quoteRequestId);
+  });
   // `order.created.v1` — an Order placed from a linked Quote Request joining
   // that Opportunity (FR-027) — is one branch of the placed-document
   // subscriber in the next section; the link service recalculates the value
@@ -1016,6 +1028,10 @@ export function registerModule(ctx: ModuleContext): void {
             // Issue #2605 — the reason sentence from this module's bundle (`_i18n`, non-deactivatable).
             translate: (moduleId, key, language) =>
               lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate(moduleId, key, language),
+            readQuote: async (quoteRequestId) => {
+              const quoteRequests = ctx.cradle<CrmCradle & ValueCradle>().crmQuoteRequests;
+              return quoteRequests.isPresent() ? quoteRequests.findRecord(quoteRequestId) : null;
+            },
             log: ctx.log,
           }),
       )
