@@ -807,20 +807,88 @@ describe('crm quote-led mode — the quote’s progress moves its opportunity (U
         expect(await changeMoves(opportunityId)).toEqual([]);
       });
 
-      it('the request moves first while the answer judged the card at its stage: the answer, waiting, judges again and moves it back', async () => {
-        const { id, opportunityId } = await sharedQuote();
-        await modeOff(() => ask(id));
+      /**
+       * The request's move written and not committed, the answer judged from the stage before it and
+       * its outcome waiting for the lock: what the lock finds decides.
+       */
+      async function answerJudgedBeforeTheRequestCommits(id: string) {
         const move = hold('crm.opportunity.transition', { after: true });
+        const outcome = hold('crm.quote_trigger.outcome', { before: true });
         const requesting = asSystem(() => triggers().fireChange(id, { trigger: 'change_requested', occurrence: 1 }));
         await move.atEnd;
-        // The revision answers the request; its handler looks at the card before the move commits.
-        const revising = modify(id);
-        await waitUntilBlocked(h.em().fork(), /for update/);
+        // A revision's change to the record, written directly: the route's own CRM work would wait on the held lock.
+        await sql(
+          `update "quote_requests" set "change_requested_at" = null, "awaiting_customer_revision_acceptance" = true where "id" = ?`,
+          [id],
+        );
+        const answering = asSystem(() => triggers().fireChange(id, { trigger: 'change_answered', occurrence: 1 }));
+        await outcome.atStart;
         move.commit();
-        await expect(requesting).resolves.toEqual({ outcome: 'applied', opportunityId, to: 'being_changed' });
-        await revising;
-        await settle(async () => expect(await stageOf(opportunityId)).toBe('shared'));
+        const requested = await requesting;
+        outcome.start();
+        return { requested, answered: await answering };
+      }
+
+      it('the request moves first while the answer judged the card at its stage: the answer judges again under the lock and moves it back', async () => {
+        const { id, opportunityId } = await sharedQuote();
+        await modeOff(() => ask(id));
+        const { requested, answered } = await answerJudgedBeforeTheRequestCommits(id);
+        expect(requested).toEqual({ outcome: 'applied', opportunityId, to: 'being_changed' });
+        expect(answered).toEqual({ outcome: 'applied', opportunityId, to: 'shared' });
+        expect(await stageOf(opportunityId)).toBe('shared');
         expect(await changeMoves(opportunityId)).toEqual(['change_requested', 'change_answered']);
+      });
+
+      describe('an answer refused from the stage it judged', () => {
+        // `shared` → `proposal` is no edge; `being_changed` → `proposal` is added for these cases.
+        const ANSWER_EDGE = ['being_changed', 'proposal'] as const;
+        beforeAll(async () => {
+          await sql(
+            `insert into "crm_opportunity_status_transitions" ("id", "from_status_code", "to_status_code", "created_at")
+             values (gen_random_uuid(), ?, ?, now())`,
+            [...ANSWER_EDGE],
+          );
+        });
+        afterAll(async () => {
+          await sql(`delete from "crm_opportunity_status_transitions" where "from_status_code" = ? and "to_status_code" = ?`, [
+            ...ANSWER_EDGE,
+          ]);
+        });
+
+        it('while the request’s move is uncommitted: judged again from the stage the lock finds, it moves the card', async () => {
+          await setMappings({ ...CHANGE_MAPPINGS, change_answered: 'proposal' });
+          const { id, opportunityId } = await sharedQuote();
+          await modeOff(() => ask(id));
+          const { requested, answered } = await answerJudgedBeforeTheRequestCommits(id);
+          expect(requested).toEqual({ outcome: 'applied', opportunityId, to: 'being_changed' });
+          expect(answered).toEqual({ outcome: 'applied', opportunityId, to: 'proposal' });
+          expect(await stageOf(opportunityId)).toBe('proposal');
+          expect(await changeOutcomes(opportunityId)).toEqual([
+            { trigger_code: 'change_requested', occurrence: 1, outcome: 'applied', target_status_code: 'being_changed', detail: null },
+            { trigger_code: 'change_answered', occurrence: 1, outcome: 'applied', target_status_code: 'proposal', detail: null },
+          ]);
+        });
+
+        it('settled before the stale request takes the lock: the refusal stands and the request moves nothing', async () => {
+          await setMappings({ ...CHANGE_MAPPINGS, change_answered: 'proposal' });
+          const { id, opportunityId } = await sharedQuote();
+          await modeOff(async () => {
+            await ask(id);
+            await modify(id);
+          });
+          const answer = hold('crm.quote_trigger.outcome', { after: true });
+          const answering = asSystem(() => triggers().fireChange(id, { trigger: 'change_answered', occurrence: 1 }));
+          await answer.atEnd;
+          const requesting = staleRequest(id);
+          await waitUntilBlocked(h.em().fork(), /for update/);
+          answer.commit();
+          await expect(answering).resolves.toEqual({ outcome: 'skipped', opportunityId, code: 'CRM_INVALID_TRANSITION' });
+          await expect(requesting).resolves.toEqual({ outcome: 'overtaken' });
+          expect(await stageOf(opportunityId)).toBe('shared');
+          expect(await changeOutcomes(opportunityId)).toEqual([
+            { trigger_code: 'change_answered', occurrence: 1, outcome: 'skipped', target_status_code: 'proposal', detail: 'CRM_INVALID_TRANSITION' },
+          ]);
+        });
       });
     });
   });

@@ -100,9 +100,24 @@ describe('crm.quote_trigger.outcome — judged again under the lock', () => {
     ['already at the stage, the card moved away', { outcome: 'applied' as const }, { status: 'being_changed', closed: false, mapped: 'won' }],
     ['unmapped, a mapping was added', { outcome: 'unmapped' as const, targetStatusCode: null }, { status: 'new', closed: false, mapped: 'won' }],
     ['closed, the Opportunity reopened', { outcome: 'ignored_closed' as const, targetStatusCode: null }, { status: 'new', closed: false, mapped: 'won' }],
+    [
+      'skipped, refused from a stage the card has left',
+      { outcome: 'skipped' as const, detail: 'CRM_INVALID_TRANSITION', judgedFromStatusCode: 'shared' },
+      { status: 'being_changed', closed: false, mapped: 'won' },
+    ],
   ])('writes nothing and asks for a new evaluation when the look no longer holds: %s', async (_name, row, held) => {
     const outcome = await run(row, true, held);
     expect(outcome.result).toMatchObject({ written: false, retry: true });
     expect(outcome.statements.some((sql) => /^\s*insert/.test(sql))).toBe(false);
+  });
+
+  it('a refusal judged from the stage the lock finds is written and audited', async () => {
+    const outcome = await run(
+      { outcome: 'skipped', detail: 'CRM_INVALID_TRANSITION', judgedFromStatusCode: 'shared' },
+      true,
+      { status: 'shared', closed: false, mapped: 'won' },
+    );
+    expect(outcome.result).toMatchObject({ written: true, outcome: 'skipped', retry: false });
+    expect(outcome.after).toMatchObject({ triggerOutcome: 'skipped', triggerRefusal: 'CRM_INVALID_TRANSITION' });
   });
 });

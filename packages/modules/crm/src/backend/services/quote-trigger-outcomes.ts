@@ -21,6 +21,11 @@ export interface QuoteTriggerOutcomeRow {
    * `crm_quote_change_outcomes`. Absent for every other trigger.
    */
   readonly occurrence?: number | null;
+  /**
+   * For a `skipped` row: the stage the refusal was judged from. Not stored — the Command compares it
+   * with the locked stage, since a refusal from a stage the Opportunity has since left says nothing.
+   */
+  readonly judgedFromStatusCode?: string | null;
 }
 
 /**
@@ -82,7 +87,7 @@ export interface RecordedQuoteTriggerOutcome {
  *
  * Takes the Opportunity `for update`, for every trigger, and judges again under that lock (spec
  * 225, research R-13): settled already or overtaken → nothing; closed → `ignored_closed`; an
- * `unmapped` or *already at the stage* that no longer holds → `retry`. Without the lock an
+ * `unmapped`, an *already at the stage* or a refusal judged from a stage left since → `retry`. Without the lock an
  * outcome could settle between another trigger's check and its move.
  *
  * Audited — and so in the Opportunity's history — only when the quote moved on and its
@@ -129,6 +134,8 @@ export function quoteTriggerOutcomeCommand(row: QuoteTriggerOutcomeRow): Command
         const target = mapping?.opportunity_status_code ?? null;
         const stillHolds = row.outcome === 'unmapped' ? target === null : target === row.targetStatusCode && opportunity.status_code === target;
         if (!stillHolds) return nothing({ retry: true });
+      } else if (!closed && row.outcome === 'skipped' && row.judgedFromStatusCode && row.judgedFromStatusCode !== opportunity.status_code) {
+        return nothing({ retry: true });
       }
 
       const written = await writeQuoteTriggerOutcome(em, judged);

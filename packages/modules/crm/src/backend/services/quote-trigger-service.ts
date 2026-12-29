@@ -228,7 +228,16 @@ export class QuoteTriggerService {
     }
 
     const row = (outcome: QuoteTriggerOutcomeRow['outcome'], targetStatusCode: string | null, detail?: string) =>
-      this.#record({ opportunityId, quoteRequestId, triggerCode: trigger, outcome, targetStatusCode, detail: detail ?? null, occurrence });
+      this.#record({
+        opportunityId,
+        quoteRequestId,
+        triggerCode: trigger,
+        outcome,
+        targetStatusCode,
+        detail: detail ?? null,
+        occurrence,
+        judgedFromStatusCode: opportunity.statusCode,
+      });
 
     if (opportunity.closedAt || opportunity.closedKind) return row('ignored_closed', null);
     const mapping = await em.findOne(CrmQuoteTriggerMapping, { triggerCode: trigger });
