@@ -477,36 +477,64 @@ describe('quote request — the actions redirect with a code', () => {
     });
   });
 
-  /** Spec 225 — *Reject* without JavaScript, where its window cannot open: a form, answered by redirects. */
+  /**
+   * Spec 225 — *Reject* without JavaScript, where its window cannot open: a form whose refusal the
+   * buyer can act on comes back with what was sent, and whose other answers are redirects.
+   */
   describe('the decline without JavaScript (225)', () => {
+    const IDLE = { refusal: null };
     const formAction = async () => {
       const action = actionsOf(await quoteTree()).get('rejectQuoteFormAction');
       if (!action) throw new Error('the quote page hands no rejectQuoteFormAction');
-      return action as (data: FormData) => Promise<unknown>;
+      return action as (state: unknown, data: FormData) => Promise<unknown>;
     };
     const fields = { rfqId: rfq.id, expectedRevisionNumber: '2', reasonCode: 'price_too_high', comment: 'Too dear' };
 
     it('sends the form and returns to the quote', async () => {
       answers.succeed = true;
       const action = await formAction();
-      expect(await redirectOf(() => action(form(fields)))).toBe(`/quote-requests/${rfq.id}`);
+      expect(await redirectOf(() => action(IDLE, form(fields)))).toBe(`/quote-requests/${rfq.id}`);
       expect(answers.calls).toEqual([['rejectRevision', 'session-cookie', rfq.id, 2, 'Too dear', 'price_too_high']]);
     });
 
+    // A textarea posts each line break as CR LF; its limit counted each as one character.
+    it('sends the line breaks of the comment as the field counted them, up to its limit', async () => {
+      answers.succeed = true;
+      const lines = Array.from({ length: 20 }, (_, n) => `${n}`.padEnd(99, 'x')).join('\r\n');
+      const sent = `${lines}.`;
+      expect(sent.replaceAll('\r\n', '\n')).toHaveLength(2000);
+      const action = await formAction();
+      expect(await redirectOf(() => action(IDLE, form({ ...fields, comment: sent })))).toBe(`/quote-requests/${rfq.id}`);
+      expect(answers.calls).toEqual([['rejectRevision', 'session-cookie', rfq.id, 2, sent.replaceAll('\r\n', '\n'), 'price_too_high']]);
+    });
+
     it.each([
-      [422, 'RFQ_DECLINE_REASON_REQUIRED', `/quote-requests/${rfq.id}?error=RFQ_DECLINE_REASON_REQUIRED`],
-      [422, 'RFQ_DECLINE_REASON_UNAVAILABLE', `/quote-requests/${rfq.id}?error=RFQ_DECLINE_REASON_UNAVAILABLE`],
-      [500, 'INTERNAL', `/quote-requests/${rfq.id}?error=REJECT_FAILED`],
-      [401, 'UNAUTHORIZED', `/login?next=/quote-requests/${rfq.id}`],
-    ])('answers %s %s with a redirect', async (status, code, to) => {
+      [422, 'RFQ_DECLINE_REASON_REQUIRED', { refusal: 'reasonRequired', reasonCode: 'price_too_high', comment: 'Too dear\nNow' }],
+      [422, 'RFQ_DECLINE_REASON_UNAVAILABLE', { refusal: 'reasonUnavailable', reasonCode: null, comment: 'Too dear\nNow' }],
+      [500, 'INTERNAL', { refusal: 'failed', reasonCode: 'price_too_high', comment: 'Too dear\nNow' }],
+      [401, 'UNAUTHORIZED', { refusal: 'signedOut', reasonCode: 'price_too_high', comment: 'Too dear\nNow' }],
+    ])('answers %s %s with what was sent', async (status, code, state) => {
       failure = new StorefrontApiError(status, code, 'Sentence from the API.');
       const action = await formAction();
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       try {
-        expect(await redirectOf(() => action(form(fields)))).toBe(to);
+        expect(await action(IDLE, form({ ...fields, comment: 'Too dear\r\nNow' }))).toEqual(state);
       } finally {
         error.mockRestore();
       }
+    });
+
+    it('answers a session that is gone with what was sent, before it asks the API', async () => {
+      const action = await formAction();
+      answers.session = null;
+      expect(await action(IDLE, form(fields))).toEqual({ refusal: 'signedOut', reasonCode: 'price_too_high', comment: 'Too dear' });
+      expect(answers.calls).toEqual([]);
+    });
+
+    it('returns to the quote with the code of a refusal about its state', async () => {
+      failure = new StorefrontApiError(409, 'VERSION_CONFLICT', 'Sentence from the API.');
+      const action = await formAction();
+      expect(await redirectOf(() => action(IDLE, form(fields)))).toBe(`/quote-requests/${rfq.id}?error=VERSION_CONFLICT`);
     });
   });
 });

@@ -55,7 +55,7 @@ function render(input: {
       declineReasons={input.declineReasons ?? []}
       loadDeclineReasons={async () => input.declineReasons ?? []}
       requestChangeAction={noop}
-      {...(input.withoutScript ? { rejectFormAction: noop } : {})}
+      {...(input.withoutScript ? { rejectFormAction: async () => ({ refusal: null }) } : {})}
       {...(input.canConvert !== undefined ? { canConvert: input.canConvert } : {})}
       {...(input.canResubmit !== undefined ? { canResubmit: input.canResubmit } : {})}
     />,

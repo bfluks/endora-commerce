@@ -17,6 +17,7 @@ import { localeRedirect } from '../../../../lib/i18n/navigation';
 import { QUOTE_REQUEST_ERRORS } from '../../../../lib/quote-requests/quote-request-errors';
 import type { RfqRejectInput, RfqRejectRefusal } from '../../../../components/rfq/RfqRejectDialog';
 import type { RfqChangeRequestInput, RfqChangeRequestRefusal } from '../../../../components/rfq/RfqChangeRequestDialog';
+import type { RfqRejectFormState } from '../../../../components/rfq/RfqRejectWithoutScript';
 
 /**
  * `specs/225-quote-decline-reasons/` — the two answer windows of the buyer's quote page. A success
@@ -118,28 +119,27 @@ export async function requestQuoteChangeAction(input: RfqChangeRequestInput): Pr
 }
 
 /**
- * *Reject* without JavaScript (the disclosure in `RfqDetailActions`): the same decline, and every
- * answer a redirect — a refusal back to the page with its code, an ended session to sign in.
+ * *Reject* without JavaScript (`RfqRejectWithoutScript`): the same decline. A refusal the buyer can
+ * act on is answered with what was sent, for the page to show again; a success, or a refusal about
+ * the quote's state, redirects as the window's does.
  */
-export async function rejectQuoteFormAction(formData: FormData): Promise<void> {
+export async function rejectQuoteFormAction(_previous: RfqRejectFormState, formData: FormData): Promise<RfqRejectFormState> {
   const field = (name: string): string | undefined => {
     const value = formData.get(name);
     return typeof value === 'string' ? value : undefined;
   };
   const rfqId = field('rfqId') ?? '';
   const reasonCode = field('reasonCode');
+  // A textarea posts each line break as CR LF; the field's own limit counted it as one character.
+  const comment = (field('comment') ?? '').replace(/\r\n?/g, '\n');
   const answer = await rejectQuoteAction({
     rfqId,
     expectedRevisionNumber: Number(field('expectedRevisionNumber')),
     ...(reasonCode ? { reasonCode } : {}),
-    comment: field('comment') ?? '',
+    comment,
   });
-  if (!answer) return;
+  if (!answer) return { refusal: null };
   if (!isRecordId(rfqId)) return await localeRedirect('/quote-requests');
-  if (answer.refusal === 'signedOut') return await localeRedirect(`/login?next=/quote-requests/${rfqId}`);
-  if (answer.refusal === 'reasonRequired') return await localeRedirect(`/quote-requests/${rfqId}?error=RFQ_DECLINE_REASON_REQUIRED`);
-  if (answer.refusal === 'reasonUnavailable') {
-    return await localeRedirect(`/quote-requests/${rfqId}?error=RFQ_DECLINE_REASON_UNAVAILABLE`);
-  }
-  return await localeRedirect(`/quote-requests/${rfqId}?error=REJECT_FAILED`);
+  const kept = answer.refusal === 'reasonUnavailable' ? null : (reasonCode ?? null);
+  return { refusal: answer.refusal, reasonCode: kept, comment };
 }
