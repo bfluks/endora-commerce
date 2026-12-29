@@ -142,8 +142,12 @@ export function ProjectCreate(): ReactNode {
    * Off, unknown or unreadable, the value is asked for as it always was.
    */
   const [automaticValues, setAutomaticValues] = useState(false);
-  /** The setting could not be read: a value typed is checked again on submit before it is sent. */
-  const [automaticValuesUnread, setAutomaticValuesUnread] = useState(false);
+  /**
+   * Whether the setting has answered. Until it has — still on its way, or refused — a value typed is
+   * checked again on submit before it is sent: a value sent before the answer could be kept on an
+   * automatic Project but not be in effect, and nothing would say so.
+   */
+  const [settingRead, setSettingRead] = useState<'pending' | 'read' | 'failed'>('pending');
   const [valueMode, setValueMode] = useState<'automatic' | 'manual'>('automatic');
   const valueByHand = !automaticValues || valueMode === 'manual';
   /** What is typed in the value now, for an answer that arrives after the form opened. */
@@ -182,7 +186,7 @@ export function ProjectCreate(): ReactNode {
    */
   const applyAutomaticValues = (on: boolean): boolean => {
     setAutomaticValues(on);
-    setAutomaticValuesUnread(false);
+    setSettingRead('read');
     if (!on) return false;
     const typed = typedValue.current.amount.trim() !== '' || typedValue.current.currency.trim() !== '';
     const focused = ['project-create-amount', 'project-create-currency'].includes(document.activeElement?.id ?? '');
@@ -197,7 +201,8 @@ export function ProjectCreate(): ReactNode {
         if (alive) applyAutomaticValues(on);
       })
       .catch(() => {
-        if (alive) setAutomaticValuesUnread(true);
+        // A read on submit may have answered first; its answer stands.
+        if (alive) setSettingRead((state) => (state === 'pending' ? 'failed' : state));
       });
     return (): void => {
       alive = false;
@@ -367,10 +372,10 @@ export function ProjectCreate(): ReactNode {
       setFocusRequest({ target: 'invalid', at: Date.now() });
       return;
     }
-    // The setting could not be read when the form opened, so a value typed might not be in
-    // effect: read it again, and send nothing the form cannot say the truth about.
+    // The setting has not answered — still on its way, or refused — so a value typed might not be
+    // in effect: read it again, and send nothing the form cannot say the truth about.
     let overrideTyped = automaticValues && valueMode === 'manual';
-    if (automaticValuesUnread && normalisedAmount) {
+    if (settingRead !== 'read' && normalisedAmount) {
       setBusy(true);
       setSubmitError(null);
       try {

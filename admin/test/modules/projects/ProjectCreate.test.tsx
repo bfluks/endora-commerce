@@ -476,6 +476,40 @@ describe('ProjectCreate — the setting read after the form opened (223 T084)', 
     expect(postSpy.mock.calls[0]![1]).not.toHaveProperty('value');
     expect(settingReads()).toBe(readsAtOpen);
   });
+
+  /** Every read of the setting held until the test answers it; `answer` answers the ones held so far. */
+  const holdSettingReads = (): { answer: (on: boolean) => void; held: () => number } => {
+    const pending: Array<(answer: unknown) => void> = [];
+    settingAnswer = () => new Promise((resolve) => pending.push(resolve));
+    return {
+      answer: (on) => {
+        for (const resolve of pending.splice(0)) resolve({ data: { setting: 'members', automaticValues: on } });
+      },
+      held: () => pending.length,
+    };
+  };
+  const typeValue = async (): Promise<void> => {
+    await userEvent.type(amountInput('field.valueAmount'), '1200');
+    await userEvent.type(screen.getByLabelText(en('field.valueCurrency')), 'pln');
+  };
+
+  it.each([
+    { case: 'on: entered by hand', on: true, body: { value: { amount: '1200.00', currency: 'PLN' }, valueOverride: true } },
+    { case: 'off: the amount as typed', on: false, body: { value: { amount: '1200.00', currency: 'PLN' } } },
+  ])('does not send a typed value before the setting’s first read has answered — $case', async ({ on, body }) => {
+    const reads = holdSettingReads();
+    await renderForm();
+    await fillRequired();
+    await typeValue();
+    await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    expect(postSpy).not.toHaveBeenCalled();
+    reads.answer(on);
+    await waitFor(() => expect(postSpy).toHaveBeenCalled());
+    const sent = postSpy.mock.calls[0]![1] as Record<string, unknown>;
+    expect(sent).toMatchObject(body);
+    if (!on) expect(sent).not.toHaveProperty('valueOverride');
+  });
+
 });
 
 describe('ProjectCreate — the sticky save bar (#1449)', () => {
