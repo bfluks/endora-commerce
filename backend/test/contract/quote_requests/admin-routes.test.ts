@@ -456,7 +456,7 @@ describe('Admin Quote Requests routes (US2)', () => {
    * in the admin list and detail, its unanswered request with comment, moment and author, and the
    * history entry; all gone from the detail once a revision answers it.
    */
-  describe('225 — change requests', () => {
+  describe('specs/225-quote-decline-reasons — change requests', () => {
     const ADMIN = { b2b_session: 'stub-admin-session' };
     const CUSTOMER = { b2b_session: 'stub-customer-session' };
     const listed = async (id: string) => {

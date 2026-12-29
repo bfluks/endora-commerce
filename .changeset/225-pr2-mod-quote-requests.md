@@ -2,7 +2,7 @@
 "@endora-commerce/mod-quote-requests": minor
 ---
 
-Customer change requests on a quote (spec 225), backend. The storefront offers no control for it yet; API clients can use it. Until it does, the storefront shows neither *Accept* nor *Reject* on a quote being changed and does not say why; the API still takes a decline.
+Customer change requests on a quote (`specs/225-quote-decline-reasons/`), backend. The storefront offers no control for it yet; API clients can use it. Until it does, the storefront shows neither *Accept* nor *Reject* on a quote being changed and does not say why; the API still takes a decline.
 
 - New route `POST /api/v1/quote-requests/:id/request-change`, body `{ expectedRevisionNumber, comment }`, for whoever may accept or decline the offer. Limited to 30 a minute per caller and quote. Refusals in order: `404` for any quote the caller may not see; `409 RFQ_SUPERSEDED`; `409 RFQ_CHANGE_ALREADY_REQUESTED`; `409 RFQ_NO_OFFER_TO_CHANGE`; `409 VERSION_CONFLICT`. An offer past its validity date may still be asked about.
 - **Behaviour change of `accept-revision`**: a quote being changed is refused with `409 RFQ_BEING_CHANGED`, after `404` and `RFQ_SUPERSEDED`, for quotes of either origin. Declining stays possible.

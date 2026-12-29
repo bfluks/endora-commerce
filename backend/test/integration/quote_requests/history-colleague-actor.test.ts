@@ -123,7 +123,7 @@ describe('146 — History attributes a colleague\'s decision to the user who mad
     expect(decision[0]?.reason).toBe('Too expensive for Q4');
   });
 
-  it('B asks for a change to A\'s offer: the entry names B, and A cannot accept meanwhile (225, FR-030)', async () => {
+  it('B asks for a change to A\'s offer: the entry names B, and A cannot accept meanwhile (specs/225-quote-decline-reasons, FR-030)', async () => {
     const { id, revision } = await offered();
     const asked = await h.app.inject({
       method: 'POST',

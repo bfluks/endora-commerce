@@ -2,7 +2,7 @@
 "@endora-commerce/contracts": minor
 ---
 
-Customer change requests on a quote (spec 225). Every added field is optional, so earlier answers still parse:
+Customer change requests on a quote (`specs/225-quote-decline-reasons/`). Every added field is optional, so earlier answers still parse:
 
 - `requestQuoteChangeSchema` (`{ expectedRevisionNumber, comment }`, strict; the comment trimmed, 1–2000) and `QUOTE_CHANGE_REQUEST_COMMENT_MAX`.
 - `quoteRequestSchema` carries optional `beingChanged` and `changeRequest` (`quoteChangeRequestSchema`: `{ comment, requestedAt, requestedBy? }`, `null` unless being changed); `quoteRequestSummarySchema` carries optional `beingChanged`.

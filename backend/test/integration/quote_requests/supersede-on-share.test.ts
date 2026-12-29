@@ -489,7 +489,7 @@ describe('sharing a derived quote closes its base', () => {
    * that keeps A open answers A's change request, only while A is being changed and the sharer may
    * see it; otherwise A is left exactly as it was, and nothing about A is written or said.
    */
-  describe('keep open answers a change request on A (225)', () => {
+  describe('keep open answers a change request on A (specs/225-quote-decline-reasons)', () => {
     const CQ = '/api/v1/quote-requests';
     const SELLER = { b2b_session: `stub-225-own-seller-${stamp}` };
     let sellerId = '';

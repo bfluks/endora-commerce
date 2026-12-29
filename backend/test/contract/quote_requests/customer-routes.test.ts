@@ -750,7 +750,7 @@ describe('Customer Quote Requests routes (US1)', () => {
    * change request route: a session first, one 404 for what the caller may not see before any 409,
    * and the shape a customer reads.
    */
-  describe('225 — change requests', () => {
+  describe('specs/225-quote-decline-reasons — change requests', () => {
     const CUSTOMER = { b2b_session: 'stub-customer-session' };
     const ADMIN = { b2b_session: 'stub-admin-session' };
     const UNKNOWN = '00000000-0000-4000-8000-0000002252ff';

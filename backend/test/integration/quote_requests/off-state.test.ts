@@ -167,7 +167,7 @@ describe('quote_requests off-state, from a package (Constitution XVII)', () => {
    * installed while off; a stored change request is kept and reads again once back on. Probed on a
    * quote already being changed, so the control before and after is the 409 of a second request.
    */
-  it('225 — the change request route is absent while off; the stored request comes back with the module', async () => {
+  it('specs/225-quote-decline-reasons — the change request route is absent while off; the stored request comes back with the module', async () => {
     const created = await h.app.inject({
       method: 'POST',
       url: '/api/v1/admin/quote-requests',

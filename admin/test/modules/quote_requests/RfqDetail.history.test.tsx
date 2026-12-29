@@ -452,7 +452,7 @@ describe.each<Language>(['en', 'pl'])('RfqHistory — %s', (language) => {
     expect(container.querySelector('script, img')).toBeNull();
   });
 
-  it('shows a change request with its comment as text (spec 225, T025)', async () => {
+  it('shows a change request with its comment as text (specs/225-quote-decline-reasons, T025)', async () => {
     answerHistory({ truncated: false, entries: [entry('change_requested', CUSTOMER, { note: `${XSS} two deliveries` })] });
     const { container } = renderHistory(language);
     expect(await screen.findByText(tr(language, 'entry.change_requested'))).toBeInTheDocument();

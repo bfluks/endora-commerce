@@ -450,7 +450,7 @@ describe('quote_requests — declining and cancelling with a reason', () => {
 
   /**
    * PR 1's wiring of `closerFromHistory` (the module's `index.ts`), through the real command port: a
-   * *Canceled* quote whose `canceled_by` a release before 225 left empty answers its closer from its
+   * *Canceled* quote whose `canceled_by` a release before `specs/225-quote-decline-reasons/` left empty answers its closer from its
    * `canceled` history entry. The empty column is the fixture; the closing went through the routes.
    */
   it.each(['customer', 'admin'] as const)("the command port's record of a quote closed by the %s, its canceled_by empty, reads the closer from history", async (closer) => {

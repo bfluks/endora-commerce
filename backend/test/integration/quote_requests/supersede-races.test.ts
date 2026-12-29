@@ -516,7 +516,7 @@ describe('the share that closes a base quote, raced against every other transiti
    * `specs/225-quote-decline-reasons/` T019 (research R-05, SC-006) — a change request against a share
    * that keeps A open, both orders.
    */
-  describe('change request against a keep-open share (225)', () => {
+  describe('change request against a keep-open share (specs/225-quote-decline-reasons)', () => {
     const changeOf = async (id: string) =>
       (
         await sql<Array<{ status: string; awaiting: boolean; change_requested_at: Date | null; change_request_number: number }>>(

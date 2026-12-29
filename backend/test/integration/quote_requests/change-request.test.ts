@@ -244,7 +244,7 @@ describe('quote_requests — the customer asks for a change', () => {
       await asked(superseded);
       expect((await share(await derive(superseded, 'close'))).statusCode).toBe(200);
       expect((await row(superseded)).status).toBe('Superseded');
-      const record = await withSystemScopeActingFor(TEST_ADMIN_ID, 'spec 225 test', () =>
+      const record = await withSystemScopeActingFor(TEST_ADMIN_ID, 'specs/225-quote-decline-reasons test', () =>
         h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort').findById(superseded),
       );
       expect(record).toMatchObject({ beingChanged: false, changeRequestNumber: 1 });
@@ -343,7 +343,7 @@ describe('quote_requests — the customer asks for a change', () => {
     expect(await beingChanged(id)).toBe(false);
     const admin = ((await inject('GET', `${QR}/${id}`, ADMIN)).json() as { data: Record<string, unknown> }).data;
     expect(admin).toMatchObject({ status: 'Completed', beingChanged: false, changeRequest: null });
-    const record = await withSystemScopeActingFor(TEST_ADMIN_ID, 'spec 225 test', () =>
+    const record = await withSystemScopeActingFor(TEST_ADMIN_ID, 'specs/225-quote-decline-reasons test', () =>
       h.container.resolve<QuoteRequestReadPort>('quoteRequestReadPort').findById(id),
     );
     expect(record).toMatchObject({ status: 'Completed', beingChanged: false, changeRequestNumber: 1 });
@@ -374,7 +374,7 @@ describe('quote_requests — the customer asks for a change', () => {
     const participant = composedOrganizationParticipant(h, 'quote_requests', 'organization-records');
     const mergeId = randomUUID();
     for (let moved = -1; moved !== 0; ) {
-      ({ moved } = await withSystemScope('spec 225: an Organization merge', () =>
+      ({ moved } = await withSystemScope('specs/225-quote-decline-reasons: an Organization merge', () =>
         participant.applyBatch({ mergeId, hostType: 'organization', survivorId: TEST_ORGANIZATION_ID, loserId: OTHER_TEST_ORGANIZATION_ID, hostContext: {}, batchSize: 500 }),
       ));
     }

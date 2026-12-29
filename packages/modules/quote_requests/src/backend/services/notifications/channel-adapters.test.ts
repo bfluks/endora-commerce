@@ -546,7 +546,7 @@ describe('customer_email (FR-020 – FR-022, FR-024, T042)', () => {
     });
   });
 
-  describe('spec 225 — a change request: its comment in the e-mail only (FR-035, R-10)', () => {
+  describe('specs/225-quote-decline-reasons — a change request: its comment in the e-mail only (FR-035, R-10)', () => {
     const COMMENT = '<b>S225-CHANGE</b> two deliveries';
     const changeRequested = (channel: 'customer_email' | 'customer_in_app' | 'customer_push' | 'admin_in_app') =>
       context('change_requested', channel, {
