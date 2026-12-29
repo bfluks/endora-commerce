@@ -813,6 +813,74 @@ describe('LineTableScroll', () => {
     expect(writes.length).toBeGreaterThan(0);
   });
 
+  // Defect: *Split line* going away narrows the actions column while the table keeps its size, and the
+  // line total stayed placed by the old width, over the column beside it.
+  it('measures again when a sticky header cell alone changes size, also one drawn anew', () => {
+    const instances: Array<{ run: () => void; targets: Set<Element> }> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        private readonly entry: { run: () => void; targets: Set<Element> };
+        constructor(callback: () => void) {
+          this.entry = { run: callback, targets: new Set() };
+          instances.push(this.entry);
+        }
+        observe(target: Element): void {
+          this.entry.targets.add(target);
+        }
+        unobserve(target: Element): void {
+          this.entry.targets.delete(target);
+        }
+        disconnect(): void {
+          this.entry.targets.clear();
+        }
+      },
+    );
+    /** What a browser does: the observers of this element run. */
+    const resized = (element: Element): void => act(() => instances.filter((i) => i.targets.has(element)).forEach((i) => i.run()));
+    const widthOf = (element: Element, width: number): void => {
+      element.getBoundingClientRect = (): DOMRect => ({ width }) as DOMRect;
+    };
+    function Host(): ReactNode {
+      const [head, setHead] = useState(0);
+      return (
+        <>
+          <button type="button" onClick={(): void => setHead((n) => n + 1)}>
+            redraw the head
+          </button>
+          <LineTableScroll label="Lines">
+            <table>
+              <thead key={head}>
+                <tr>
+                  <th data-sticky-end="">Total</th>
+                  <th data-sticky-actions="">Actions</th>
+                </tr>
+              </thead>
+            </table>
+          </LineTableScroll>
+        </>
+      );
+    }
+    try {
+      mount(<Host />);
+      const container = document.querySelector<HTMLElement>('.b2b-table-scroll')!;
+      const actions = (): Element => screen.getByRole('columnheader', { name: 'Actions' });
+      widthOf(actions(), 121);
+      resized(actions());
+      expect(container.style.getPropertyValue('--lines-actions-width')).toBe('121px');
+      widthOf(actions(), 72);
+      resized(actions());
+      expect(container.style.getPropertyValue('--lines-actions-width')).toBe('72px');
+
+      fireEvent.click(screen.getByRole('button', { name: 'redraw the head' }));
+      widthOf(actions(), 90);
+      resized(actions());
+      expect(container.style.getPropertyValue('--lines-actions-width')).toBe('90px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   // Defect (third review round): focus given by a mouse press scrolled the page (and the table)
   // in the middle of the click, so a click near the bottom edge on *Remove* or *Split line*
   // released over another element and never fired.

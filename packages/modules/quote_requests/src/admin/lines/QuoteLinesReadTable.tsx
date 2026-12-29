@@ -507,19 +507,40 @@ export function LineTableScroll({ label, children }: { label: string; children: 
       current.overflows === overflows && current.start === start && current.end === end ? current : { overflows, start, end },
     );
   }, []);
-  // Measured once laid out, then on a scroll and whenever the container or the table changes size
-  // (the observer below) — not after every render: at 1,000 lines a measure per keystroke forced a
-  // layout of the whole table before the browser's own (issue #3700 with spec 208's table).
+  // Measured once laid out, then on a scroll and whenever the container, the table or one of the two
+  // sticky header cells changes size — not after every render: at 1,000 lines a measure per keystroke
+  // forced a layout of the whole table before the browser's own (issue #3700 with spec 208's table).
   useLayoutEffect(measure, [measure]);
+  const observer = useRef<ResizeObserver | null>(null);
+  const observed = useRef<readonly Element[]>([]);
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const created = new ResizeObserver(measure);
+    observer.current = created;
+    return (): void => {
+      created.disconnect();
+      observer.current = null;
+      observed.current = [];
+    };
+  }, [measure]);
+  // The cells are observed themselves: a column can widen while another narrows, and the table keeps
+  // its size (a line's *Split line* going away). Looked up after each render, which reads no layout,
+  // because a header cell can be drawn anew.
   useEffect(() => {
     const node = ref.current;
-    if (!node || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    const table = node.firstElementChild;
-    if (table) observer.observe(table);
-    return (): void => observer.disconnect();
-  }, [measure]);
+    const current = observer.current;
+    if (!node || !current) return;
+    const targets = [
+      node,
+      node.firstElementChild,
+      node.querySelector('[data-sticky-end]'),
+      node.querySelector('[data-sticky-actions]'),
+    ].filter((target): target is Element => target !== null);
+    if (targets.length === observed.current.length && targets.every((target, at) => target === observed.current[at])) return;
+    current.disconnect();
+    for (const target of targets) current.observe(target);
+    observed.current = targets;
+  });
   return (
     <div className="relative">
       <div
