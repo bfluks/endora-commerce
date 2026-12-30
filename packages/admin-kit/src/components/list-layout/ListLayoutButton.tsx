@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -22,7 +21,7 @@ import type { ListLayout } from './use-list-layout.js';
 
 export interface ListLayoutButtonProps {
   /** What `useListLayout` answered for the list. */
-  layout: Pick<ListLayout<unknown>, 'entries' | 'source' | 'change' | 'restoreDefault' | 'checkpoint'>;
+  layout: Pick<ListLayout<unknown>, 'entries' | 'source' | 'change' | 'restoreDefault' | 'preview' | 'previewing'>;
 }
 
 /**
@@ -36,8 +35,15 @@ export interface ListLayoutButtonProps {
  * buttons share one announcement; showing, hiding and restoring speak through
  * the same live region (FR-009). An identifying column cannot be hidden
  * (FR-007), and the last shown column cannot be either: an empty layout means
- * nothing. A keyboard move cancelled with Escape leaves the preference as it
- * was before the grab.
+ * nothing.
+ *
+ * A column held by the keyboard is a preview (`useListLayout().preview`): its
+ * moves are drawn here and behind the dialog at once and stored once, on the
+ * drop; Escape drops the preview and stores nothing. Any other action — a
+ * checkbox, an arrow, a drag, grabbing another column, *Restore default*,
+ * closing — first ends the grab as a drop and then acts on that order. When the
+ * stored layout changes under a preview, the grab ends as cancelled and the
+ * stored layout is drawn.
  *
  * A control that cannot act now (*Restore default* with no own layout, an
  * arrow at an edge) is `aria-disabled`, not `disabled`: it is often the very
@@ -95,8 +101,6 @@ function ListLayoutDialog({
     };
   }, [t]);
 
-  // A keyboard grab remembers the preference it started from; Escape puts it back.
-  const revertGrab = useRef<(() => void) | null>(null);
   const getId = useCallback((entry: ListLayoutEntry): string => entry.id, []);
   const getLabel = useCallback((entry: ListLayoutEntry): string => entry.label, []);
   const reorder = useReorderList<ListLayoutEntry>({
@@ -108,14 +112,19 @@ function ListLayoutDialog({
     instructionsId,
     // One live region for the whole dialog: a move speaks through it too.
     onAnnounce: say,
-    onCancel: (): void => revertGrab.current?.(),
+    onPreview: (next): void => layout.preview(next === null ? null : next.map((entry) => entry.id)),
   });
 
-  const { checkpoint } = layout;
-  useEffect(() => {
-    if (reorder.grabbedId === null) revertGrab.current = null;
-    else revertGrab.current ??= checkpoint();
-  }, [reorder.grabbedId, checkpoint]);
+  // The stored layout changed under the held column: its preview is void, so the grab ends.
+  const { endGrab } = reorder;
+  useLayoutEffect(() => {
+    if (reorder.grabbedId !== null && !layout.previewing) endGrab('cancel');
+  }, [reorder.grabbedId, layout.previewing, endGrab]);
+
+  const close = useCallback((): void => {
+    endGrab('drop');
+    onClose();
+  }, [endGrab, onClose]);
 
   // A checkbox that changed group is a new node: keep focus on it (contracts/admin-ui.md §1).
   useLayoutEffect(() => {
@@ -125,6 +134,8 @@ function ListLayoutDialog({
   }, [focusAfter, layout.entries]);
 
   const toggle = (entry: ListLayoutEntry): void => {
+    // `shown` is what is drawn, a held column's moves included: they are dropped first.
+    endGrab('drop');
     const ids = shown.map((e) => e.id);
     if (entry.shown) layout.change(ids.filter((id) => id !== entry.id));
     else layout.change([...ids, entry.id]);
@@ -135,6 +146,7 @@ function ListLayoutDialog({
   const ownLayout = layout.source === 'own';
   const restore = (): void => {
     if (!ownLayout) return;
+    endGrab('drop');
     layout.restoreDefault();
     say(t('listLayout.announce.restored'));
   };
@@ -168,7 +180,7 @@ function ListLayoutDialog({
   return (
     <ModalDialog
       title={t('listLayout.title')}
-      onClose={onClose}
+      onClose={close}
       footer={
         <>
           <Button
@@ -181,7 +193,7 @@ function ListLayoutDialog({
           >
             {t('listLayout.restore')}
           </Button>
-          <Button type="button" className="min-h-11 sm:min-h-9" onClick={onClose}>
+          <Button type="button" className="min-h-11 sm:min-h-9" onClick={close}>
             {t('common.action.close')}
           </Button>
         </>

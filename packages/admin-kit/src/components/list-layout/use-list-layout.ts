@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useListLayoutPreference } from '../../lib/admin-preferences/use-admin-preference.js';
 import { nextStoredLayout, resolveLayout, type LayoutColumn, type ResolvedLayout } from './resolve-layout.js';
 
@@ -19,11 +19,21 @@ export interface ListLayout<T> extends ResolvedLayout<T> {
   /** Forget the own layout: the built-in one applies again (FR-004). */
   restoreDefault(): void;
   /**
-   * Remember the preference as it is now; the answer puts exactly that back —
-   * none stays none, an own layout stays that one, unavailable ids and all — and
-   * writes nothing when nothing changed. For a keyboard move cancelled with Escape.
+   * Draw `ids` (offered ids, in order) instead of the stored layout, storing
+   * nothing — a column held by the keyboard; `null` ends it. The preview is
+   * bound to the stored layout as it was at the first call: once that differs
+   * in content (a load, a refetch, another device), the preview is void for
+   * good and the stored layout is drawn again.
    */
-  checkpoint(): () => void;
+  preview(ids: readonly string[] | null): void;
+  /** A preview is set and still bound to the stored layout. */
+  previewing: boolean;
+}
+
+interface Preview {
+  ids: readonly string[];
+  /** The stored layout the preview started from, by content. */
+  base: string;
 }
 
 /**
@@ -32,34 +42,44 @@ export interface ListLayout<T> extends ResolvedLayout<T> {
  * Read synchronously from the preferences store in the first render, so the
  * list never flashes another layout first (FR-011). A change is drawn at once
  * and saved in the background; a failed save keeps it for the session and the
- * shell's notice says it was not remembered.
+ * shell's notice says it was not remembered. A preview is drawn and never saved.
  */
 export function useListLayout<T>(options: UseListLayoutOptions<T>): ListLayout<T> {
   const { listId, columns } = options;
   const [stored, setStored] = useListLayoutPreference(listId);
-  const resolved = useMemo(() => resolveLayout(columns, stored), [columns, stored]);
-  const change = useCallback(
-    (ids: readonly string[]) => {
-      const next = nextStoredLayout(stored, columns, ids);
-      // An empty layout is refused by the server and means nothing; the dialog never offers it.
-      if (next.length > 0) setStored(next);
-    },
-    [setStored, stored, columns],
-  );
-  const restoreDefault = useCallback(() => setStored(null), [setStored]);
-  // What the store holds now, for a checkpoint taken in an earlier render.
+  // What the store holds now: two changes in one event build on each other, not on this render.
   const latest = useRef(stored);
   latest.current = stored;
-  const checkpoint = useCallback(() => {
-    const before = stored;
-    return (): void => {
-      const now = latest.current;
-      const same = now === before || (now !== null && before !== null && now.join('\n') === before.join('\n'));
-      if (!same) setStored(before);
-    };
-  }, [setStored, stored]);
+  const [shownPreview, setPreview] = useState<Preview | null>(null);
+  const storedKey = JSON.stringify(stored);
+  const previewing = shownPreview !== null && shownPreview.base === storedKey;
+  // The stored layout moved under the preview: void it, so it never comes back with that layout.
+  if (shownPreview !== null && !previewing) setPreview(null);
+  const storedLayout = useMemo(() => resolveLayout(columns, stored), [columns, stored]);
+  const resolved = useMemo(() => {
+    if (!previewing || shownPreview.ids.join('\n') === storedLayout.shown.join('\n')) return storedLayout;
+    return resolveLayout(columns, nextStoredLayout(stored, columns, shownPreview.ids));
+  }, [previewing, shownPreview, storedLayout, columns, stored]);
+  const change = useCallback(
+    (ids: readonly string[]) => {
+      const next = nextStoredLayout(latest.current, columns, ids);
+      // An empty layout is refused by the server and means nothing; the dialog never offers it.
+      if (next.length === 0) return;
+      setStored(next);
+      latest.current = next;
+    },
+    [setStored, columns],
+  );
+  const restoreDefault = useCallback(() => {
+    setStored(null);
+    latest.current = null;
+  }, [setStored]);
+  const preview = useCallback((ids: readonly string[] | null) => {
+    if (ids === null) setPreview(null);
+    else setPreview((current) => ({ ids: [...ids], base: current?.base ?? JSON.stringify(latest.current) }));
+  }, []);
   return useMemo(
-    () => ({ ...resolved, change, restoreDefault, checkpoint }),
-    [resolved, change, restoreDefault, checkpoint],
+    () => ({ ...resolved, change, restoreDefault, preview, previewing }),
+    [resolved, change, restoreDefault, preview, previewing],
   );
 }

@@ -51,7 +51,8 @@ newest behind it, sends changed lists only, and raises one *could not be saved* 
   fails. A layout chosen then was built from the built-in one, since the stored one was not known, so when loading
   succeeds the store does **not** replay it blindly: if the loaded document already holds a layout for that list, the
   stored one wins and the session's change for that list is dropped (replaying it would erase stored columns and order,
-  FR-005); if it holds none, the change is written; a restore (`null`) is always written. Only `listLayouts` does this;
+  FR-005); if it holds none, the change is written; a restore (`null`) is always written, and so is a layout chosen
+after a restore in the same session, since it was no longer built over a stored one. Only `listLayouts` does this;
   the other maps replay as before.
 - **No migration**, no audit (FR-012): the service already carries that exemption.
 
@@ -76,6 +77,11 @@ spec 228 adds `structural?: boolean` to `ResponsiveColumn` and uses it for card 
 2. `ListLayoutButton` opens a `ModalDialog` titled *Columns*: shown columns in order, then the rest; a checkbox, the drag
    handle and the touch buttons per row; *Restore default*. Every change applies and is stored at once. The list is a
    `useReorderList` over the shown columns, so drag, keyboard and buttons share one announcement. Showing and hiding announce too.
+   A column held by the keyboard is the one exception: a preview, drawn at once and stored once on the drop, which
+   Escape throws away without a write. It is bound to the stored layout it started from, so a load or refetch that
+   changes that layout ends the grab instead of writing a stale order or restoring a stale one; any other action ends
+   the grab as a drop first. *Rejected: a checkpoint written back on Escape* — it wrote over whatever was stored since
+   the grab began, a loaded layout included, and a grab abandoned without a drop kept the old checkpoint.
 
 `LayoutColumn<T>` extends `ResponsiveColumn<T>` with `label` (plain text, as `header` may be a node), `builtIn` (part of the
 built-in layout) and `identifying`. An identifying column has a disabled, ticked checkbox with its reason; it can be moved.
