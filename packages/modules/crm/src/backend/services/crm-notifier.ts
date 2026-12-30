@@ -19,6 +19,11 @@ export type CrmNotificationKind =
   | 'crm.opportunity.stalled_unassigned'
   | 'crm.opportunity.stalled_digest'
   /**
+   * `specs/228-bulk-owner-reassignment/` (FR-030) — a selection action moved Opportunities: one
+   * entry for the recipient and one per person replaced, with a count and no Opportunity named.
+   */
+  | 'crm.opportunity.bulk_assigned'
+  /**
    * `specs/193-admin-form-extensions/` D-300.60 — a field rule refused the
    * Opportunity a placed document was owed. About the document: it carries no
    * Opportunity.
@@ -134,6 +139,19 @@ export const crmNotificationText = {
           title: `${digest.count} opportunities have stalled`,
           titleMessage: message('stalledDigest', { count: String(digest.count) }),
         },
+  /**
+   * `specs/228-bulk-owner-reassignment/` (FR-030, research R-13) — the recipient of a bulk
+   * assignment: how many Opportunities came, a figure after a label, and none of them named.
+   */
+  bulkAssignedRecipient: (opportunities: number): CrmNotificationText => ({
+    title: `Opportunities assigned to you: ${opportunities}`,
+    titleMessage: message('bulkAssignedRecipient', { opportunities: String(opportunities) }),
+  }),
+  /** A person replaced by a bulk assignment: how many went, and to whom; never which. */
+  bulkAssignedReplaced: (opportunities: number, recipient: string): CrmNotificationText => ({
+    title: `Your opportunities now assigned to ${recipient}: ${opportunities}`,
+    titleMessage: message('bulkAssignedReplaced', { recipient, opportunities: String(opportunities) }),
+  }),
   eventReminder: (event: { name: string; when: string; number: string; allDay: boolean }): CrmNotificationText => {
     const { name, when, number } = event;
     return event.allDay
@@ -150,7 +168,7 @@ export const crmNotificationText = {
 
 /** A bell entry about an Opportunity. */
 export interface CrmOpportunityNotification extends CrmNotificationText {
-  kind: Exclude<CrmNotificationKind, 'opportunity_auto_create_refused' | 'crm.opportunity.stalled_digest'>;
+  kind: Exclude<CrmNotificationKind, 'opportunity_auto_create_refused' | 'crm.opportunity.stalled_digest' | 'crm.opportunity.bulk_assigned'>;
   /** The administrator the bell entry is for. */
   targetAdminUserId: string;
   opportunityId: string;
@@ -186,7 +204,23 @@ export interface CrmStallDigestNotification extends CrmNotificationText {
   opportunityId?: never;
 }
 
-export type CrmNotification = CrmOpportunityNotification | CrmDocumentNotification | CrmStallDigestNotification;
+/**
+ * `specs/228-bulk-owner-reassignment/` (FR-030) — one entry per person for a whole bulk
+ * assignment. It names no Opportunity; the recipient's leads to their own Opportunities, a
+ * replaced person's nowhere.
+ */
+export interface CrmBulkAssignNotification extends CrmNotificationText {
+  kind: 'crm.opportunity.bulk_assigned';
+  targetAdminUserId: string;
+  linkPath: string | null;
+  opportunityId?: never;
+}
+
+export type CrmNotification =
+  | CrmOpportunityNotification
+  | CrmDocumentNotification
+  | CrmStallDigestNotification
+  | CrmBulkAssignNotification;
 
 /** Where a document's admin page is, and the module it belongs to. */
 const DOCUMENT_PAGES: Readonly<Record<OpportunityDocumentKind, { readonly module: string; readonly path: (id: string) => string }>> = {
@@ -293,6 +327,17 @@ export function createCrmNotifier(
           subjectId: notification.targetAdminUserId,
           ...text,
           linkPath: '/crm/opportunities/stalled',
+        });
+        return 'recorded';
+      }
+      if (notification.kind === 'crm.opportunity.bulk_assigned') {
+        await adminNotifications.record({
+          audience: 'admin_user',
+          targetAdminUserId: notification.targetAdminUserId,
+          kind: notification.kind,
+          sourceModuleId: 'crm',
+          ...text,
+          linkPath: notification.linkPath,
         });
         return 'recorded';
       }

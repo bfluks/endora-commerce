@@ -5,6 +5,8 @@ import {
   ERROR_CODES,
   type AdminUserReadPort,
   type AdminUserRecord,
+  type HandoverJournal,
+  type HandoverMoveResult,
   type OpportunityAssignedEvent,
   type OpportunityDocumentKind,
   type SalesRepAssignmentPort,
@@ -17,6 +19,22 @@ import { pickDefaultAssignee } from '../domain/default-assignee.js';
 import type { AdminReach } from './admin-reach.js';
 import { crmNotificationText, tellAfterCommit, type CrmNotifier } from './crm-notifier.js';
 import type { QuoteLedGuard } from './quote-led-guard.js';
+
+/** `reassign`'s answer, and who held the Opportunity before, for the bell entry of the person replaced. */
+export type OpportunityReassignment = HandoverMoveResult & { readonly previousAdminUserId?: string | null };
+
+export interface OpportunityReassignInput {
+  readonly toAdminUserId: string;
+  /** The holder the caller showed; `null` = nobody. */
+  readonly expectedAdminUserId: string | null;
+  readonly operationId: string;
+  readonly journal?: HandoverJournal<EntityManager> | undefined;
+}
+
+/** A refusal of quote-led mode, which `reassign` answers as a reason rather than throws. */
+function isQuoteLedRefusal(err: unknown): boolean {
+  return err instanceof HttpError && err.code === ERROR_CODES.CRM_QUOTE_LED_MANAGED;
+}
 import { loadOpportunity } from './opportunity-access.js';
 
 export interface OpportunityAssignmentServiceDeps {
@@ -148,6 +166,76 @@ export class OpportunityAssignmentService {
       event: (result) => (result ? assignedEvent(result) : undefined),
     }, caller));
     if (change) await this.notifyAssigned(change);
+  }
+
+  /**
+   * `specs/228-bulk-owner-reassignment/` (research R-10) — `crm.opportunity.assign` as a change of
+   * the responsible person: the bulk action's write of one Opportunity. The single route keeps
+   * {@link assign}. Same action, same event, same visibility read; it differs in that it
+   *
+   * - states whom it expects to hold the Opportunity, and one held by anybody else is `skipped`
+   *   `no_longer_held`, so a change made after the confirmation is not overwritten (FR-019);
+   * - answers `unchanged` for the recipient's own Opportunity, with no version, entry or event (FR-006);
+   * - answers a recipient who cannot reach the Organization as a reason on this record, and an
+   *   Opportunity that follows its quote as `follows_quote_not_changeable`: whether the recipient
+   *   is an active administrator at all is the caller's question, asked once;
+   * - carries the action's `operationId` in the after-state, and calls `journal` on a move;
+   * - **tells nobody**: the caller writes one bell entry per person for the whole action (FR-030).
+   *
+   * An Opportunity the caller cannot see throws the one `404` of {@link loadOpportunity}, before its
+   * holder is read: the caller turns that into its one answer for hidden, deleted and unknown ids.
+   */
+  async reassign(
+    opportunityId: string,
+    input: OpportunityReassignInput,
+    caller: CallerOptions = {},
+  ): Promise<OpportunityReassignment> {
+    await loadOpportunity(this.deps.emFactory(), opportunityId);
+    type Change = Parameters<typeof assignedEvent>[0];
+    const nothingWritten = (answer: OpportunityReassignment) => ({
+      result: { answer, change: null as Change | null },
+      skipAudit: true as const,
+    });
+    const { answer } = await this.deps.commandBus.run(withCallerOptions<{ answer: OpportunityReassignment; change: Change | null }>({
+      action: 'crm.opportunity.assign',
+      objectType: 'crm_opportunity',
+      objectId: opportunityId,
+      run: async ({ em }) => {
+        try {
+          await this.deps.quoteLed?.refuseForQuote(em, opportunityId, 'owner');
+        } catch (err) {
+          if (!isQuoteLedRefusal(err)) throw err;
+          return nothingWritten({ outcome: 'skipped', reason: 'follows_quote_not_changeable' });
+        }
+        // Lock, then ask: who holds it is decided on the row as the lock reads it.
+        const opportunity = await loadOpportunity(em, opportunityId, { lockMode: LockMode.PESSIMISTIC_WRITE });
+        const holder = opportunity.assignedAdminUserId ?? null;
+        if (holder === input.toAdminUserId) return nothingWritten({ outcome: 'unchanged' });
+        if (holder !== input.expectedAdminUserId) return nothingWritten({ outcome: 'skipped', reason: 'no_longer_held' });
+        if (!(await this.deps.canReach(input.toAdminUserId, opportunity.organizationId))) {
+          return nothingWritten({ outcome: 'skipped', reason: 'recipient_no_customer_access' });
+        }
+        opportunity.assignedAdminUserId = input.toAdminUserId;
+        opportunity.version += 1;
+        await em.flush();
+        await input.journal?.(em, { recordId: opportunity.id, restore: { previousHolder: holder } });
+        return {
+          result: {
+            answer: { outcome: 'moved', previousAdminUserId: holder } as OpportunityReassignment,
+            change: <Change | null>{
+              opportunityId: opportunity.id,
+              organizationId: opportunity.organizationId,
+              assignedAdminUserId: input.toAdminUserId,
+              previousAdminUserId: holder,
+            },
+          },
+          before: { assignedAdminUserId: holder },
+          after: { assignedAdminUserId: input.toAdminUserId, operationId: input.operationId },
+        };
+      },
+      event: (result) => (result.change ? assignedEvent(result.change) : undefined),
+    }, caller));
+    return answer;
   }
 
   /**

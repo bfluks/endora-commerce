@@ -156,17 +156,17 @@ FR-006, FR-010, FR-029, FR-033.
 
 **Needs**: 2a. **Conflicts**: `rel/225-pr7` changes `CON/crm.ts` and `CRM/src/backend/index.ts`.
 
-- [ ] T030 [US1] Failing cases in `CRM/src/backend/services/opportunity-assignment-service.test.ts` (create it if there
+- [x] T030 [US1] Failing cases in `CRM/src/backend/services/opportunity-assignment-service.test.ts` (create it if there
   is none): `reassign` answers `no_longer_held`, `unchanged`, `recipient_no_customer_access`; it writes no bell entry;
   `assign` still writes one.
-- [ ] T031 [US1] `reassign` in `CRM/src/backend/services/opportunity-assignment-service.ts` (R-10).
-- [ ] T032 [US1] Failing `BT/contract/crm/opportunity-bulk-assign.contract.test.ts`: unpaired ones move; a paired one
+- [x] T031 [US1] `reassign` in `CRM/src/backend/services/opportunity-assignment-service.ts` (R-10).
+- [x] T032 [US1] Failing `BT/contract/crm/opportunity-bulk-assign.contract.test.ts`: unpaired ones move; a paired one
   whose quote the actor may assign answers `moved` with `follows`, and only the quote is written; without `rfqs:handle`,
   with a hidden quote and with `quote_requests` off the answers are equal and hold no quote id or number; a hidden,
   a deleted and an unknown opportunity are equally `not_available`; two
   opportunities of one quote write it once; a quote reassigned after the confirmation, before its opportunity
   followed, is `no_longer_held` and not overwritten.
-- [ ] T033 [US1] `CRM/src/backend/services/opportunity-bulk-assign-service.ts`, route
+- [x] T033 [US1] `CRM/src/backend/services/opportunity-bulk-assign-service.ts`, route
   `POST …/crm/opportunities/bulk/assign` in `CRM/src/backend/routes/routes.assignment.ts`; `quoteRequestCommandPort` as
   `refuses-without` in `CRM/src/manifest.ts`.
 - [ ] T034 [US5] Failing case first in `BT/integration/crm/assignment-notification.test.ts`: a bulk move gives one entry

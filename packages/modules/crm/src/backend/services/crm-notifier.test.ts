@@ -77,6 +77,9 @@ const SENTENCES: Record<string, CrmNotificationText> = {
   // A digest names no Opportunity; its count is the number the test looks for.
   'stalled digest': crmNotificationText.stalledDigest({ count: 42, unassigned: 0 }),
   'stalled digest, some with nobody usable assigned': crmNotificationText.stalledDigest({ count: 42, unassigned: 2 }),
+  // `specs/228-bulk-owner-reassignment/` — a bulk assignment names no Opportunity, only how many.
+  'bulk assignment, the recipient': crmNotificationText.bulkAssignedRecipient(42),
+  'bulk assignment, a person replaced': crmNotificationText.bulkAssignedReplaced(42, 'Ada Author'),
 };
 
 describe('crmNotificationText', () => {
@@ -95,6 +98,8 @@ describe('crmNotificationText', () => {
       'stalled digest': '42 opportunities have stalled',
       'stalled digest, some with nobody usable assigned':
         '42 opportunities have stalled; nobody usable is assigned to 2 of them',
+      'bulk assignment, the recipient': 'Opportunities assigned to you: 42',
+      'bulk assignment, a person replaced': 'Your opportunities now assigned to Ada Author: 42',
     });
   });
 

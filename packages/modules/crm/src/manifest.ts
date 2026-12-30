@@ -301,6 +301,21 @@ export const manifest = defineModuleManifest({
         'than from a caught refusal. A link holds the Quote Request by value, so no table of ' +
         'that owner is referenced from this module\'s schema.',
     },
+    // `specs/228-bulk-owner-reassignment/` (FR-011, FR-013, FR-033) — the bulk assignment moves a
+    // paired Opportunity by writing its quote, through `quote_requests`' write port.
+    {
+      moduleId: 'quote_requests',
+      name: 'quoteRequestCommandPort',
+      kind: 'refuses-without',
+      whenAbsent:
+        'A bulk change of the responsible person skips Opportunities that follow a quote, as an ' +
+        'Opportunity whose owner follows a quote you cannot change; the others still move',
+      reason:
+        'The one caller, `opportunity-bulk-assign-service.ts`, asks `isPresent()` before it reaches ' +
+        'the port and answers absence as that skip; a refusal of the gate after that question is ' +
+        'answered the same way. Not `dependencies`: a shop that sells without quotes keeps its ' +
+        'pipeline, and the quote desk\'s switch must not be held by this module.',
+    },
     // `specs/163-projects-and-tasks/` FR-044 — one reference standard with
     // Projects: a Task referred to in an Opportunity's text is resolved, and
     // offered after `@@`, through `tasks`' read port. `tasks` is

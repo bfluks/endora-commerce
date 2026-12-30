@@ -25,6 +25,7 @@ import type {
   OrderReadPort,
   OrderCommandPort,
   OrganizationDetailsPort,
+  QuoteRequestCommandPort,
   QuoteRequestReadPort,
   ReportingTimeZonePort,
   PermissionReadPort,
@@ -109,6 +110,7 @@ import { DocumentOpportunityService } from './services/document-opportunity-serv
 import { createEventReminderEmail } from './services/event-reminder-email.js';
 import { EventReminderService } from './services/event-reminder-service.js';
 import { OpportunityAssignmentService } from './services/opportunity-assignment-service.js';
+import { OpportunityBulkAssignService } from './services/opportunity-bulk-assign-service.js';
 import { OpportunityAttachmentService } from './services/opportunity-attachment-service.js';
 import { OpportunityAttachmentUploadService } from './services/opportunity-attachment-upload-service.js';
 import { OpportunityAutoCreateService } from './services/opportunity-auto-create-service.js';
@@ -227,6 +229,7 @@ interface CrmCradle {
   readonly crmOpportunityCommentService: OpportunityCommentService;
   readonly crmOpportunityAttachmentService: OpportunityAttachmentService;
   readonly crmOpportunityAssignmentService: OpportunityAssignmentService;
+  readonly crmOpportunityBulkAssignService: OpportunityBulkAssignService;
   readonly crmOpportunityLinkService: OpportunityLinkService;
   readonly crmOrderStatusPropagationService: OrderStatusPropagationService;
   readonly crmOpportunityTransitionService: OpportunityTransitionService;
@@ -509,6 +512,31 @@ export function registerModule(ctx: ModuleContext): void {
             adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
             notifier: crmNotifier,
             canReach: createAdminReach(lazyPort<AdminTenantScopePort>(ctx, 'adminTenantScopePort')),
+          }),
+      )
+      .singleton(),
+  });
+
+  // `specs/228-bulk-owner-reassignment/` (FR-011 to FR-013) — the ticked Opportunities of one page
+  // to one person. A paired one is moved by writing its quote through `quote_requests`' write port,
+  // resolved per call and only after that module's presence was asked (the manifest's
+  // `refuses-without` edge); with it off, unpaired Opportunities still move.
+  ctx.di.register({
+    crmOpportunityBulkAssignService: ctx
+      .asFunction(
+        ({ emFactory, crmNotifier, crmQuoteRequests }: CrmCradle & ValueCradle) =>
+          new OpportunityBulkAssignService({
+            emFactory,
+            assignment: () => ctx.cradle<CrmCradle>().crmOpportunityAssignmentService,
+            quoteLed: crmQuoteLedGuard,
+            quotes: lazyPort<QuoteRequestCommandPort>(ctx, 'quoteRequestCommandPort'),
+            quoteRecords: crmQuoteRequests,
+            adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
+            permissions: lazyPort<PermissionReadPort>(ctx, 'permissionService'),
+            canReach: createAdminReach(lazyPort<AdminTenantScopePort>(ctx, 'adminTenantScopePort')),
+            notifier: crmNotifier,
+            isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+            log: ctx.log,
           }),
       )
       .singleton(),
@@ -1785,6 +1813,7 @@ export function registerModule(ctx: ModuleContext): void {
     });
     await registerCrmAssignmentRoutes(app, {
       assignmentService: cradle.crmOpportunityAssignmentService,
+      bulkAssignService: ctx.cradle<CrmCradle>().crmOpportunityBulkAssignService,
       opportunityService: cradle.crmOpportunityService,
       requireAdmin,
     });

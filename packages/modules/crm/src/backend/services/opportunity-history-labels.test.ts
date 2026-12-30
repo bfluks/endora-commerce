@@ -41,6 +41,8 @@ const NOTIFICATION_KINDS = new Set([
   'crm.opportunity.stalled',
   'crm.opportunity.stalled_unassigned',
   'crm.opportunity.stalled_digest',
+  // `specs/228-bulk-owner-reassignment/` — one entry per person for a whole bulk assignment.
+  'crm.opportunity.bulk_assigned',
 ]);
 
 const servicesDir = new URL('.', import.meta.url);

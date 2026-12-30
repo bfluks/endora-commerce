@@ -680,6 +680,8 @@
   "notifications.stalledUnassigned.title": "Szansa {number} przekroczyła próg alertu statusu {status} ({days} d), a nikt, kto może się nią zająć, nie jest do niej przypisany",
   "notifications.stalledDigest.title": "Utknięte szanse: {count}",
   "notifications.stalledDigestUnassigned.title": "Utknięte szanse: {count}; do {unassigned} z nich nie jest przypisany nikt, kto może się nimi zająć",
+  "notifications.bulkAssignedRecipient.title": "Przypisane Ci szanse sprzedażowe: {opportunities}",
+  "notifications.bulkAssignedReplaced.title": "Twoje szanse sprzedażowe przypisane teraz do: {recipient}; liczba: {opportunities}",
   "auditLog.crm.opportunity.event_add": "Dodano wydarzenie",
   "auditLog.crm.opportunity.event_update": "Zmieniono wydarzenie",
   "auditLog.crm.opportunity.event_remove": "Usunięto wydarzenie",
