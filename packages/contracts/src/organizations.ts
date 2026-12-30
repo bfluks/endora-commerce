@@ -1978,7 +1978,16 @@ export interface SalesRepAssignmentRow {
   readonly organizationId: string;
   readonly adminUserId: string;
   readonly assignedByAdminUserId?: string | null;
+  /** When the Sales Rep was assigned: a true date, shown as such. */
   readonly createdAt: Date;
+  /**
+   * The Sales Rep's place in the Organization's order of representatives,
+   * earliest first, the administrator's id breaking a tie
+   * (`specs/228-bulk-owner-reassignment/` R-9). The date of assignment until a
+   * replacement hands a place from the person replaced to the one who takes
+   * over; never shown as a date.
+   */
+  readonly orderedAt: Date;
 }
 
 /**

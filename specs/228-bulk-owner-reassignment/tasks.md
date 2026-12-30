@@ -194,19 +194,19 @@ FR-011, FR-012, FR-013, FR-029, FR-033.
 
 ### Phase A: place and replacement
 
-- [ ] T040 [US4] Failing `BT/integration/organizations/sales-rep-ordered-at.test.ts`: the backfill keeps today's order;
+- [x] T040 [US4] Failing `BT/integration/organizations/sales-rep-ordered-at.test.ts`: the backfill keeps today's order;
   a new row goes last; `down()` works.
-- [ ] T041 [US4] Migration `organizations_sales_rep_ordered_at` (data-model §2), entity property, `orderedAt` on
+- [x] T041 [US4] Migration `organizations_sales_rep_ordered_at` (data-model §2), entity property, `orderedAt` on
   `SalesRepAssignmentRow` and on the port's rows.
-- [ ] T042 [P] [US4] Failing case in `CRM/src/backend/domain/default-assignee.test.ts`: sorts by `orderedAt`, then
+- [x] T042 [P] [US4] Failing case in `CRM/src/backend/domain/default-assignee.test.ts`: sorts by `orderedAt`, then
   administrator id.
-- [ ] T043 [US4] `CRM/src/backend/domain/default-assignee.ts` reads `orderedAt`.
-- [ ] T044 [US4] Failing `BT/integration/organizations/sales-rep-replace.test.ts`: A to B in one entry; B gets A's
+- [x] T043 [US4] `CRM/src/backend/domain/default-assignee.ts` reads `orderedAt`.
+- [x] T044 [US4] Failing `BT/integration/organizations/sales-rep-replace.test.ts`: A to B in one entry; B gets A's
   place, the earliest of several, and appears once; other representatives keep theirs; at no moment inside the
   transaction is the organisation without one, and its governor row stays; one already as asked writes nothing; a
   personal organisation, one being merged and an unknown one are refused; a branch is not touched; a fault leaves the
   old state.
-- [ ] T045 [US4] `makeReplaceSalesRepsCommand` in
+- [x] T045 [US4] `makeReplaceSalesRepsCommand` in
   `ORG/src/backend/commands/sales-rep-assignment.commands.ts` (R-9). B is inserted before the others are deleted.
 
 **Verification**: place, atomicity and refusals, integration layer; the sort, unit layer. FR-018, FR-003.

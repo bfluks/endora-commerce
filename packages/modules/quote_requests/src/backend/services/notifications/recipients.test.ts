@@ -146,7 +146,7 @@ function rig(
     },
     salesRepAssignment: {
       listForOrganization: vi.fn(async () =>
-        (options.assignments ?? []).map((adminUserId) => ({ id: adminUserId, organizationId: ORG, adminUserId, createdAt: new Date(0) })),
+        (options.assignments ?? []).map((adminUserId) => ({ id: adminUserId, organizationId: ORG, adminUserId, createdAt: new Date(0), orderedAt: new Date(0) })),
       ),
     },
     adminUsers: {

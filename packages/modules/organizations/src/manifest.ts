@@ -1167,6 +1167,8 @@ export const manifest = defineModuleManifest({
     { code: 'ORGANIZATION_PERSONAL', tokens: ['add_member', 'assign_member', 'invite', 'sales_rep'] },
     // Issue #629 (#86) — `{currentStatusLabel}` and `{requiredStatusLabel}` are always filled.
     { code: 'ORGANIZATION_STATUS_INVALID' },
+    // `specs/228-bulk-owner-reassignment/` R-17 — the new representative of a bulk replacement.
+    { code: 'ORGANIZATION_SALES_REP_NOT_ELIGIBLE' },
     // Feature 170 (`contracts/organization-permission-port.md` §3). The first is
     // raised by this module's permission port on behalf of every module that
     // gates a buyer action on an organization permission: the rule — what a

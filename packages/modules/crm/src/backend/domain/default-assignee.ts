@@ -6,14 +6,17 @@
  * the Sales Reps assigned to the Opportunity's Organization who are active:
  *
  * 1. the administrator creating the Opportunity, if they are one of them;
- * 2. otherwise the longest-standing assignment;
+ * 2. otherwise the one first in the Organization's order of representatives:
+ *    `orderedAt`, which a replacement hands from the person replaced to the one
+ *    who takes over (`specs/228-bulk-owner-reassignment/` R-9). It is the date
+ *    of assignment until the first replacement;
  * 3. otherwise nobody — the Opportunity is created unassigned.
  */
 
 export interface SalesRepAssignmentCandidate {
   readonly adminUserId: string;
-  /** When the Sales Rep was assigned to the Organization. */
-  readonly createdAt: Date;
+  /** The Sales Rep's place in the Organization's order: earlier is first. */
+  readonly orderedAt: Date;
 }
 
 export function pickDefaultAssignee(input: {
@@ -33,9 +36,9 @@ export function pickDefaultAssignee(input: {
   ) {
     return input.creatorAdminUserId;
   }
-  // The id breaks a tie on the date, so the answer never depends on row order.
+  // The id breaks a tie on the place, so the answer never depends on row order.
   const [first] = [...eligible].sort(
-    (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.adminUserId.localeCompare(b.adminUserId),
+    (a, b) => a.orderedAt.getTime() - b.orderedAt.getTime() || a.adminUserId.localeCompare(b.adminUserId),
   );
   return first?.adminUserId ?? null;
 }

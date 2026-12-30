@@ -5,7 +5,8 @@ import { pickDefaultAssignee } from './default-assignee.js';
  * The default assignee of a new Opportunity
  * (`specs/143-crm-sales-opportunities/research.md` R-9): among the Sales Reps
  * assigned to the Organization who are active, the creator wins; otherwise the
- * longest-standing assignment; otherwise nobody.
+ * first place in the Organization's order of
+ * representatives (`orderedAt`, spec 228 R-9); otherwise nobody.
  */
 describe('pickDefaultAssignee', () => {
   const at = (day: number) => new Date(Date.UTC(2026, 0, day));
@@ -16,7 +17,7 @@ describe('pickDefaultAssignee', () => {
   it('answers the only assigned Sales Rep', () => {
     expect(
       pickDefaultAssignee({
-        assignments: [{ adminUserId: A, createdAt: at(1) }],
+        assignments: [{ adminUserId: A, orderedAt: at(1) }],
         activeAdminUserIds: new Set([A]),
         creatorAdminUserId: C,
       }),
@@ -27,8 +28,8 @@ describe('pickDefaultAssignee', () => {
     expect(
       pickDefaultAssignee({
         assignments: [
-          { adminUserId: A, createdAt: at(1) },
-          { adminUserId: B, createdAt: at(5) },
+          { adminUserId: A, orderedAt: at(1) },
+          { adminUserId: B, orderedAt: at(5) },
         ],
         activeAdminUserIds: new Set([A, B]),
         creatorAdminUserId: B,
@@ -40,8 +41,8 @@ describe('pickDefaultAssignee', () => {
     expect(
       pickDefaultAssignee({
         assignments: [
-          { adminUserId: B, createdAt: at(5) },
-          { adminUserId: A, createdAt: at(1) },
+          { adminUserId: B, orderedAt: at(5) },
+          { adminUserId: A, orderedAt: at(1) },
         ],
         activeAdminUserIds: new Set([A, B]),
         creatorAdminUserId: C,
@@ -53,8 +54,8 @@ describe('pickDefaultAssignee', () => {
     expect(
       pickDefaultAssignee({
         assignments: [
-          { adminUserId: B, createdAt: at(5) },
-          { adminUserId: A, createdAt: at(1) },
+          { adminUserId: B, orderedAt: at(5) },
+          { adminUserId: A, orderedAt: at(1) },
         ],
         activeAdminUserIds: new Set([A, B]),
         creatorAdminUserId: null,
@@ -66,8 +67,8 @@ describe('pickDefaultAssignee', () => {
     expect(
       pickDefaultAssignee({
         assignments: [
-          { adminUserId: A, createdAt: at(1) },
-          { adminUserId: B, createdAt: at(5) },
+          { adminUserId: A, orderedAt: at(1) },
+          { adminUserId: B, orderedAt: at(5) },
         ],
         activeAdminUserIds: new Set([B]),
         creatorAdminUserId: C,
@@ -79,8 +80,8 @@ describe('pickDefaultAssignee', () => {
     expect(
       pickDefaultAssignee({
         assignments: [
-          { adminUserId: A, createdAt: at(1) },
-          { adminUserId: B, createdAt: at(5) },
+          { adminUserId: A, orderedAt: at(1) },
+          { adminUserId: B, orderedAt: at(5) },
         ],
         activeAdminUserIds: new Set([A]),
         creatorAdminUserId: B,
@@ -91,16 +92,16 @@ describe('pickDefaultAssignee', () => {
   it('breaks a tie on the assignment date by id, so the answer does not depend on row order', () => {
     const one = pickDefaultAssignee({
       assignments: [
-        { adminUserId: B, createdAt: at(1) },
-        { adminUserId: A, createdAt: at(1) },
+        { adminUserId: B, orderedAt: at(1) },
+        { adminUserId: A, orderedAt: at(1) },
       ],
       activeAdminUserIds: new Set([A, B]),
       creatorAdminUserId: null,
     });
     const other = pickDefaultAssignee({
       assignments: [
-        { adminUserId: A, createdAt: at(1) },
-        { adminUserId: B, createdAt: at(1) },
+        { adminUserId: A, orderedAt: at(1) },
+        { adminUserId: B, orderedAt: at(1) },
       ],
       activeAdminUserIds: new Set([A, B]),
       creatorAdminUserId: null,
@@ -109,13 +110,28 @@ describe('pickDefaultAssignee', () => {
     expect(other).toBe(A);
   });
 
+  it('follows the place in the order (`orderedAt`), not the date of assignment (spec 228 FR-018)', () => {
+    // B took over A's place in a replacement: assigned last, first in the order.
+    const assignments = [
+      { adminUserId: A, orderedAt: at(3), createdAt: at(3) },
+      { adminUserId: C, orderedAt: at(1), createdAt: at(9) },
+    ];
+    expect(pickDefaultAssignee({ assignments, activeAdminUserIds: new Set([A, C]), creatorAdminUserId: null })).toBe(C);
+    // Positive control: with the places swapped, the other one.
+    const swapped = [
+      { adminUserId: A, orderedAt: at(1), createdAt: at(3) },
+      { adminUserId: C, orderedAt: at(3), createdAt: at(1) },
+    ];
+    expect(pickDefaultAssignee({ assignments: swapped, activeAdminUserIds: new Set([A, C]), creatorAdminUserId: null })).toBe(A);
+  });
+
   it('answers null when no Sales Rep is assigned, or none is active', () => {
     expect(
       pickDefaultAssignee({ assignments: [], activeAdminUserIds: new Set([A]), creatorAdminUserId: A }),
     ).toBeNull();
     expect(
       pickDefaultAssignee({
-        assignments: [{ adminUserId: A, createdAt: at(1) }],
+        assignments: [{ adminUserId: A, orderedAt: at(1) }],
         activeAdminUserIds: new Set(),
         creatorAdminUserId: A,
       }),

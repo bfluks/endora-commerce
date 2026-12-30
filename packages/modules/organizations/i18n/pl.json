@@ -43,6 +43,7 @@
   "errors.ORGANIZATION_PERSONAL.invite": "Twoje konto jest osobiste (indywidualne), dlatego nie może zapraszać członków.",
   "errors.ORGANIZATION_PERSONAL.sales_rep": "Organizacja {organizationName} jest osobista (indywidualna), dlatego nie można przypisać do niej przedstawiciela handlowego.",
   "errors.ORGANIZATION_STATUS_INVALID": "Organizacja ma status „{currentStatusLabel}”, a ta czynność wymaga statusu „{requiredStatusLabel}”. Odśwież stronę, aby zobaczyć jej aktualny status.",
+  "errors.ORGANIZATION_SALES_REP_NOT_ELIGIBLE": "Wybrana osoba nie może zostać przedstawicielem handlowym: jest nieaktywna albo już nie istnieje. Wybierz aktywnego administratora.",
   "adminSearch.group.label": "Organizacje",
   "adminSearch.field.name": "Nazwa",
   "adminSearch.field.taxId": "NIP",

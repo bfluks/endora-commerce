@@ -52,6 +52,7 @@ import { Migration20261225T191800OrganizationsVerificationTokenRecipient } from 
 import { Migration20261227T213000OrganizationsTaxIdRetry } from './20261227T213000_organizations_tax_id_retry.js';
 import { Migration20261228T055245OrganizationsValueChanges } from './20261228T055245_organizations_value_changes.js';
 import { Migration20261228T165759OrganizationsRoleNameCanonical } from './20261228T165759_organizations_role_name_canonical.js';
+import { Migration20261230T150858OrganizationsSalesRepOrderedAt } from './20261230T150858_organizations_sales_rep_ordered_at.js';
 
 export const migrations = [
   Migration20260424T205317OrganizationsInit,
@@ -84,6 +85,7 @@ export const migrations = [
   Migration20261227T213000OrganizationsTaxIdRetry,
   Migration20261228T055245OrganizationsValueChanges,
   Migration20261228T165759OrganizationsRoleNameCanonical,
+  Migration20261230T150858OrganizationsSalesRepOrderedAt,
 ];
 
 export {
@@ -117,4 +119,5 @@ export {
   Migration20261227T213000OrganizationsTaxIdRetry,
   Migration20261228T055245OrganizationsValueChanges,
   Migration20261228T165759OrganizationsRoleNameCanonical,
+  Migration20261230T150858OrganizationsSalesRepOrderedAt,
 };

@@ -43,6 +43,7 @@
   "errors.ORGANIZATION_PERSONAL.invite": "Your account is a personal (individual) one, so it cannot invite members.",
   "errors.ORGANIZATION_PERSONAL.sales_rep": "The organization {organizationName} is a personal (individual) one, so a sales representative cannot be assigned to it.",
   "errors.ORGANIZATION_STATUS_INVALID": "This organization's status is “{currentStatusLabel}”, and this action needs the status “{requiredStatusLabel}”. Reload the page to see its current status.",
+  "errors.ORGANIZATION_SALES_REP_NOT_ELIGIBLE": "The chosen person cannot become a sales representative: they are inactive or no longer exist. Choose an active administrator.",
   "adminSearch.group.label": "Organizations",
   "adminSearch.field.name": "Name",
   "adminSearch.field.taxId": "Tax ID",

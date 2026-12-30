@@ -48,7 +48,10 @@ const TABLE = 'organization_sales_rep_assignments';
 const REACH_GOVERNOR = 'Migration20261109T144721OrganizationsReachGovernor';
 const QUOTE_REQUESTS_WORKFLOW = 'Migration20260503T141344QuoteRequestsWorkflow';
 
-/** The shape every database must end up with — the table as `20260503` created it. */
+/**
+ * The shape every database must end up with — the table as `20260503` created it, plus the place
+ * in the order its owner added in spec 228.
+ */
 const REFERENCE_SHAPE = {
   columns: [
     { name: 'id', type: 'uuid', nullable: 'NO', default: null },
@@ -56,6 +59,8 @@ const REFERENCE_SHAPE = {
     { name: 'admin_user_id', type: 'uuid', nullable: 'NO', default: null },
     { name: 'assigned_by_admin_user_id', type: 'uuid', nullable: 'YES', default: null },
     { name: 'created_at', type: 'timestamp with time zone', nullable: 'NO', default: null },
+    // `specs/228-bulk-owner-reassignment/` data-model §2: added by the owner, after the table exists.
+    { name: 'ordered_at', type: 'timestamp with time zone', nullable: 'NO', default: 'now()' },
   ],
   constraints: [
     { name: 'organization_sales_rep_assignments_pkey', definition: 'PRIMARY KEY (id)' },
@@ -76,6 +81,11 @@ const REFERENCE_SHAPE = {
       name: 'orgsa_organization_idx',
       definition:
         'CREATE INDEX orgsa_organization_idx ON public.organization_sales_rep_assignments USING btree (organization_id)',
+    },
+    {
+      name: 'orgsa_organization_ordered_idx',
+      definition:
+        'CREATE INDEX orgsa_organization_ordered_idx ON public.organization_sales_rep_assignments USING btree (organization_id, ordered_at, id)',
     },
     {
       name: 'orgsa_unique',

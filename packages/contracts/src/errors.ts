@@ -441,6 +441,11 @@ export const ERROR_CODES = {
   // Issue #629 (#86) — a moderation action needs the organization in another
   // status (422, `details.currentStatus`, `requiredStatus` and their labels).
   ORGANIZATION_STATUS_INVALID: 'ORGANIZATION_STATUS_INVALID',
+  // `specs/228-bulk-owner-reassignment/` (R-17, `contracts/admin-api.md` §4) —
+  // the person who is to become a sales representative of the selected
+  // organizations is inactive, removed or unknown (422). A fact about the
+  // person, so it refuses the whole request before anything is written.
+  ORGANIZATION_SALES_REP_NOT_ELIGIBLE: 'ORGANIZATION_SALES_REP_NOT_ELIGIBLE',
   // Feature 170 — organization roles and permissions (`specs/170-organization-roles/`,
   // `contracts/organization-permission-port.md` §3). Declared by `organizations`.
   // A member's role lacks the organization permission a buyer action needs (403).
