@@ -305,6 +305,7 @@
   "links.kindPicker": "Typ rekordu",
   "links.recordPicker": "Rekord",
   "links.placeholder": "Szukaj po numerze",
+  "links.placeholder.organization": "Szukaj po nazwie",
   "links.searchEmpty": "Żaden rekord nie pasuje.",
   "links.searching": "Wyszukiwanie…",
   "links.added": "Powiązano {label} z tym zadaniem.",

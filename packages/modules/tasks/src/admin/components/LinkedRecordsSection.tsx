@@ -185,7 +185,7 @@ export function LinkedRecordsSection(props: LinkedRecordsSectionProps): ReactNod
               load={load}
               value={chosen}
               onChange={setChosen}
-              placeholder={t('links.placeholder')}
+              placeholder={t(pickedKind === 'organization' ? 'links.placeholder.organization' : 'links.placeholder')}
               emptyMessage={t('links.searchEmpty')}
               loadingMessage={t('links.searching')}
               disabled={busy}

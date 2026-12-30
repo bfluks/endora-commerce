@@ -146,6 +146,7 @@ its *When organizations are merged* section.
 | Returns | Returns, complaints, attachments and withdrawal statements move. |
 | CRM | Opportunities move. |
 | Projects | Participations are combined; links move. |
+| Tasks | Links move; a task linked to both organizations keeps one link. |
 | Shopping lists, comparisons, forms, newsletter, notifications, back-in-stock requests, push | Move. |
 | Quick order | The defaults of the organization that stays win. |
 | Two-factor authentication | The stricter policy wins. |

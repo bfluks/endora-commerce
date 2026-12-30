@@ -305,6 +305,7 @@
   "links.kindPicker": "Record type",
   "links.recordPicker": "Record",
   "links.placeholder": "Search by number",
+  "links.placeholder.organization": "Search by name",
   "links.searchEmpty": "No record matches.",
   "links.searching": "Searching…",
   "links.added": "{label} is now linked to this task.",

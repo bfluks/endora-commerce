@@ -197,11 +197,12 @@ describe('tasks off-state (Constitution XVII)', () => {
       expect(created.statusCode, created.body).toBe(201);
       task = (created.json() as { data: { id: string } }).data;
       tasks.push(task.id);
-      // A Task linked to all three, so their detail APIs have something of Tasks' to leak.
+      // A Task linked to all four, so their detail APIs have something of Tasks' to leak.
       for (const [kind, id] of [
         ['opportunity', opportunity.id],
         ['order', order.id],
         ['quote_request', quote.id],
+        ['organization', TEST_ORGANIZATION_ID],
       ] as const) {
         const linked = await h.app.inject({
           method: 'POST',
@@ -310,11 +311,12 @@ describe('tasks off-state (Constitution XVII)', () => {
       expect(await types()).toContain('task');
     });
 
-    it.each(AXES)('the Opportunity, Order and Quote Request detail APIs answer as they did while %s', async (axis) => {
+    it.each(AXES)('the Opportunity, Order, Quote Request and Organization detail APIs answer as they did while %s', async (axis) => {
       const details = [
         `/api/v1/admin/crm/opportunities/${opportunity.id}`,
         `/api/v1/admin/orders/${order.id}`,
         `/api/v1/admin/quote-requests/${quote.id}`,
+        `/api/v1/admin/organizations/${TEST_ORGANIZATION_ID}`,
       ];
       const read = async (): Promise<unknown[]> => {
         const bodies: unknown[] = [];
@@ -329,6 +331,54 @@ describe('tasks off-state (Constitution XVII)', () => {
       await withModuleOff('tasks', axis, async () => {
         expect(await read()).toEqual(before);
       });
+      expect(await read()).toEqual(before);
+    });
+
+    /**
+     * `specs/226-department-tasks/` T021 — the Organization's *Tasks* tab: while Tasks is off the
+     * admin resolves the module as absent, so its zone renderer draws no tab and fetches no chunk,
+     * and the two reads the tab makes are refused; once back, the tab lists and counts what it did
+     * and the Task's link to the Organization is as it was.
+     */
+    it.each(AXES)("226 — the Organization's Tasks tab is not offered while %s, and its links are unchanged after", async (axis) => {
+      const listUrl = `${API}?linkedKind=organization&linkedId=${TEST_ORGANIZATION_ID}`;
+      const countUrl = `${API}/count?linkedKind=organization&linkedId=${TEST_ORGANIZATION_ID}&statusCategory=open`;
+      const read = async (): Promise<{ listed: string[]; count: number; links: unknown[] }> => {
+        const list = await h.app.inject({ method: 'GET', url: listUrl, cookies: admin });
+        expect(list.statusCode, list.body).toBe(200);
+        const count = await h.app.inject({ method: 'GET', url: countUrl, cookies: admin });
+        expect(count.statusCode, count.body).toBe(200);
+        const detail = await h.app.inject({ method: 'GET', url: `${API}/${task.id}`, cookies: admin });
+        expect(detail.statusCode, detail.body).toBe(200);
+        return {
+          listed: (list.json() as { items: Array<{ id: string }> }).items.map((row) => row.id),
+          count: (count.json() as { data: { count: number } }).data.count,
+          links: (detail.json() as { data: { links: Array<{ kind: string; recordId: string; available: boolean; label: string | null }> } }).data.links
+            .filter((link) => link.kind === 'organization')
+            .map(({ recordId, available, label }) => ({ recordId, available, label })),
+        };
+      };
+      const presence = async (): Promise<boolean | undefined> => {
+        const response = await h.app.inject({ method: 'GET', url: '/api/v1/admin/module-presence', cookies: admin });
+        expect(response.statusCode, response.body).toBe(200);
+        return (response.json() as { modules: Array<{ id: string; present: boolean }> }).modules.find((entry) => entry.id === 'tasks')?.present;
+      };
+      const before = await read();
+      expect(before.listed).toContain(task.id);
+      expect(before.count).toBeGreaterThanOrEqual(1);
+      expect(before.links).toEqual([{ recordId: TEST_ORGANIZATION_ID, available: true, label: expect.any(String) }]);
+      expect(await presence()).toBe(true);
+
+      await withModuleOff('tasks', axis, async () => {
+        expect(await presence()).toBe(false);
+        for (const url of [listUrl, countUrl]) {
+          const refused = await h.app.inject({ method: 'GET', url, cookies: admin });
+          expect(refused.statusCode, `${url}: ${refused.body}`).toBe(503);
+          expect((refused.json() as { error: { code: string } }).error.code).toBe('MODULE_DISABLED');
+        }
+      });
+
+      expect(await presence()).toBe(true);
       expect(await read()).toEqual(before);
     });
   });

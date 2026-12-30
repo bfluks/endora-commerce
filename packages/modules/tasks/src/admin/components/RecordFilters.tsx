@@ -126,7 +126,7 @@ export function RecordFilters(props: RecordFiltersProps): ReactNode {
                   setPending(kind);
                   setBoth('linkedKind', option ? kind : null, 'linkedId', option?.id ?? null);
                 }}
-                placeholder={t('links.placeholder')}
+                placeholder={t(kind === 'organization' ? 'links.placeholder.organization' : 'links.placeholder')}
               />
             </>
           ) : null}

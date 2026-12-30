@@ -10,8 +10,8 @@ Admin UI. A task has a title, a formatted description, any number of
 assignees, a due date (optionally with a time), a start date, a priority, tags,
 custom fields and attachments. It moves through statuses the operator defines,
 is shown as a list or as a board, can be discussed in comments, broken into
-sub-tasks, linked to the opportunities, orders and quote requests it is about,
-and reminds people of itself.
+sub-tasks, linked to the opportunities, orders, quote requests and customer
+organizations it is about, and reminds people of itself.
 
 ## What it does
 
@@ -59,8 +59,8 @@ Two more kinds of task are seen by fewer people:
   of *See private tasks* — for example when its creator has left the company. A
   private task belongs to no record and can be assigned only to its creator.
 
-A task can be both. Linking a task to an opportunity, an order or a quote
-request does **not** change who sees it.
+A task can be both. Linking a task to an opportunity, an order, a quote
+request or an organization does **not** change who sees it.
 
 If the module that owns a context is switched off, the tasks of that context
 disappear from the Tasks module until it is switched back on; nothing is
@@ -101,7 +101,8 @@ device you sign in from, and so are the filters you set while switching.
   closed, created by (anyone, you, or a person found by name), priority, tags (every one chosen), only
   sub-tasks, only top-level tasks or only tasks with sub-tasks, the record tasks
   belong to (a project), a record they are linked to (its type first, then the
-  opportunity, order or quote request by number), the task they are sub-tasks of,
+  opportunity, order or quote request by number, or the organization by name —
+  a private customer's is marked *Private customer*), the task they are sub-tasks of,
   only your drafts, only private tasks, and the task custom fields marked as list
   filters — and, while it is closed, says how many of them are in use. A *Tasks* panel's *Show in the task list* opens the list of
   one record's tasks, with *Show all tasks* to go back. Only records you may see are
@@ -134,10 +135,14 @@ tags. *Create task* publishes it; *Save as draft* keeps it to yourself.
 *Private*, above the assignees, limits them to you: switching it on takes
 anyone else already chosen off, and says whom. A task created here belongs to no
 record: a task of a project is added on the project's *Tasks* tab, into one of
-its stages. Started from a record's *Tasks* panel, the task is linked to that
+its stages. Started from a record's *Tasks* panel or tab, the task is linked to that
 record, which the form names if you may see it, and *Back* returns to that record; once the task is created you are back
 on the record, whose *Tasks* panel says which task was created and lists it (a
-draft opens instead, to be finished).
+draft opens instead, to be finished). Started from an order, a quote request or an
+opportunity, the form also holds that record's organization, if you may view it.
+Each of these links has *Remove*, so you can leave one out before you save; if
+the organization cannot be looked up, the task is still linked to the record.
+Without the record's own link the new task opens instead of the record.
 Started from a task's *Add sub-task*, it is that task's sub-task.
 
 **A task's screen** is laid out as an opportunity's. The header shows the
@@ -185,7 +190,10 @@ still **open** (a screen reader announces "Tasks, open: 3"); with none open the
 tab shows no number. The tab's address is `?tab=tasks`, so *Add task* comes back
 to it, and the new task is counted. The screens of an **order** and a **quote
 request** have a **Tasks** section in their sidebar with the same list and
-actions. A task opened or added from the tab or the section leads *Back* to the
+actions. An **organization** has a **Tasks** tab too, with the same list, count
+and actions: only the tasks linked to the organization itself, not those of its
+branches, orders, quote requests or opportunities. Its address is
+`?tab=tasks.linked`. A task opened or added from a tab or the section leads *Back* to the
 record, also after it is deleted.
 
 **The command palette** (⌘K / CTRL+K) offers *Tasks*, *My tasks*, *New task*,
@@ -282,8 +290,8 @@ only the sub-tasks you may see. Deleting a parent makes its sub-tasks top-level
 tasks. Two tasks can be linked as **related**: the link shows on both and can
 be removed from either; it needs the permission to change both.
 
-**Linked records.** A task can be linked to up to twenty opportunities, orders
-and quote requests — each by somebody who may read it; a quote request by somebody
+**Linked records.** A task can be linked to up to twenty opportunities, orders,
+quote requests and organizations — each by somebody who may read it; a quote request by somebody
 who holds `rfqs:handle`, since `rfqs:read` reads one and does not link it — besides the
 one record it may belong to. On a quote request's *Tasks* panel, *Add task* is offered
 only with `rfqs:handle` for that reason; filtering the task list by a linked quote request is
@@ -291,6 +299,16 @@ reading it, so `rfqs:read` is enough there. Linking a record twice keeps one lin
 you may not see, one that is gone, or one whose module is switched off is shown
 as *Unavailable record*; the link is kept, and shows the record again when its
 module is back.
+
+**Organizations.** An organization is linked, offered and named only to
+holders of *View customers* or *Manage customer organizations*, and only when it
+is within their reach — a sales representative's own customers, for example. A
+private customer's personal organization can be linked like any other; the
+picker and the filter mark it *Private customer*, so it is not taken for a
+company. An organization merged into another can no longer be linked. When two
+organizations are merged, their links move to the one that stays: a task linked
+to both keeps one link, and the merge preview counts the links that will move.
+A merge made while Tasks is off moves them once Tasks is back on.
 
 **Reminders.** Somebody who may change a task can add up to ten reminders to
 it, each **at a date and time** or **before the due date** — 15 minutes, an
@@ -433,7 +451,7 @@ While it is off:
 
 - the *My tasks*, *Tasks* and *Task configuration* entries and every task screen are
   gone from the Admin UI, and so are a project's *Tasks* tab and its stage
-  tasks, an opportunity's *Tasks* tab, the *Tasks* panels of orders and quote requests, the
+  tasks, the *Tasks* tabs of opportunities and organizations, the *Tasks* panels of orders and quote requests, the
   command-palette actions and tasks in the global search;
 - every `/api/v1/admin/tasks…` endpoint answers `503` with the code
   `MODULE_DISABLED`, and its settings cannot be changed;
@@ -491,7 +509,7 @@ does not exist.
 | --- | --- | --- |
 | `GET /` | `tasks:read` | `{ items, nextCursor, prevCursor? }`. Filters: `status`, `statusCategory`, `assignee` (`me`, `none` or an id; any of), `creator` (`me` or an id), `priority` (codes or `none`), `tagId` (every one), `dueFrom`, `dueTo`, `overdue`, `linkedKind` with `linkedId`, `parentId`, `isSubtask`, `hasSubtasks`, `draft` (the caller's own), `private`, `customFieldFilters`, `q`; `sort` (`created`, `number`, `title`, `due`, `priority`, `status`, `updated`) and `dir`; `cursor`, `limit` (at most 100). An unknown status, priority or tag matches nothing. |
 | `GET /mine` | `tasks:read` | `{ data }` — the caller's open, published tasks, by due moment, undated last (at most 500); the same filters. |
-| `GET /count` | `tasks:read` | `{ data: { count } }` — how many tasks `GET /` would list under the same filters, across every page, with the same visibility; no `sort`, `cursor` or `limit`. The opportunity's *Tasks* tab counts `linkedKind=opportunity&linkedId=…&statusCategory=open`. |
+| `GET /count` | `tasks:read` | `{ data: { count } }` — how many tasks `GET /` would list under the same filters, across every page, with the same visibility; no `sort`, `cursor` or `limit`. The opportunity's *Tasks* tab counts `linkedKind=opportunity&linkedId=…&statusCategory=open`, the organization's `linkedKind=organization&…`. |
 | `GET /board` | `tasks:read` | `{ data: { columns: [{ status, count, items, hasMore }] } }`, one column per status in workflow order; the list's filters and `perColumn` (at most 50, default 25). |
 | `POST /` | `tasks:write` | `{ title, description?, assigneeIds?, dueOn? \| dueAt?, startOn?, priorityCode?, tagIds?, customFieldValues?, context?, parentTaskId?, links?, draft?, private? }` → `201` `{ data: TaskDetail }`. |
 | `GET /:id` | `tasks:read` | `{ data: TaskDetail }` — with `references`, `links`, `subtaskItems`, `relatedTasks`, the caller's `reminders` and `permissions { canChange, canDelete, canPublish }`. |
@@ -503,9 +521,9 @@ does not exist.
 | `GET`, `POST /:id/comments`; `PATCH`, `DELETE /:id/comments/:commentId` | `tasks:read` | Comments, oldest first, references resolved; somebody else's comment is `403` `FORBIDDEN`. |
 | `GET`, `POST /:id/attachments`; `POST /:id/attachments/upload`; `DELETE /:id/attachments/:attachmentId` | `tasks:read` to list, `tasks:write` to change | `{ assetId }` attaches a library file (with the library's read permission); `upload` takes a multipart file; `413` / `415` `TASK_ATTACHMENT_REFUSED`, and `422` `TASK_ATTACHMENT_REFUSED` with `details.code` `not_private` (and `assetId`, `visibility`) for a library file that is not private — `VALIDATION_FAILED` until issue #642. A file that is not in the library stays `422` `VALIDATION_FAILED`. |
 | `PUT`, `DELETE /:id/relations/:otherId` | `tasks:write` on both | `204`, idempotent both ways. |
-| `POST /:id/links`; `DELETE /:id/links/:linkId` | `tasks:write` | `{ kind, id }` → `201` a new link, `200` the existing one; `422` `TASK_LINK_INVALID`. |
+| `POST /:id/links`; `DELETE /:id/links/:linkId` | `tasks:write` | `{ kind, id }` → `201` a new link, `200` the existing one; `422` `TASK_LINK_INVALID`, also for an organization that is missing, merged away, out of the caller's reach or not readable — one answer for all. `kind` is `opportunity`, `order`, `quote_request` or `organization`. |
 | `GET`, `POST /:id/reminders`; `DELETE /:id/reminders/:reminderId` | `tasks:read` to list, `tasks:write` to add | `{ remindAt }` or `{ offsetMinutes }`, and `recipientIds`; `422` `TASK_REMINDER_INVALID`. Its creator, or a holder of `tasks:write`, removes one. |
-| `GET /lookups/assignees`, `/lookups/mentionable`, `/lookups/documents`, `/lookups/records`, `/lookups/contexts` | `tasks:write` (`mentionable`, `records`: `tasks:read`) | The pickers: assignees, people to mention, the `@@` document list (groups `order`, `quote_request`, `task`, `opportunity`, `project`, each for its readers while its module is on), link targets (`?kind=` with `?q=`, or with `?id=` for one; `?purpose=link`, the default, offers what the caller may link, `?purpose=filter` what the list may be filtered by, which is what the caller may read — for a quote request `rfqs:handle` and either `rfqs:read` or `rfqs:handle` respectively; empty for a kind the caller may not use so), and projects with their stages. |
+| `GET /lookups/assignees`, `/lookups/mentionable`, `/lookups/documents`, `/lookups/records`, `/lookups/contexts` | `tasks:write` (`mentionable`, `records`: `tasks:read`) | The pickers: assignees, people to mention, the `@@` document list (groups `order`, `quote_request`, `task`, `opportunity`, `project`, each for its readers while its module is on), link targets (`?kind=` with `?q=`, or with `?id=` for one; `?purpose=link`, the default, offers what the caller may link, `?purpose=filter` what the list may be filtered by, which is what the caller may read — for a quote request `rfqs:handle` and either `rfqs:read` or `rfqs:handle` respectively; empty for a kind the caller may not use so; `kind=organization` is searched by name, and an option carries `personal: true` for a private customer's organization; one order, quote request or opportunity looked up by `id` carries its `organization` when the caller may read it), and projects with their stages. |
 | `GET /lookups/context-filters` | `tasks:read` | The records whose tasks the list may be narrowed to: `?q=`, or `?contextType=` with `?contextId=` for one. The answer of `/lookups/contexts`, for what the caller may see rather than change, by the list's own visibility. |
 | `GET /lookups/people` | `tasks:read` | Whom the list may be filtered by: `?q=` (part of a name) or `?id=` (at most 20, not both) → `{ data: { id, name }[] }`, at most 20 — the creators and assignees of the tasks the caller may see. Never an e-mail address: somebody without a name gets a neutral label, and an id that is not among them is left out. |
 | `GET /custom-field-filters` | `tasks:read` | The task custom fields usable as list filters. |

@@ -121,15 +121,15 @@ Q1 ──> 6
 
 ### Phase 1.5 — Finish
 
-- [ ] T021 [US1] Extend `BT/integration/tasks/off-state.test.ts`: with Tasks off the Organization's tab is not offered; on again
+- [x] T021 [US1] Extend `BT/integration/tasks/off-state.test.ts`: with Tasks off the Organization's tab is not offered; on again
   the links are unchanged.
-- [ ] T022 [P] [US1] `TKP/docs/tasks.md` and its Polish page: links to Organizations, the tab, merges; one sentence in
+- [x] T022 [P] [US1] `TKP/docs/tasks.md` and its Polish page: links to Organizations, the tab, merges; one sentence in
   `packages/modules/organizations/docs/organization-merge.md` and its Polish page; pin both.
-- [ ] T023 [P] [US1] Changesets for `@endora-commerce/contracts` and the tasks package (minor): the fourth link kind.
-- [ ] T024 [P] [US1] `UP/`: code with a full `switch` or `Record` over `TaskLinkKind` needs a case; module authors who link
+- [x] T023 [P] [US1] Changesets for `@endora-commerce/contracts` and the tasks package (minor): the fourth link kind.
+- [x] T024 [P] [US1] `UP/`: code with a full `switch` or `Record` over `TaskLinkKind` needs a case; module authors who link
   tasks may now use Organizations; Polish page; pin.
-- [ ] T025 [US1] Type-check the packages that use `TaskLinkKind` (`tasks`, `projects`, `crm`, `orders`, `quote_requests`).
-- [ ] T026 [US1] Run `check:module-docs`, `check:docs-translations`, `check:error-translations`, `check:release-intent`.
+- [x] T025 [US1] Type-check the packages that use `TaskLinkKind` (`tasks`, `projects`, `crm`, `orders`, `quote_requests`).
+- [x] T026 [US1] Run `check:module-docs`, `check:docs-translations`, `check:error-translations`, `check:release-intent`.
 - [ ] T027 [US1] Run the named integration and contract tests of this PR locally; paste the result into the pull request.
 - [ ] T028 [US1] Walk `quickstart.md` § PR 1 in English, Polish and at 390 px.
 

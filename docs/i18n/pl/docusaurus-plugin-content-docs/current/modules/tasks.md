@@ -11,8 +11,8 @@ dowolną liczbę osób przypisanych, termin (opcjonalnie z godziną), datę
 rozpoczęcia, priorytet, etykiety, pola niestandardowe i załączniki. Przechodzi
 przez statusy określone przez operatora, jest pokazywane jako lista albo jako
 tablica, można je omawiać w komentarzach, dzielić na podzadania, wiązać
-z szansami sprzedażowymi, zamówieniami i zapytaniami ofertowymi, których
-dotyczy, a ono samo przypomina o sobie.
+z szansami sprzedażowymi, zamówieniami, zapytaniami ofertowymi i organizacjami
+klientów, których dotyczy, a ono samo przypomina o sobie.
 
 ## Co robi
 
@@ -64,7 +64,7 @@ Dwa rodzaje zadań widzi jeszcze mniej osób:
   swojemu autorowi.
 
 Zadanie może być jednym i drugim. Powiązanie zadania z szansą sprzedażową,
-zamówieniem albo zapytaniem ofertowym **nie** zmienia tego, kto je widzi.
+zamówieniem, zapytaniem ofertowym albo organizacją **nie** zmienia tego, kto je widzi.
 
 Gdy moduł będący właścicielem kontekstu zostanie wyłączony, zadania tego
 kontekstu znikają z modułu Zadania do czasu jego ponownego włączenia; nic nie
@@ -112,7 +112,8 @@ ustawione przed przełączeniem zostają.
   priorytet, etykiety (każda wybrana), tylko podzadania, tylko zadania główne
   albo tylko zadania z podzadaniami, rekord, do którego zadania należą (projekt),
   rekord, z którym są powiązane (najpierw jego rodzaj, potem szansa sprzedażowa,
-  zamówienie albo zapytanie ofertowe po numerze), zadanie, którego są
+  zamówienie albo zapytanie ofertowe po numerze albo organizacja po nazwie —
+  organizacja klienta prywatnego jest oznaczona *Klient prywatny*), zadanie, którego są
   podzadaniami, tylko twoje szkice (*Tylko moje szkice*),
   tylko zadania prywatne i pola niestandardowe zadań oznaczone jako filtry
   listy — a gdy jest zamknięte, podaje, ile z nich jest w użyciu. *Pokaż na liście zadań* w panelu
@@ -151,11 +152,16 @@ je; *Zapisz jako szkic* zostawia je tylko dla ciebie. *Prywatne*, nad
 osobami przypisanymi, ogranicza je do ciebie: włączenie go usuwa każdego
 innego, kto był już wybrany, i mówi, kogo. Zadanie utworzone tutaj nie należy do
 żadnego rekordu: zadanie projektu dodaje się w zakładce *Zadania* projektu, do
-jednego z jego etapów. Rozpoczęte z panelu *Zadania* rekordu jest z tym
+jednego z jego etapów. Rozpoczęte z panelu albo zakładki *Zadania* rekordu jest z tym
 rekordem powiązane — formularz podaje jego nazwę, jeśli możesz go zobaczyć —
 a *Wstecz* wraca do tego rekordu; po utworzeniu zadania
 wracasz do tego rekordu, a jego panel *Zadania* mówi, które zadanie utworzono, i
-już je pokazuje (szkic zamiast tego otwiera się do dokończenia). Rozpoczęte przyciskiem *Dodaj podzadanie* zadania jest jego
+już je pokazuje (szkic zamiast tego otwiera się do dokończenia). Rozpoczęte z zamówienia,
+zapytania ofertowego albo szansy sprzedażowej ma w formularzu także organizację
+tego rekordu, jeśli możesz ją przeglądać. Każde z tych powiązań ma przycisk
+*Usuń*, więc przed zapisaniem możesz je pominąć; gdy organizacji nie da się
+odczytać, zadanie i tak zostanie powiązane z rekordem. Bez powiązania z tym
+rekordem nowe zadanie otwiera się zamiast rekordu. Rozpoczęte przyciskiem *Dodaj podzadanie* zadania jest jego
 podzadaniem.
 
 **Ekran zadania** jest ułożony jak ekran szansy sprzedaży. Nagłówek pokazuje
@@ -204,7 +210,10 @@ ekranu odczytuje „Zadania, otwarte: 3”); gdy żadne nie jest otwarte, zakła
 nie pokazuje liczby. Adres zakładki to `?tab=tasks`, więc *Dodaj zadanie* wraca
 na nią, a nowe zadanie jest już policzone. Ekrany **zamówienia** i **zapytania
 ofertowego** mają w panelu bocznym sekcję **Zadania** z tą samą listą
-i przyciskami. Zadanie otwarte albo dodane z zakładki lub z sekcji prowadzi
+i przyciskami. **Organizacja** też ma zakładkę **Zadania** z tą samą listą,
+liczbą i przyciskami: tylko z zadaniami powiązanymi z samą organizacją, bez
+zadań jej oddziałów, zamówień, zapytań ofertowych i szans sprzedażowych. Jej
+adres to `?tab=tasks.linked`. Zadanie otwarte albo dodane z zakładki lub z sekcji prowadzi
 przyciskiem *Wstecz* z powrotem do rekordu, także po jego usunięciu.
 
 **Paleta poleceń** (⌘K / CTRL+K) proponuje *Zadania*, *Moje zadania*, *Nowe
@@ -310,7 +319,7 @@ powiązanie jest widoczne na obu i można je usunąć z każdego z nich; wymaga
 uprawnienia do zmieniania obu.
 
 **Powiązane rekordy.** Zadanie można powiązać z maksymalnie dwudziestoma
-szansami sprzedażowymi, zamówieniami i zapytaniami ofertowymi — każdy przez
+szansami sprzedażowymi, zamówieniami, zapytaniami ofertowymi i organizacjami — każdy przez
 kogoś, kto może go czytać; zapytanie ofertowe przez kogoś z `rfqs:handle`, bo
 `rfqs:read` pozwala je odczytać, ale nie powiązać — niezależnie od jednego rekordu,
 do którego może należeć. Z tego powodu na panelu *Zadania* zapytania ofertowego
@@ -319,6 +328,17 @@ zapytaniu ofertowym to jego odczyt, więc wystarcza tam `rfqs:read`. Ponowne pow
 Powiązany rekord, którego nie możesz zobaczyć, który zniknął albo którego moduł
 jest wyłączony, jest pokazywany jako *Niedostępny rekord*; powiązanie zostaje
 i znów pokazuje rekord, gdy jego moduł wróci.
+
+**Organizacje.** Organizację powiązuje się, proponuje i nazywa tylko osobom
+z uprawnieniem *Wyświetlanie klientów* albo *Zarządzanie organizacjami klientów*
+i tylko wtedy, gdy jest w ich zasięgu — na przykład wśród własnych klientów
+przedstawiciela handlowego. Organizację osobistą klienta prywatnego można
+powiązać jak każdą inną; wybór rekordu i filtr oznaczają ją *Klient prywatny*,
+żeby nie wziąć jej za firmę. Organizacji scalonej z inną nie można już powiązać.
+Gdy dwie organizacje są scalane, ich powiązania przechodzą na tę, która zostaje:
+zadanie powiązane z obiema zachowuje jedno powiązanie, a podgląd scalenia liczy
+powiązania, które przejdą. Scalenie wykonane przy wyłączonych Zadaniach
+przenosi je, gdy Zadania znów zostaną włączone.
 
 **Przypomnienia.** Ktoś, kto może zmieniać zadanie, może dodać do niego do
 dziesięciu przypomnień, każde **o określonej dacie i godzinie** albo **przed
@@ -477,7 +497,7 @@ Gdy jest wyłączony:
 
 - z panelu znikają pozycje *Moje zadania*, *Zadania* i *Konfiguracja zadań*
   oraz każdy ekran zadania, a także zakładka *Zadania* projektu i jego zadania
-  etapów, zakładka *Zadania* szansy sprzedażowej, panele *Zadania* zamówień i zapytań ofertowych,
+  etapów, zakładki *Zadania* szans sprzedażowych i organizacji, panele *Zadania* zamówień i zapytań ofertowych,
   akcje palety poleceń i zadania w wyszukiwaniu globalnym;
 - każdy endpoint `/api/v1/admin/tasks…` odpowiada `503` z kodem
   `MODULE_DISABLED`, a jego ustawień nie można zmienić;
@@ -538,7 +558,7 @@ dokładnie tak jak zadanie, które nie istnieje.
 | --- | --- | --- |
 | `GET /` | `tasks:read` | `{ items, nextCursor, prevCursor? }`. Filtry: `status`, `statusCategory`, `assignee` (`me`, `none` albo identyfikator; dowolny z nich), `creator` (`me` albo identyfikator), `priority` (kody albo `none`), `tagId` (każda), `dueFrom`, `dueTo`, `overdue`, `linkedKind` z `linkedId`, `parentId`, `isSubtask`, `hasSubtasks`, `draft` (własne pytającego), `private`, `customFieldFilters`, `q`; `sort` (`created`, `number`, `title`, `due`, `priority`, `status`, `updated`) i `dir`; `cursor`, `limit` (najwyżej 100). Nieznany status, priorytet albo etykieta nie pasuje do niczego. |
 | `GET /mine` | `tasks:read` | `{ data }` — otwarte, opublikowane zadania pytającego, według terminu, bez terminu na końcu (najwyżej 500); te same filtry. |
-| `GET /count` | `tasks:read` | `{ data: { count } }` — ile zadań `GET /` wymieniłby przy tych samych filtrach, na wszystkich stronach, z tą samą widocznością; bez `sort`, `cursor` i `limit`. Zakładka *Zadania* szansy sprzedażowej liczy `linkedKind=opportunity&linkedId=…&statusCategory=open`. |
+| `GET /count` | `tasks:read` | `{ data: { count } }` — ile zadań `GET /` wymieniłby przy tych samych filtrach, na wszystkich stronach, z tą samą widocznością; bez `sort`, `cursor` i `limit`. Zakładka *Zadania* szansy sprzedażowej liczy `linkedKind=opportunity&linkedId=…&statusCategory=open`, a organizacji `linkedKind=organization&…`. |
 | `GET /board` | `tasks:read` | `{ data: { columns: [{ status, count, items, hasMore }] } }`, jedna kolumna na status w kolejności przebiegu; filtry listy i `perColumn` (najwyżej 50, domyślnie 25). |
 | `POST /` | `tasks:write` | `{ title, description?, assigneeIds?, dueOn? \| dueAt?, startOn?, priorityCode?, tagIds?, customFieldValues?, context?, parentTaskId?, links?, draft?, private? }` → `201` `{ data: TaskDetail }`. |
 | `GET /:id` | `tasks:read` | `{ data: TaskDetail }` — z `references`, `links`, `subtaskItems`, `relatedTasks`, przypomnieniami pytającego (`reminders`) i `permissions { canChange, canDelete, canPublish }`. |
@@ -550,9 +570,9 @@ dokładnie tak jak zadanie, które nie istnieje.
 | `GET`, `POST /:id/comments`; `PATCH`, `DELETE /:id/comments/:commentId` | `tasks:read` | Komentarze od najstarszego, z rozwiązanymi odwołaniami; cudzy komentarz daje `403` `FORBIDDEN`. |
 | `GET`, `POST /:id/attachments`; `POST /:id/attachments/upload`; `DELETE /:id/attachments/:attachmentId` | `tasks:read` do listy, `tasks:write` do zmian | `{ assetId }` dołącza plik z biblioteki (z uprawnieniem biblioteki do odczytu); `upload` przyjmuje plik multipart; `413` / `415` `TASK_ATTACHMENT_REFUSED` oraz `422` `TASK_ATTACHMENT_REFUSED` z `details.code` `not_private` (i `assetId`, `visibility`) dla pliku z biblioteki, który nie jest prywatny — do zgłoszenia #642 `VALIDATION_FAILED`. Plik, którego nie ma w bibliotece, nadal daje `422` `VALIDATION_FAILED`. |
 | `PUT`, `DELETE /:id/relations/:otherId` | `tasks:write` dla obu | `204`, idempotentne w obie strony. |
-| `POST /:id/links`; `DELETE /:id/links/:linkId` | `tasks:write` | `{ kind, id }` → `201` nowe powiązanie, `200` istniejące; `422` `TASK_LINK_INVALID`. |
+| `POST /:id/links`; `DELETE /:id/links/:linkId` | `tasks:write` | `{ kind, id }` → `201` nowe powiązanie, `200` istniejące; `422` `TASK_LINK_INVALID`, także dla organizacji, której nie ma, która została scalona, jest poza zasięgiem pytającego albo nie może jej czytać — jedna odpowiedź dla wszystkich. `kind` to `opportunity`, `order`, `quote_request` albo `organization`. |
 | `GET`, `POST /:id/reminders`; `DELETE /:id/reminders/:reminderId` | `tasks:read` do listy, `tasks:write` do dodania | `{ remindAt }` albo `{ offsetMinutes }` oraz `recipientIds`; `422` `TASK_REMINDER_INVALID`. Usuwa je jego autor albo posiadacz `tasks:write`. |
-| `GET /lookups/assignees`, `/lookups/mentionable`, `/lookups/documents`, `/lookups/records`, `/lookups/contexts` | `tasks:write` (`mentionable`, `records`: `tasks:read`) | Listy wyboru: osoby przypisane, osoby do wspomnienia, lista dokumentów pod `@@` (grupy `order`, `quote_request`, `task`, `opportunity`, `project`, każda dla jej czytelników, gdy jej moduł jest włączony), cele powiązań (`?kind=` z `?q=` albo z `?id=` dla jednego; `?purpose=link`, domyślnie, podaje to, co pytający może powiązać, `?purpose=filter` to, po czym można filtrować listę, czyli to, co pytający może czytać — dla zapytania ofertowego odpowiednio `rfqs:handle` oraz `rfqs:read` albo `rfqs:handle`; pusto dla rodzaju, którego pytający nie może tak użyć) oraz projekty z etapami. |
+| `GET /lookups/assignees`, `/lookups/mentionable`, `/lookups/documents`, `/lookups/records`, `/lookups/contexts` | `tasks:write` (`mentionable`, `records`: `tasks:read`) | Listy wyboru: osoby przypisane, osoby do wspomnienia, lista dokumentów pod `@@` (grupy `order`, `quote_request`, `task`, `opportunity`, `project`, każda dla jej czytelników, gdy jej moduł jest włączony), cele powiązań (`?kind=` z `?q=` albo z `?id=` dla jednego; `?purpose=link`, domyślnie, podaje to, co pytający może powiązać, `?purpose=filter` to, po czym można filtrować listę, czyli to, co pytający może czytać — dla zapytania ofertowego odpowiednio `rfqs:handle` oraz `rfqs:read` albo `rfqs:handle`; pusto dla rodzaju, którego pytający nie może tak użyć; `kind=organization` wyszukuje się po nazwie, a opcja ma `personal: true` dla organizacji klienta prywatnego; jedno zamówienie, zapytanie ofertowe albo szansa sprzedażowa odczytane po `id` mają swoją `organization`, gdy pytający może ją czytać) oraz projekty z etapami. |
 | `GET /lookups/context-filters` | `tasks:read` | Rekordy, do których zadań można zawęzić listę: `?q=` albo `?contextType=` z `?contextId=` dla jednego. Odpowiedź jak z `/lookups/contexts`, ale dla tego, co pytający może zobaczyć, a nie zmieniać, według widoczności samej listy. |
 | `GET /lookups/people` | `tasks:read` | Osoby, po których można filtrować listę: `?q=` (część imienia lub nazwiska) albo `?id=` (najwyżej 20, nie oba naraz) → `{ data: { id, name }[] }`, najwyżej 20 — twórcy zadań widocznych dla pytającego i osoby do nich przypisane. Nigdy adres e-mail: osoba bez imienia i nazwiska dostaje neutralną etykietę, a identyfikator spoza tego grona jest pomijany. |
 | `GET /custom-field-filters` | `tasks:read` | Pola niestandardowe zadań, których można użyć jako filtrów listy. |

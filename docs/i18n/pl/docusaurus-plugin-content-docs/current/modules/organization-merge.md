@@ -151,6 +151,7 @@ organizacji* na stronie dokumentacji danego obszaru.
 | Zwroty | Zwroty, reklamacje, załączniki i oświadczenia o odstąpieniu przechodzą. |
 | CRM | Szanse sprzedaży przechodzą. |
 | Projekty | Udziały w projektach są łączone; powiązania przechodzą. |
+| Zadania | Powiązania przechodzą; zadanie powiązane z obiema organizacjami zachowuje jedno powiązanie. |
 | Listy zakupowe, porównania, formularze, newsletter, powiadomienia, prośby o dostępność, push | Przechodzą. |
 | Szybkie zamówienie | Wygrywają ustawienia domyślne organizacji, która zostaje. |
 | Uwierzytelnianie dwuskładnikowe | Wygrywa surowsza zasada. |
