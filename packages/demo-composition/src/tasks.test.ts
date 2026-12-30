@@ -86,6 +86,20 @@ describe('the standalone demo Tasks', () => {
     expect(DEMO_TASKS.find((task) => task.draft)!.status).toBe('todo');
   });
 
+  it('put open tasks, one with a time and one of the demo administrator’s, on the week of installation, whatever its weekday (226 T221)', () => {
+    // The calendar opens on the current week, Monday first: on day `weekday` (0 = Monday) it holds the days -weekday … 6 - weekday.
+    const shown = (task: (typeof DEMO_TASKS)[number]): boolean =>
+      (task.status === 'todo' || task.status === 'in_progress') && !task.draft && !task.private;
+    for (let weekday = 0; weekday < 7; weekday += 1) {
+      const thisWeek = DEMO_TASKS.filter(
+        (task) => shown(task) && task.dueInDays !== null && task.dueInDays >= -weekday && task.dueInDays <= 6 - weekday,
+      );
+      expect(thisWeek.length, `installed on weekday ${weekday}`).toBeGreaterThanOrEqual(2);
+      expect(thisWeek.some((task) => task.dueAtMidday), `installed on weekday ${weekday}`).toBe(true);
+      expect(thisWeek.some((task) => task.assignees.includes('admin')), `installed on weekday ${weekday}`).toBe(true);
+    }
+  });
+
   it('name a referenced Task only among the demo Tasks, in the token grammar', () => {
     for (const comment of DEMO_TASK_COMMENTS) {
       for (const part of comment.body) {

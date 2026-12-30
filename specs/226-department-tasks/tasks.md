@@ -217,16 +217,16 @@ Q1 ──> 6
 
 ### Phase 4b.3 — On *Tasks* and *My tasks*
 
-- [ ] T216 [US4] Failing `AT/modules/tasks/task-calendar-view.test.tsx`: choosing *Calendar* is remembered for that screen
+- [x] T216 [US4] Failing `AT/modules/tasks/task-calendar-view.test.tsx`: choosing *Calendar* is remembered for that screen
   only; a link with `view=week` shows the week and saves nothing; opening a count shows the list and saves nothing; filters
   and a saved view apply in the calendar; *+2 more* opens that day's week.
-- [ ] T217 [US4] Implement `TaskCalendarView.tsx`; use it in `TK/admin/pages/TasksPage.tsx` and `MyTasksPage.tsx`.
-- [ ] T218 [US4] *No due date* under *More filters* in `TaskFilters.tsx`, and in `hiddenFilterCount`; a failing case first in
+- [x] T217 [US4] Implement `TaskCalendarView.tsx`; use it in `TK/admin/pages/TasksPage.tsx` and `MyTasksPage.tsx`.
+- [x] T218 [US4] *No due date* under *More filters* in `TaskFilters.tsx`, and in `hiddenFilterCount`; a failing case first in
   `TK/admin/lib/task-filters.hidden.test.ts`.
 - [ ] T219 [US4] If PR 3b is merged: a failing case that *Offered to my groups* stands above the calendar of *My tasks*, then the
   code. If not, T617 does it.
-- [ ] T220 [P] [US4] Texts in `TKP/i18n/en.json` and `pl.json`, with the zone sentence and plural forms.
-- [ ] T221 [P] [US4] Demo: in `packages/demo-composition/src/tasks.ts` some tasks fall on the current week, one with a time;
+- [x] T220 [P] [US4] Texts in `TKP/i18n/en.json` and `pl.json`, with the zone sentence and plural forms.
+- [x] T221 [P] [US4] Demo: in `packages/demo-composition/src/tasks.ts` some tasks fall on the current week, one with a time;
   a case in its `tasks.test.ts` that holds on every weekday of installation.
 
 **Verification**: T216, T219 (screens), T218 (unit), T221 (unit).

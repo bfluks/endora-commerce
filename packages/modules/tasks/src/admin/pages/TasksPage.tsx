@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ListChecks, Plus, SlidersHorizontal } from 'lucide-react';
 import { TASK_LIST_LIMIT_MAX, type TaskSummary } from '@endora-commerce/contracts';
-import { useAuth, useListViewModePreference, usePageSizePreference } from '@endora-commerce/admin-kit/lib';
+import { useAuth, usePageSizePreference } from '@endora-commerce/admin-kit/lib';
 import { Button, EmptyState, PageHeader } from '@endora-commerce/admin-kit/ui';
 import {
   ListPage,
@@ -18,6 +18,7 @@ import {
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { tasksApi } from '../api.js';
 import { TaskBoard } from '../components/TaskBoard.js';
+import { TASK_SCREEN_MODES, TaskCalendarView, useTaskScreenView } from '../components/calendar/TaskCalendarView.js';
 import { TaskFilters } from '../components/TaskFilters.js';
 import { TaskSortSelect } from '../components/TaskSortSelect.js';
 import { useTaskColumns } from '../components/task-columns.js';
@@ -71,13 +72,11 @@ export function TasksPage(): ReactNode {
   const customFields = hasPermission(CUSTOM_FIELDS_READ_PERMISSION);
   const columns = useTaskColumns();
   const vocabulary = useTaskVocabulary();
-  const [mode, setMode] = useListViewModePreference(LIST_ID);
+  // List, board or calendar: the address's choice, else the one remembered for this screen (226 research R10).
+  const screenView = useTaskScreenView(LIST_ID);
+  const { mode, params, setFilters } = screenView;
   // The admin's rows per page for this list, kept across devices (feature 164); never above what the API returns.
   const { pageSize, setPageSize } = usePageSizePreference(LIST_ID);
-  const [searchParams, setSearchParams] = useSearchParams();
-  // Keyed by the address's own text, so the derived values are stable until it changes.
-  const address = searchParams.toString();
-  const params = useMemo(() => new URLSearchParams(address), [address]);
   const sort = readSort(params);
   const filtered = hasFilters(params);
 
@@ -95,9 +94,9 @@ export function TasksPage(): ReactNode {
   const navigate = useCallback(
     (next: URLSearchParams): void => {
       setTrail([]);
-      setSearchParams(next, { replace: true });
+      setFilters(next);
     },
-    [setSearchParams],
+    [setFilters],
   );
 
   const listQuery = useMemo(() => {
@@ -165,11 +164,11 @@ export function TasksPage(): ReactNode {
     />
   );
 
-  const showNewInHeader = canWrite && (mode === 'board' || rows.length > 0 || filtered || !loaded);
+  const showNewInHeader = canWrite && (mode !== 'list' || rows.length > 0 || filtered || !loaded);
 
   const headerActions = (
     <>
-      <ViewModeToggle mode={mode} onChange={setMode} />
+      <ViewModeToggle mode={mode} modes={TASK_SCREEN_MODES} onChange={screenView.choose} />
       {canConfigure && mode === 'board' ? (
         <Button variant="outline" className="min-h-11 sm:min-h-9" asChild>
           <Link to={`${TASK_WORKFLOW_PATH}#${BOARD_CARD_ANCHOR}`}>
@@ -207,12 +206,17 @@ export function TasksPage(): ReactNode {
     </div>
   );
 
-  if (mode === 'board') {
+  if (mode === 'board' || mode === 'calendar') {
     return (
       <>
         <PageHeader title={t('list.title')} actions={headerActions} />
         <div className="mb-4">{toolbar}</div>
-        <TaskBoard query={boardQuery} workflow={vocabulary.workflow} filtered={filtered} />
+        {mode === 'board' ? (
+          <TaskBoard query={boardQuery} workflow={vocabulary.workflow} filtered={filtered} />
+        ) : (
+          // The board's query: the list's filters, without paging or sort (226 FR-033).
+          <TaskCalendarView view={screenView} filters={new URLSearchParams(boardQuery)} filtered={filtered} mine={false} />
+        )}
       </>
     );
   }

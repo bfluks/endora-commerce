@@ -89,6 +89,13 @@ export interface DemoTask {
   /** Days from today; negative is past. */
   readonly startInDays: number | null;
   readonly dueInDays: number | null;
+  /**
+   * Due at a moment, 12:00 UTC on that day, rather than on the day alone — the
+   * calendar's entry with a time (`specs/226-department-tasks/` T221). Noon UTC
+   * is the same calendar day in every zone from UTC−11 to UTC+11, so the day
+   * stored beside it is the day the Tasks zone counts.
+   */
+  readonly dueAtMidday: boolean;
   readonly createdDaysAgo: number;
   readonly parent: string | null;
   readonly private: boolean;
@@ -104,6 +111,7 @@ const base = {
   assignees: [],
   startInDays: null,
   dueInDays: null,
+  dueAtMidday: false,
   parent: null,
   private: false,
   draft: false,
@@ -149,7 +157,8 @@ export const DEMO_TASKS: readonly DemoTask[] = [
     status: 'in_progress',
     tags: ['pricing'],
     assignees: ['tomasz'],
-    dueInDays: 3,
+    // Today, so the calendar's current week holds open work whatever the weekday of installation (226 T221).
+    dueInDays: 0,
     createdDaysAgo: 5,
     parent: task(1),
   },
@@ -159,7 +168,9 @@ export const DEMO_TASKS: readonly DemoTask[] = [
     title: 'Draft the new price list',
     status: 'todo',
     assignees: ['admin'],
-    dueInDays: 6,
+    // Today at a time: the demo administrator's *My tasks* calendar shows an entry with its time (226 T221).
+    dueInDays: 0,
+    dueAtMidday: true,
     createdDaysAgo: 5,
     parent: task(1),
   },
@@ -369,9 +380,9 @@ export const demoTasksStep: CompositionStep = {
         const parent = entry.parent !== null && present.has(entry.parent) ? entry.parent : null;
         await tx.execute(
           `insert into tasks
-             (id, number, title, description, status, priority_code, start_on, due_on, completed_at,
+             (id, number, title, description, status, priority_code, start_on, due_on, due_at, completed_at,
               created_by_admin_user_id, parent_task_id, is_private, is_draft, published_at, created_at, updated_at)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             entry.id,
             await nextTaskNumber(tx),
@@ -381,6 +392,7 @@ export const demoTasksStep: CompositionStep = {
             entry.priority !== null && priorities.has(entry.priority) ? entry.priority : null,
             day(entry.startInDays),
             day(entry.dueInDays),
+            entry.dueAtMidday && entry.dueInDays !== null ? new Date(`${day(entry.dueInDays)}T12:00:00.000Z`) : null,
             entry.status === 'done' ? closedAt : null,
             admin,
             parent,

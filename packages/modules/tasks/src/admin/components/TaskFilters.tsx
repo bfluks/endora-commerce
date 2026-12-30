@@ -313,6 +313,12 @@ export function TaskFilters(props: TaskFiltersProps): ReactNode {
               >
                 {t('filter.private')}
               </FilterChip>
+              <FilterChip
+                pressed={params.get('noDueDate') === 'true'}
+                onPressedChange={(next): void => set('noDueDate', next ? 'true' : null)}
+              >
+                {t('list.noDueDate')}
+              </FilterChip>
             </div>
             {customFields ? <CustomFieldCells params={params} onChange={onChange} idPrefix={idPrefix} /> : null}
           </>

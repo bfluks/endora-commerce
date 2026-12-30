@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { CircleCheck, Plus } from 'lucide-react';
 import type { TaskSummary } from '@endora-commerce/contracts';
-import { useAuth, useListViewModePreference } from '@endora-commerce/admin-kit/lib';
+import { useAuth } from '@endora-commerce/admin-kit/lib';
 import { Button, EmptyState, PageHeader } from '@endora-commerce/admin-kit/ui';
 import { ListPage, ResponsiveTable, ViewModeToggle, type ListPageLoad } from '@endora-commerce/admin-kit/components';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { tasksApi } from '../api.js';
 import { useDigestDisclosure } from '../components/DigestControl.js';
 import { TaskBoard } from '../components/TaskBoard.js';
+import { TASK_SCREEN_MODES, TaskCalendarView, useTaskScreenView } from '../components/calendar/TaskCalendarView.js';
 import { TaskFilters } from '../components/TaskFilters.js';
 import { TaskSortSelect } from '../components/TaskSortSelect.js';
 import { useTaskColumns } from '../components/task-columns.js';
@@ -62,11 +63,10 @@ export function MyTasksPage(): ReactNode {
   const canWrite = hasPermission('tasks:write');
   const columns = useTaskColumns();
   const vocabulary = useTaskVocabulary();
-  const [mode, setMode] = useListViewModePreference(LIST_ID);
+  // List, board or calendar: the address's choice, else the one remembered for this screen (226 research R10).
+  const screenView = useTaskScreenView(LIST_ID);
+  const { mode, params, setFilters } = screenView;
   const digest = useDigestDisclosure();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const address = searchParams.toString();
-  const params = useMemo(() => new URLSearchParams(address), [address]);
   const filtered = hasFilters(params);
   const sort = readSort(params, MINE_DEFAULT_SORT);
   const [rows, setRows] = useState<TaskSummary[] | null>(null);
@@ -76,8 +76,8 @@ export function MyTasksPage(): ReactNode {
   const sequence = useRef(0);
 
   const navigate = useCallback(
-    (next: URLSearchParams): void => setSearchParams(next, { replace: true }),
-    [setSearchParams],
+    (next: URLSearchParams): void => setFilters(next),
+    [setFilters],
   );
 
   const mineQuery = useMemo(() => {
@@ -124,7 +124,7 @@ export function MyTasksPage(): ReactNode {
   const headerActions = (
     <>
       {digest.trigger}
-      <ViewModeToggle mode={mode} onChange={setMode} />
+      <ViewModeToggle mode={mode} modes={TASK_SCREEN_MODES} onChange={screenView.choose} />
       <Button className="min-h-11 sm:min-h-9" variant="outline" asChild>
         <Link to="/tasks">{t('mine.all')}</Link>
       </Button>
@@ -157,14 +157,19 @@ export function MyTasksPage(): ReactNode {
     </div>
   );
 
-  if (mode === 'board') {
+  if (mode === 'board' || mode === 'calendar') {
     return (
       <>
         <PageHeader title={t('mine.title')} actions={headerActions} />
         {/* The caller's own daily digest (User Story 7, FR-036), opened from its summary in the header (#1563). */}
         {digest.panel}
         <div className="mb-4">{filters}</div>
-        <TaskBoard query={boardQuery} workflow={vocabulary.workflow} filtered={filtered} />
+        {mode === 'board' ? (
+          <TaskBoard query={boardQuery} workflow={vocabulary.workflow} filtered={filtered} />
+        ) : (
+          // The board's query: the screen's filters and what *My tasks* implies (226 FR-039).
+          <TaskCalendarView view={screenView} filters={new URLSearchParams(boardQuery)} filtered={filtered} mine />
+        )}
       </>
     );
   }

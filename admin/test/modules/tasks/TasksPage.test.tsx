@@ -218,6 +218,15 @@ describe('TasksPage — the list', () => {
     }
   });
 
+  it('offers *No due date* under *More filters* and asks the list for those tasks only (226 FR-038)', async () => {
+    renderTasks(<TasksPage />, { path: '/tasks', pattern: '/tasks' });
+    await screen.findByText('Order the racking');
+    expect(lastListQuery().has('noDueDate')).toBe(false);
+    await userEvent.click(moreFilters());
+    await userEvent.click(screen.getByRole('button', { name: en('list.noDueDate') }));
+    await waitFor(() => expect(lastListQuery().get('noDueDate')).toBe('true'));
+  });
+
   it('links an available context to its record, and names an unavailable one without a link', async () => {
     renderTasks(<TasksPage />, { path: '/tasks', pattern: '/tasks' });
     const context = await screen.findByRole('link', { name: /PRJ-000001 Warehouse fit-out/ });
