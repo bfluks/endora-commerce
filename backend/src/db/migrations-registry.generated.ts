@@ -232,6 +232,7 @@ import { Migration20261020T110920CustomFieldsDefinitionCarryTo } from '@endora-c
 import { Migration20261106T094044CustomFieldsDefinitionCustomerInputAdminAccess } from '@endora-commerce/mod-custom-fields/migrations';
 import { Migration20261128T190224CustomFieldsFormLayoutOverrides } from '@endora-commerce/mod-custom-fields/migrations';
 import { Migration20261128T220617CustomFieldsFormLayoutOperations } from '@endora-commerce/mod-custom-fields/migrations';
+import { Migration20261223T094848CustomFieldsDefinitionWebAddress } from '@endora-commerce/mod-custom-fields/migrations';
 
 // ── customer_accounts ───────────────────────────────────────────────────────
 import { Migration20260425T055041CustomerAccountsPasswordResetTokens } from '@endora-commerce/mod-customer-accounts/migrations';
@@ -507,6 +508,7 @@ import { Migration20261122T074256ProjectsListSavedViews } from '@endora-commerce
 import { Migration20261125T124200ProjectsMergePointer } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261127T091628ProjectsCommentCustomFieldValues } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261223T095133ProjectsOrderJoins } from '@endora-commerce/mod-projects/migrations';
+import { Migration20261223T095355ProjectsOrganizationRoles } from '@endora-commerce/mod-projects/migrations';
 import { Migration20261227T120512ProjectsCommentsNotesWalkIndex } from '@endora-commerce/mod-projects/migrations';
 
 // ── promotions ──────────────────────────────────────────────────────────────
@@ -841,6 +843,7 @@ export const MIGRATION_REGISTRY: readonly MigrationRegistryEntry[] = [
   migration('custom_fields', Migration20261106T094044CustomFieldsDefinitionCustomerInputAdminAccess),
   migration('custom_fields', Migration20261128T190224CustomFieldsFormLayoutOverrides),
   migration('custom_fields', Migration20261128T220617CustomFieldsFormLayoutOperations),
+  migration('custom_fields', Migration20261223T094848CustomFieldsDefinitionWebAddress),
 
   // ── customer_accounts ───────────────────────────────────────────────────────
   migration('customer_accounts', Migration20260425T055041CustomerAccountsPasswordResetTokens),
@@ -1116,6 +1119,7 @@ export const MIGRATION_REGISTRY: readonly MigrationRegistryEntry[] = [
   migration('projects', Migration20261125T124200ProjectsMergePointer),
   migration('projects', Migration20261127T091628ProjectsCommentCustomFieldValues),
   migration('projects', Migration20261223T095133ProjectsOrderJoins),
+  migration('projects', Migration20261223T095355ProjectsOrganizationRoles),
   migration('projects', Migration20261227T120512ProjectsCommentsNotesWalkIndex),
 
   // ── promotions ──────────────────────────────────────────────────────────────
