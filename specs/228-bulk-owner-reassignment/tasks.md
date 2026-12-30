@@ -244,22 +244,22 @@ FR-011, FR-012, FR-013, FR-029, FR-033.
 **Needs**: 2a. **Conflicts**: `feat/226-department-tasks` (specification only) ends an open offer when somebody is
 assigned directly; keep sending `tasks.task.assignees_changed.v1` and use the same action, so its rule applies.
 
-- [ ] T060 [US4] Failing `BT/integration/tasks/reassign.test.ts`: A becomes B and C stays, also when C is inactive; B
+- [x] T060 [US4] Failing `BT/integration/tasks/reassign.test.ts`: A becomes B and C stays, also when C is inactive; B
   appears once; a task with no assignee gets B; a task already as asked writes nothing; a task with 20 assignees works;
   a lost holder is `no_longer_held`; the event is sent and no bell entry per task is written.
-- [ ] T061 [US4] `reassignTaskCommand` in `TSK/src/backend/services/task-commands.ts`; checks for B only (R-11).
-- [ ] T062 [US4] Failing `BT/contract/tasks/tasks-bulk.contract.test.ts`: a visible private task or draft of somebody
+- [x] T061 [US4] `reassignTaskCommand` in `TSK/src/backend/services/task-commands.ts`; checks for B only (R-11).
+- [x] T062 [US4] Failing `BT/contract/tasks/tasks-bulk.contract.test.ts`: a visible private task or draft of somebody
   else is `private_or_draft`; hidden, deleted and unknown ones are equally `not_available`; a B who cannot see the
   record of the task is `recipient_no_record_access`; permissions; holders' counts.
-- [ ] T063 [US4] `TSK/src/backend/services/task-bulk-service.ts` and the two routes; list the file in
+- [x] T063 [US4] `TSK/src/backend/services/task-bulk-service.ts` and the two routes; list the file in
   `TASK_ACCESS_READERS`.
-- [ ] T064 [US5] Failing case first in `reassign.test.ts`: one entry per person. Then the digest entries, linking to
+- [x] T064 [US5] Failing case first in `reassign.test.ts`: one entry per person. Then the digest entries, linking to
   `/tasks/mine`.
-- [ ] T065 [US4] Failing cases first in `task-history-service.test.ts`: added and removed people by name, the bulk mark.
+- [x] T065 [US4] Failing cases first in `task-history-service.test.ts`: added and removed people by name, the bulk mark.
   Then `task-history-service.ts` and `TaskHistory` in `TaskDetail.tsx`.
-- [ ] T066 [P] Audit keys and `task-audit-sentinels.test.ts`.
-- [ ] T067 [P] Off-state case.
-- [ ] T068 Close (contracts, tasks).
+- [x] T066 [P] Audit keys and `task-audit-sentinels.test.ts`.
+- [x] T067 [P] Off-state case.
+- [x] T068 Close (contracts, tasks).
 
 **Verification**: the swap and its effects, integration layer; answers, contract layer. FR-002 to FR-006, FR-009,
 FR-010, FR-024, FR-029.
