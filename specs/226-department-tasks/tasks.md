@@ -235,14 +235,16 @@ Q1 ──> 6
 
 ### Phase 4b.4 — Finish
 
-- [ ] T222 [US4] `BT/perf/tasks/calendar.perf.test.ts`: a week and a month among 20 000 tasks; the plan uses the new index.
-- [ ] T223 [US4] Extend `BT/integration/tasks/off-state.test.ts`: the calendar's address answers as absent with Tasks off; a
+- [x] T222 [US4] `BT/perf/tasks/calendar.perf.test.ts`: a week and a month among 20 000 tasks; the plan uses the new index.
+  Measured locally 2026-12-30: week p95 33 ms, month p95 60 ms; both plans a bitmap scan of `tasks_due_on_index`
+  (without it: `tasks_status_due_on_index` for the week, a sequential scan for the month).
+- [x] T223 [US4] Extend `BT/integration/tasks/off-state.test.ts`: the calendar's address answers as absent with Tasks off; a
   remembered calendar does no harm and is there again.
-- [ ] T224 [P] [US4] Docs of tasks in both languages, pin: the calendar, and how to set up a type (a single-choice custom field of
+- [x] T224 [P] [US4] Docs of tasks in both languages, pin: the calendar, and how to set up a type (a single-choice custom field of
   tasks, offered as a filter and on the board card, and who may filter by it; FR-049); changesets (contracts, admin-kit, tasks, minor; `@endora-commerce/mod-i18n`,
   patch); `UP/`: the third view mode for code over `AdminListViewMode`, and the index that blocks writes for a moment.
-- [ ] T225 [US4] Run the named integration and contract tests locally, the docs and release checks; result in the pull request.
-- [ ] T226 [US4] Walk `quickstart.md` § PR 4b.
+- [x] T225 [US4] Run the named integration and contract tests locally, the docs and release checks; result in the pull request.
+- [x] T226 [US4] Walk `quickstart.md` § PR 4b.
 
 **Verification**: T222 (performance), T223 (off-state), T225, T226.
 
