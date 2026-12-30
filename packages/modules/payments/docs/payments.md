@@ -58,6 +58,25 @@ Beyond the routes, orders dispatch to the adapters via
 The buyer's own retry (`POST /api/v1/orders/:orderId/payments/retry`) is a
 customer route and authorises through `requireCustomer`, not a permission.
 
+### Coming back to a started payment
+
+While an attempt is open, the buyer's retry starts nothing at the gateway. It
+answers `opened: false` and the page the attempt was started on
+(`nextAction.kind = 'redirect'`), so a buyer who closed the gateway's page can
+finish the payment. The platform keeps the address its adapter answered, at
+placement and at a retry, and forgets it when the attempt is paid or fails, or
+the order is over. How long the gateway's page works is up to the gateway.
+
+- The address is given only to the buyer who may open a new attempt, after the
+  same checks. It is in no admin answer, event, audit entry or log.
+- When a return lowered what is left to pay, the retry is refused with
+  `PAYMENT_AMOUNT_LOWERED`, so the buyer is not sent to a page that asks for the
+  first amount.
+- `nextAction.kind = 'none'` with `opened: false` means that the address is not
+  known: the attempt was started before this release, by an operator, or by an
+  adapter that answers no address. The shop then asks the buyer to finish on the
+  page that is still open, or to contact it.
+
 ## Refusals
 
 A retry or a settlement the payment's own state refuses has its own code and a
@@ -141,17 +160,18 @@ pending, the order keeps its payment status and its status, no
 `payment.received.v1` is emitted and no "paid" e-mail is sent. The difference is
 recorded on the attempt for follow-up — the amount and currency owed, the amount
 and currency reported, the gateway's reference and when it was recorded — as
-`providerDetails.settlementMismatch`, which the payment history serves as
-`settlementMismatch` and the order's **Payment & invoices** tab shows on the attempt while it
-is unsettled. It is also logged. An operator checks the payment with the gateway
+`providerDetails.settlementMismatches`, oldest first and the last twenty of them, which the payment history
+serves as `settlementMismatches`; `settlementMismatch` beside it is the latest one. The order's **Payment &
+invoices** tab shows them on the attempt while it is unsettled, and so do the dialog that marks the order as paid
+and the settlement of a return of it. It is also logged. An operator checks the payment with the gateway
 and settles it by hand, or waits for a matching settlement, which is applied as
-usual.
+usual. The record stays when the attempt is paid or declined later, because that money did arrive somewhere.
 
 The call answers normally, with the attempt's unchanged status and a
 `settlementMismatch` field in the result, so a gateway's webhook acknowledges the
 provider and is not sent the same notification again. A repeat of the same
 notification answers `idempotent: true` and records nothing new; a different one
-replaces the record. A settlement that reports neither the amount nor the
+is added to those recorded before. A settlement that reports neither the amount nor the
 currency is applied as before, so a gateway module should pass both.
 
 ## Gateway refunds

@@ -96,6 +96,8 @@ export class ReturnRefundReadService implements ReturnRefundReadPort {
         amount: refund.amount,
         settlementState: refund.settlementState,
         ...(refund.amountDueLowered != null ? { amountDueLowered: refund.amountDueLowered } : {}),
+        ...(refund.creditDebtLowered != null ? { creditDebtLowered: refund.creditDebtLowered } : {}),
+        ...(refund.payoutDue ? { payout: refund.paidOutAt ? ('paid_out' as const) : ('due' as const) } : {}),
         ...((await waits(refund)) ? { awaitingCorrection: true } : {}),
         ...(damages && compareDecimals(damages, 0) > 0 ? { damages } : {}),
       });
