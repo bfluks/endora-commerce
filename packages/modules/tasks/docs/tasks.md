@@ -224,6 +224,20 @@ not find it in *My tasks*. An assignee whose account is later deactivated stays 
 task, marked *inactive*; nobody is told anything on their behalf, and they can
 be removed.
 
+**Replacing people on many tasks at once.** The API can replace one or more
+people with one new assignee on up to 200 selected tasks in one request (see
+*For developers*). Each task is changed on its own: the people named leave it,
+the new assignee joins it once, and everybody else stays, somebody inactive
+included. A task with nobody assigned gets the new assignee; one that already
+is as asked is left as it is and not recorded again; one that none of the named
+people holds any more — because somebody changed it in the meantime — is
+skipped. Only the new assignee is checked: they must be an active administrator
+who may view tasks, or nothing is changed at all, and for each task of a record
+they must also be able to see that record, or that task is skipped. Somebody
+else's private task is skipped as private, and so is a private task of yours
+that would be given to somebody else; a task you cannot see is answered the
+same way as one that does not exist.
+
 **Telling people.** In the Admin UI's notification bell, by the task's number
 only — never its text — with a link to the task:
 
@@ -232,6 +246,10 @@ only — never its text — with a link to the task:
 - a person **newly mentioned** in the description or in a comment, once;
 - on a new **comment**, the task's assignees and its creator, except the
   author — and somebody both mentioned in it and assigned is told once.
+- after people were replaced on many tasks at once: the new assignee, once, with
+  how many tasks came to them and a link to *My tasks*, and each person
+  replaced, once, with how many of their tasks went to whom — never once per
+  task, and without naming any task. Nobody is told about a draft.
 
 Nobody is told about a task they may not see, about a draft, or by themselves.
 While the *Admin notifications* module is switched off everything works the
@@ -344,7 +362,9 @@ other change to a task, needs only the permission to change tasks.
 tags, parent, links, attachments, reminders, comments edited or deleted,
 publication and privacy — is recorded with who did it and when (*Customer*,
 without a name, for a change a customer made), and the task's
-history lists them, newest first. The history records the length of a
+history lists them, newest first. A change of assignees names the people it
+added and removed, earlier changes included; one made as part of a change of
+many tasks at once says so. The history records the length of a
 description, never its text. A project the task has left, and you may not see,
 is not named in it.
 
@@ -496,6 +516,8 @@ does not exist.
 | `POST /` | `tasks:write` | `{ title, description?, assigneeIds?, dueOn? \| dueAt?, startOn?, priorityCode?, tagIds?, customFieldValues?, context?, parentTaskId?, links?, draft?, private? }` → `201` `{ data: TaskDetail }`. |
 | `GET /:id` | `tasks:read` | `{ data: TaskDetail }` — with `references`, `links`, `subtaskItems`, `relatedTasks`, the caller's `reminders` and `permissions { canChange, canDelete, canPublish }`. |
 | `PATCH /:id` | `tasks:write` | Any field of the create body but `draft`; `assigneeIds` replaces, `addAssigneeIds` / `removeAssigneeIds` adjust; `parentTaskId: null` detaches; `private` by the creator only. |
+| `POST /bulk/assignees/replace` | `tasks:write` | `{ toAdminUserId, replaceAdminUserIds, ids }` — 1 to 200 task ids, each once; `replaceAdminUserIds` may be empty (then only tasks with nobody assigned get the person) and may not name `toAdminUserId` (`400`). `422` `TASK_ASSIGNEE_INVALID`, with nothing written, when the person is inactive, removed, unknown or without `tasks:read`. Otherwise `200` `{ data: { operationId, counts: { moved, unchanged, skipped }, records: [{ id, outcome, reason? }] } }`, one record per id in the request's order. A skipped task's `reason` is `not_available` (hidden, deleted or unknown alike), `private_or_draft`, `recipient_no_record_access`, `no_longer_held` or `could_not_change`. Each task that moved has one `tasks.task.assignees_change` history entry carrying `operationId`, and `tasks.task.assignees_changed.v1` is published for it unless it is a draft. |
+| `POST /bulk/assignees/holders` | `tasks:write` | `{ ids }` (1 to 200) → `{ data: { holders: [{ adminUserId, name, active, count }], withoutHolder } }`: who is assigned to the tasks among `ids` the caller may see, how many of them each, and how many of them have nobody. |
 | `POST /:id/status` | `tasks:write` | `{ to, from }` → `{ data: { task, openSubtasks } }`; `409` `TASK_TRANSITION_FORBIDDEN` (`details.allowedTargets`), `409` `TASK_TRANSITION_CONFLICT` when the task left `from` meanwhile, `422` `TASK_STATUS_UNKNOWN`. |
 | `POST /:id/publish` | `tasks:write` | The creator's draft becomes a task; `409` `TASK_ALREADY_PUBLISHED`. Somebody else's draft is `404`. |
 | `DELETE /:id` | `tasks:write`, or `tasks:read` with `tasks:see_private` for a private task | `200` `{ data: { subtasksDetached } }` — the former sub-tasks the caller may see. |

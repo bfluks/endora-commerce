@@ -95,7 +95,7 @@ describe('228 — tasks in bulk: POST …/tasks/bulk/assignees/{replace,holders}
       visibleContextIds: async (ids) => new Set(ids.filter((id) => id === contexts.shown || id === contexts.blindToB)),
       canSeeAs: async (adminUserId, id) => id === contexts.shown || (id === contexts.blindToB && adminUserId !== people.b),
       canChangeTasks: async () => true,
-      describe: async (ids) => new Map(ids.map((id) => [id, { label: `Probe ${id.slice(0, 4)}`, href: null, groups: new Map() }])),
+      describe: async (ids) => new Map(ids.map((id) => [id, { label: `Probe ${id.slice(0, 4)}`, href: `/probe/${id}`, groups: new Map() }])),
     };
     h.container.resolve<TaskContextRegistryPort>('taskContextRegistry').register(probe);
     await withSystemScope('228: seed the people of the tasks bulk contract', async () => {

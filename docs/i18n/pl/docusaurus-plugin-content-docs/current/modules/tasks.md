@@ -247,6 +247,22 @@ której konto zostanie później dezaktywowane, zostaje przy zadaniu z oznaczeni
 *nieaktywny*; nikt nie jest o niczym powiadamiany w jej imieniu i można ją
 usunąć.
 
+**Zastępowanie osób w wielu zadaniach naraz.** API pozwala w jednym żądaniu
+zastąpić jedną lub kilka osób jedną nową osobą przypisaną w maksymalnie 200
+wybranych zadaniach (zob. *Dla programistów*). Każde zadanie jest zmieniane
+osobno: wskazane osoby z niego odchodzą, nowa osoba dołącza do niego raz, a
+wszyscy pozostali zostają, także osoby nieaktywne. Zadanie, do którego nikt nie
+jest przypisany, dostaje nową osobę; zadanie, które już jest takie, jak trzeba,
+zostaje bez zmian i nie jest ponownie zapisywane w historii; zadanie, którego
+żadna ze wskazanych osób już nie ma — bo ktoś je w międzyczasie zmienił — jest
+pomijane. Sprawdzana jest tylko nowa osoba: musi być aktywnym administratorem,
+który może przeglądać zadania, inaczej nic nie zostaje zmienione, a przy każdym
+zadaniu rekordu musi też móc zobaczyć ten rekord, inaczej to zadanie jest
+pomijane. Cudze zadanie prywatne jest pomijane jako prywatne, podobnie jak
+twoje zadanie prywatne, które miałoby trafić do kogoś innego; zadanie, którego
+nie możesz zobaczyć, dostaje taką samą odpowiedź jak zadanie, które nie
+istnieje.
+
 **Powiadomienia.** W dzwonku powiadomień panelu, tylko numerem zadania — nigdy
 jego treścią — z odnośnikiem do zadania:
 
@@ -256,6 +272,11 @@ jego treścią — z odnośnikiem do zadania:
 - przy nowym **komentarzu** osoby przypisane do zadania i jego autor, z
   wyjątkiem autora komentarza — a ktoś, kto jest w nim wspomniany i zarazem
   przypisany, dostaje jedno powiadomienie.
+- po zastąpieniu osób w wielu zadaniach naraz: nowa osoba przypisana, jeden
+  raz, z liczbą zadań, które do niej trafiły, i odnośnikiem do *Moich zadań*,
+  oraz każda zastąpiona osoba, jeden raz, z liczbą jej zadań i informacją, komu
+  je przypisano — nigdy osobno dla każdego zadania i bez wymieniania żadnego
+  zadania. Nikt nie dostaje powiadomienia o szkicu.
 
 Nikt nie dostaje powiadomienia o zadaniu, którego nie może zobaczyć, o szkicu
 ani o własnym działaniu. Gdy moduł *Admin notifications* jest
@@ -379,7 +400,9 @@ zadania wymaga tylko uprawnienia do zmieniania zadań.
 priorytetu, etykiet, zadania nadrzędnego, powiązań, załączników, przypomnień,
 edytowanych lub usuniętych komentarzy, publikacji i prywatności — jest
 zapisywana z informacją, kto i kiedy jej dokonał (*Klient*, bez imienia, przy zmianie zrobionej przez klienta), a historia zadania wymienia
-je od najnowszej. Historia zapisuje długość opisu, nigdy jego treść. Projekt,
+je od najnowszej. Zmiana osób przypisanych wymienia osoby, które dodała i
+usunęła, także przy wcześniejszych zmianach; zmiana wykonana w ramach zmiany
+wielu zadań naraz jest tak oznaczona. Historia zapisuje długość opisu, nigdy jego treść. Projekt,
 który zadanie opuściło, a którego nie możesz zobaczyć, nie jest w niej
 wymieniony.
 
@@ -543,6 +566,8 @@ dokładnie tak jak zadanie, które nie istnieje.
 | `POST /` | `tasks:write` | `{ title, description?, assigneeIds?, dueOn? \| dueAt?, startOn?, priorityCode?, tagIds?, customFieldValues?, context?, parentTaskId?, links?, draft?, private? }` → `201` `{ data: TaskDetail }`. |
 | `GET /:id` | `tasks:read` | `{ data: TaskDetail }` — z `references`, `links`, `subtaskItems`, `relatedTasks`, przypomnieniami pytającego (`reminders`) i `permissions { canChange, canDelete, canPublish }`. |
 | `PATCH /:id` | `tasks:write` | Dowolne pole treści tworzenia poza `draft`; `assigneeIds` zastępuje, `addAssigneeIds` / `removeAssigneeIds` dodają i usuwają; `parentTaskId: null` odłącza; `private` tylko autor. |
+| `POST /bulk/assignees/replace` | `tasks:write` | `{ toAdminUserId, replaceAdminUserIds, ids }` — od 1 do 200 identyfikatorów zadań, każdy raz; `replaceAdminUserIds` może być puste (wtedy osobę dostają tylko zadania bez osób przypisanych) i nie może zawierać `toAdminUserId` (`400`). `422` `TASK_ASSIGNEE_INVALID`, bez żadnego zapisu, gdy osoba jest nieaktywna, usunięta, nieznana albo nie ma `tasks:read`. W przeciwnym razie `200` `{ data: { operationId, counts: { moved, unchanged, skipped }, records: [{ id, outcome, reason? }] } }`, jeden rekord na każdy identyfikator, w kolejności żądania. `reason` pominiętego zadania to `not_available` (ukryte, usunięte i nieznane tak samo), `private_or_draft`, `recipient_no_record_access`, `no_longer_held` albo `could_not_change`. Każde przeniesione zadanie ma jeden wpis historii `tasks.task.assignees_change` z `operationId`, a dla zadania, które nie jest szkicem, publikowane jest `tasks.task.assignees_changed.v1`. |
+| `POST /bulk/assignees/holders` | `tasks:write` | `{ ids }` (od 1 do 200) → `{ data: { holders: [{ adminUserId, name, active, count }], withoutHolder } }`: kto jest przypisany do tych zadań spośród `ids`, które wywołujący może zobaczyć, do ilu z nich, i ile z nich nie ma nikogo. |
 | `POST /:id/status` | `tasks:write` | `{ to, from }` → `{ data: { task, openSubtasks } }`; `409` `TASK_TRANSITION_FORBIDDEN` (`details.allowedTargets`), `409` `TASK_TRANSITION_CONFLICT`, gdy zadanie w międzyczasie opuściło `from`, `422` `TASK_STATUS_UNKNOWN`. |
 | `POST /:id/publish` | `tasks:write` | Szkic autora staje się zadaniem; `409` `TASK_ALREADY_PUBLISHED`. Cudzy szkic daje `404`. |
 | `DELETE /:id` | `tasks:write` albo `tasks:read` z `tasks:see_private` dla zadania prywatnego | `200` `{ data: { subtasksDetached } }` — dawne podzadania, które pytający może zobaczyć. |
