@@ -8,7 +8,7 @@ and, where listed, a `reason` token; screens translate both and never show the s
 | Item | Change |
 | --- | --- |
 | `TASK_LINK_KINDS` | gains `organization` |
-| `POST /tasks`, `POST /tasks/:id/links` | accept `{ kind: 'organization', id }`; `422 TASK_LINK_INVALID` when it is missing, deleted, merged away, out of reach or not readable: one answer for all |
+| `POST /tasks`, `POST /tasks/:id/links` | accept `{ kind: 'organization', id }`; `422 TASK_LINK_INVALID` when it is missing, deleted, merged away, out of reach or not readable: one answer for all; `422 TASK_LINK_INVALID` with a message naming the limit for a link past `TASK_LINKS_MAX`; `409 RECORD_MERGE_IN_PROGRESS` when the Organization is the loser of a merge that is running, and nothing is written |
 | `GET /tasks`, `/tasks/mine`, `/tasks/board`, `/tasks/count` | `linkedKind=organization&linkedId=` |
 | `GET /tasks/lookups/records` | `kind=organization` by `q` or `id`; an option may carry `personal: true`; at most 20 |
 | the same, one record by `id` with `kind` order, quote request or opportunity | the option may carry `organization: { id, label, personal }`, only when the caller may read it |

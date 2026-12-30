@@ -964,12 +964,6 @@ export function registerModule(ctx: ModuleContext): void {
   );
   // --- end of Published ports ---------------------------------------------------------
 
-  // `specs/192-organization-merge/` US6, T084 — this module's part of a Project
-  // merge: the loser's Tasks move to the survivor's context (without their
-  // Stage) and references naming the loser follow, through this module's own
-  // Command (`task.merge_move_context`). Registration only; never called while
-  // this module is off (its step is deferred and caught up), and dropped by the
-  // composition where no module hosts Project merges.
   // `specs/226-department-tasks/` FR-007 — this module's part of an Organization
   // merge: a Task's links to the loser move to the survivor without doubles,
   // through `task.merge_reassign`. Registration only; never called while this
@@ -982,6 +976,12 @@ export function registerModule(ctx: ModuleContext): void {
       commandBus: { run: (command) => ctx.cradle<TasksCradle>().commandBus.run(command) },
     }),
   );
+  // `specs/192-organization-merge/` US6, T084 — this module's part of a Project
+  // merge: the loser's Tasks move to the survivor's context (without their
+  // Stage) and references naming the loser follow, through this module's own
+  // Command (`task.merge_move_context`). Registration only; never called while
+  // this module is off (its step is deferred and caught up), and dropped by the
+  // composition where no module hosts Project merges.
   ctx.merge.participate(
     'project',
     TASKS_PROJECT_MERGE_PARTICIPATION_KEY,
