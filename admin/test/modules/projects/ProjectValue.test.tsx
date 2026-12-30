@@ -1,0 +1,323 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type {
+  ProjectDetail,
+  ProjectValueBasis,
+  ProjectValueDetail,
+} from '@endora-commerce/contracts';
+import { setMobileViewport } from '../../setup';
+import {
+  LOSS_REASONS,
+  PROJECT_ID,
+  ROLES,
+  detail,
+  en,
+  pl,
+  renderProjects,
+} from './projects-fixtures';
+
+/**
+ * The value in the header of a Project's screen (`specs/223-project-value-and-parties/` FR-010,
+ * FR-014; `contracts/admin-surfaces.md` §4 — task T054).
+ *
+ * While automatic values are on the answer carries `valueBasis` and `valueDetail`, and the header
+ * says the value in effect and where it comes from: from orders, from a quote — agreed as the
+ * quote is — or entered by hand; the counting orders left out for their currency; and
+ * *Unavailable* in words of its own, with a hint, never the *No value* of a Project without one.
+ * Without them the header is what it always was.
+ */
+
+const getSpy = vi.fn();
+
+vi.mock('echarts', () => {
+  const chart = {
+    setOption: (): void => {},
+    resize: (): void => {},
+    dispose: (): void => {},
+    on: (): void => {},
+    off: (): void => {},
+  };
+  return { init: () => chart, default: { init: () => chart } };
+});
+
+vi.mock('@endora-commerce/admin-kit/lib', async () => {
+  const actual = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>(
+    '@endora-commerce/admin-kit/lib',
+  );
+  return {
+    ...actual,
+    apiClient: {
+      get: (...args: unknown[]) => getSpy(...args),
+      post: vi.fn(),
+      put: vi.fn(),
+      patch: vi.fn(),
+      delete: vi.fn(),
+    },
+  };
+});
+
+const { ProjectDetail: ProjectDetailPage } =
+  await import('../../../../packages/modules/projects/src/admin/pages/ProjectDetail');
+const { valueLabel } = await import('../../../../packages/modules/projects/src/admin/lib/labels');
+
+const DETAIL_PATH = `/api/v1/admin/projects/${PROJECT_ID}`;
+const MANUAL = { amount: '12500.00', currency: 'PLN' };
+
+let current: ProjectDetail;
+
+beforeEach(() => {
+  setMobileViewport(false);
+  getSpy.mockReset();
+  getSpy.mockImplementation((path: string) => {
+    if (path === DETAIL_PATH) return Promise.resolve({ data: current });
+    if (path === '/api/v1/admin/projects/loss-reasons?active=true')
+      return Promise.resolve({ data: LOSS_REASONS });
+    if (path === '/api/v1/admin/projects/roles') return Promise.resolve({ data: ROLES });
+    if (path === `${DETAIL_PATH}/stage-history`) return Promise.resolve({ data: [] });
+    return Promise.reject(new Error(`unexpected GET ${path}`));
+  });
+});
+
+/** A Project whose automatic value is `computed`, as the server answers it while the setting is on. */
+function computedProject(
+  computed: Partial<ProjectValueDetail['computed']>,
+  options: { manual?: ProjectValueDetail['manual']; origin?: ProjectValueBasis['origin'] } = {},
+): ProjectDetail {
+  const full: ProjectValueDetail['computed'] = {
+    value: null,
+    source: null,
+    agreement: null,
+    unavailable: false,
+    leftOut: [],
+    ...computed,
+  };
+  const origin = options.origin ?? 'computed';
+  const manual = options.manual ?? null;
+  return detail({
+    value: origin === 'manual' ? manual : full.value,
+    valueBasis: {
+      origin,
+      source: full.source,
+      agreement: full.agreement,
+      unavailable: full.unavailable,
+    },
+    valueDetail: { manual, computed: full },
+  });
+}
+
+async function renderHeader(project: ProjectDetail, language: 'en' | 'pl' = 'en'): Promise<void> {
+  current = project;
+  renderProjects(<ProjectDetailPage />, {
+    path: `/projects/${PROJECT_ID}`,
+    pattern: '/projects/:id',
+    language,
+  });
+  await screen.findByRole('heading', { name: /Warehouse fit-out/ });
+}
+
+/** `count` counting orders left out for their currency, numbered from ORD-0001. */
+function leftOutOrders(count: number): ProjectValueDetail['computed']['leftOut'] {
+  return Array.from({ length: count }, (_, index) => {
+    const n = String(index + 1).padStart(4, '0');
+    return { recordId: `00000000-0000-4000-8000-00000000${n}`, number: `ORD-${n}`, amount: '1.00', currency: 'EUR' };
+  });
+}
+
+/** A text as the queries match it: money is formatted with non-breaking spaces, the DOM's text is normalised. */
+const spaced = (text: string): string => text.replace(/\s+/g, ' ');
+
+const ORIGINS = [
+  'value.origin.orders',
+  'value.origin.quote',
+  'value.origin.manual',
+  'value.unavailable',
+] as const;
+
+describe('ProjectDetail — the value in the header (223 T054)', () => {
+  it.each([
+    {
+      case: 'computed from orders',
+      project: computedProject({ value: { amount: '4200.50', currency: 'PLN' }, source: 'orders' }),
+      shown: (): string[] => [
+        valueLabel({ amount: '4200.50', currency: 'PLN' }),
+        en('value.origin.orders'),
+      ],
+      absent: (): string[] => [
+        en('links.partiallyAgreed'),
+        en('value.unavailable'),
+        en('detail.noValue'),
+      ],
+    },
+    {
+      case: 'from a quote partially agreed',
+      project: computedProject({
+        value: { amount: '900.00', currency: 'EUR' },
+        source: 'quote',
+        agreement: 'partial',
+      }),
+      shown: (): string[] => [
+        valueLabel({ amount: '900.00', currency: 'EUR' }),
+        en('value.origin.quote'),
+        en('links.partiallyAgreed'),
+      ],
+      absent: (): string[] => [en('value.origin.orders')],
+    },
+    {
+      case: 'from a quote not yet agreed',
+      project: computedProject({
+        value: { amount: '900.00', currency: 'EUR' },
+        source: 'quote',
+        agreement: 'none',
+      }),
+      shown: (): string[] => [en('links.notYetAgreed')],
+      absent: (): string[] => [en('links.partiallyAgreed')],
+    },
+    {
+      case: 'from a quote agreed, without a marker',
+      project: computedProject({
+        value: { amount: '900.00', currency: 'EUR' },
+        source: 'quote',
+        agreement: 'agreed',
+      }),
+      shown: (): string[] => [en('value.origin.quote')],
+      absent: (): string[] => [en('links.partiallyAgreed'), en('links.notYetAgreed')],
+    },
+    {
+      case: 'from orders with two left out for their currency',
+      project: computedProject({
+        value: { amount: '100.00', currency: 'PLN' },
+        source: 'orders',
+        leftOut: [
+          {
+            recordId: '00000000-0000-4000-8000-0000000000c7',
+            number: 'ORD-0007',
+            amount: '50.00',
+            currency: 'EUR',
+          },
+          {
+            recordId: '00000000-0000-4000-8000-0000000000c8',
+            number: 'ORD-0008',
+            amount: '70.00',
+            currency: 'USD',
+          },
+        ],
+      }),
+      shown: (): string[] => [en('value.leftOut', { orders: 'ORD-0007 (EUR), ORD-0008 (USD)' })],
+      absent: (): string[] => [],
+    },
+    {
+      case: 'from orders with three left out: each is named',
+      project: computedProject({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', leftOut: leftOutOrders(3) }),
+      shown: (): string[] => [en('value.leftOut', { orders: 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)' })],
+      absent: (): string[] => [],
+    },
+    {
+      case: 'from orders with twenty left out: three are named, then how many more',
+      project: computedProject({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', leftOut: leftOutOrders(20) }),
+      shown: (): string[] => [
+        en('value.leftOutMore', { orders: 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)', count: 17 }),
+      ],
+      absent: (): string[] => [en('value.leftOut', { orders: 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)' })],
+    },
+    {
+      case: 'without a value',
+      project: computedProject({}),
+      shown: (): string[] => [en('detail.noValue')],
+      absent: (): string[] => [
+        en('value.unavailable'),
+        ...ORIGINS.slice(0, 3).map((key) => en(key)),
+      ],
+    },
+    {
+      case: 'entered by hand',
+      project: computedProject(
+        { value: { amount: '1.00', currency: 'PLN' }, source: 'orders' },
+        { origin: 'manual', manual: MANUAL },
+      ),
+      shown: (): string[] => [valueLabel(MANUAL), en('value.origin.manual')],
+      absent: (): string[] => [
+        en('value.origin.orders'),
+        en('value.manualKept', { value: valueLabel(MANUAL) }),
+      ],
+    },
+    {
+      case: 'computed, with a manual value kept but not in use',
+      project: computedProject(
+        { value: { amount: '4200.50', currency: 'PLN' }, source: 'orders' },
+        { manual: MANUAL },
+      ),
+      shown: (): string[] => [en('value.manualKept', { value: valueLabel(MANUAL) })],
+      absent: (): string[] => [],
+    },
+  ])('$case', async ({ project, shown, absent }) => {
+    await renderHeader(project);
+    // Money is formatted in the language the screen was rendered in, so the expectations are read after it.
+    for (const text of shown()) expect(screen.getByText(spaced(text))).toBeInTheDocument();
+    for (const text of absent()) expect(screen.queryByText(spaced(text))).toBeNull();
+  });
+
+  it('says in Polish how many more orders were left out, in a form that needs no plural', async () => {
+    await renderHeader(
+      computedProject({ value: { amount: '100.00', currency: 'PLN' }, source: 'orders', leftOut: leftOutOrders(20) }),
+      'pl',
+    );
+    const expected = pl('value.leftOutMore')
+      .replace('{orders}', 'ORD-0001 (EUR), ORD-0002 (EUR), ORD-0003 (EUR)')
+      .replace('{count}', '17');
+    expect(screen.getByText(expected)).toBeInTheDocument();
+  });
+
+  it('says Unavailable in words, unlike No value, with a hint a keyboard reaches, and no amount, source or order', async () => {
+    await renderHeader(computedProject({ unavailable: true }, { manual: MANUAL }));
+    expect(screen.getByText(en('value.unavailable'))).toBeInTheDocument();
+    expect(screen.queryByText(en('detail.noValue'))).toBeNull();
+    for (const key of ORIGINS.slice(0, 2)) expect(screen.queryByText(en(key))).toBeNull();
+    expect(screen.queryByText(en('value.unavailableHint'))).toBeNull();
+    const hint = screen.getByRole('button', { name: new RegExp(en('value.unavailable')) });
+    hint.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(hint).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(en('value.unavailableHint'))).toBeInTheDocument();
+    // The kept manual value is a labelled fact of its own, never in place of the unavailable one.
+    expect(
+      screen.getByText(spaced(en('value.manualKept', { value: valueLabel(MANUAL) }))),
+    ).toBeInTheDocument();
+  });
+
+  it('puts a computed value on a line of its own, outside the header’s one clamped line, and leaves it there while off', async () => {
+    await renderHeader(computedProject({ value: { amount: '4200.50', currency: 'PLN' }, source: 'orders' }));
+    expect(screen.getByText(en('value.origin.orders')).closest('header')).toBeNull();
+    cleanup();
+    await renderHeader(detail({ value: MANUAL }));
+    expect(screen.getByText(spaced(valueLabel(MANUAL))).closest('header')).not.toBeNull();
+  });
+
+  it('says the same in Polish', async () => {
+    await renderHeader(
+      computedProject({
+        value: { amount: '900.00', currency: 'EUR' },
+        source: 'quote',
+        agreement: 'partial',
+      }),
+      'pl',
+    );
+    expect(screen.getByText(pl('value.origin.quote'))).toBeInTheDocument();
+    expect(screen.getByText(pl('links.partiallyAgreed'))).toBeInTheDocument();
+  });
+
+  it.each([
+    { case: 'with a value', value: MANUAL, shown: (): string => valueLabel(MANUAL) },
+    { case: 'without one', value: null, shown: (): string => en('detail.noValue') },
+  ])(
+    'while automatic values are off, shows the value as before, $case, and nothing new',
+    async ({ value, shown }) => {
+      await renderHeader(detail({ value }));
+      expect(screen.getByText(spaced(shown()))).toBeInTheDocument();
+      for (const key of ORIGINS) expect(screen.queryByText(en(key))).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: new RegExp(en('value.unavailable')) }),
+      ).toBeNull();
+    },
+  );
+});

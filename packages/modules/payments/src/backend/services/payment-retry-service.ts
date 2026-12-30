@@ -1,9 +1,9 @@
 import {
   ERROR_CODES,
   type CustomerAccountReadPort,
+  type OrderAmountDueReadPort,
   type OrderPaymentStatus,
   type OrderReadPort,
-  type OrderTransitionPort,
   type PaymentAdapterRegistryPort,
   type PaymentRetryNextAction,
   type PaymentRetryResult,
@@ -22,8 +22,9 @@ import type { PaymentService } from './payment-service.js';
  * whose card was declined had the page in their history or nothing; and going
  * back through `/checkout` would have placed a **second** order for goods the
  * first one still has allocated. The four redirect-mode gateways had not even
- * that: the gateway URL is returned once, in the place-order response's
- * `nextAction`, which is a virtual column and is never persisted.
+ * that: the gateway URL was returned once, in the place-order response's
+ * `nextAction`. It is kept on the open attempt now, so a buyer who left the
+ * gateway's page is sent back to it.
  *
  * ### What this decides on, and what it deliberately does not
  *
@@ -52,7 +53,8 @@ import type { PaymentService } from './payment-service.js';
  * The lifecycle term is **terminality, not the string `cancelled`**. The status
  * set is operator-configurable and a deployment may add terminal statuses of
  * its own, so the question goes to the graph through
- * `orderTransitionPort.isTerminal`. And the reason it is asked at all is Phase
+ * `orderReadPort.isTerminal` (moved there from `orderTransitionPort` in
+ * 0.113.0, `specs/186-aggregate-ports/`). And the reason it is asked at all is Phase
  * D's: the ingress no longer writes a terminal status, so a terminal order is
  * always a deliberate human decision — an administrator's, or the buyer's own —
  * and paying it again would silently override the person who made it, on stock
@@ -72,16 +74,31 @@ const BUYER_STILL_OWES: ReadonlySet<OrderPaymentStatus> = new Set<OrderPaymentSt
   'failed',
 ]);
 
+/** Issue #3757 — a new attempt takes the order's full total, returned goods included, so none is opened. */
+export async function assertAmountNotLowered(orderAmountDue: OrderAmountDueReadPort, orderId: string): Promise<void> {
+  if (!(await orderAmountDue.findByOrderId(orderId))) return;
+  throw new HttpError(
+    409,
+    paymentsErrorCodes.PAYMENT_AMOUNT_LOWERED,
+    'A return lowered what is left to pay for this order, so a new payment of the full amount cannot be started.',
+  );
+}
+
+function adapterUnavailable(): HttpError {
+  return new HttpError(
+    409,
+    paymentsErrorCodes.PAYMENT_ADAPTER_UNAVAILABLE,
+    'The payment method this order was placed with is no longer available.',
+  );
+}
+
 export interface PaymentRetryDeps {
+  readonly log: { warn(details: object, message: string): void };
   orderRead: OrderReadPort;
+  /** Issue #3757 — what settled returns left to pay. */
+  orderAmountDue: OrderAmountDueReadPort;
   customerAccountRead: CustomerAccountReadPort;
   paymentService: PaymentService;
-  /**
-   * The lifecycle read, for the terminality term. `orders` owns the graph and
-   * the graph is what decides which statuses are ends — this module may not
-   * name one.
-   */
-  orderTransition: OrderTransitionPort;
   /**
    * Read per call rather than captured: the registry is contributed at boot by
    * whichever gateway modules are present, and an operator can switch one off
@@ -104,6 +121,8 @@ export class PaymentRetryService {
    * @throws 409 `PAYMENT_ORDER_CLOSED` when the order's lifecycle status is
    *         terminal. A different condition and so a different code: the money
    *         may well still be owed, but the order it was owed on is over.
+   * @throws 409 `PAYMENT_AMOUNT_LOWERED` when settled returns lowered what is
+   *         left to pay (issue #3757): an attempt takes the order's full total.
    * @throws 409 `PAYMENT_ADAPTER_UNAVAILABLE` when the method the order was
    *         placed with has no adapter registered any more. A third condition,
    *         and the only one that is about the shop rather than the order.
@@ -147,7 +166,7 @@ export class PaymentRetryService {
     // `null` is "no such order", which the read above says otherwise; it means
     // the order was deleted between the two reads, and the attempt this would
     // open is the one that then answers.
-    if ((await this.deps.orderTransition.isTerminal(order.id)) === true) {
+    if ((await this.deps.orderRead.isTerminal(order.id)) === true) {
       // A second code rather than the money term's, because the two terms are
       // orthogonal and so are the buyer's answers to them: `PAYMENT_NOT_DUE`
       // says there is nothing to pay, this says the order is over and the
@@ -160,17 +179,25 @@ export class PaymentRetryService {
         'This order is closed and can no longer be paid.',
       );
     }
+    await assertAmountNotLowered(this.deps.orderAmountDue, order.id);
     await this.deps.assertOrganizationCanTransact(order.organizationId);
 
     const { payment, opened } = await this.deps.paymentService.openRetry(order.id);
     if (!opened) {
       // An attempt is already open. Contacting the provider again would be a
-      // second object against one attempt — see `PaymentRetryResult`.
+      // second object against one attempt — see `PaymentRetryResult`. The buyer
+      // goes back to the page that attempt was started on, when it is known:
+      // everything above was checked as for a new attempt.
+      const url = payment.gatewayUrl;
+      if (url) {
+        const key = order.paymentMethodSnapshot.adapter;
+        if (!key || !this.deps.paymentAdapterRegistry().get(key)) throw adapterUnavailable();
+      }
       return {
         paymentId: payment.id,
         attemptNo: payment.attemptNo,
         opened: false,
-        nextAction: { kind: 'none' },
+        nextAction: url ? { kind: 'redirect', url } : { kind: 'none' },
       };
     }
 
@@ -186,11 +213,7 @@ export class PaymentRetryService {
       // session because the adapter the method names is not registered any
       // more. The buyer's move is to ask the shop, and the shop's is to repair
       // a configuration — neither of the other two sentences says that.
-      throw new HttpError(
-        409,
-        paymentsErrorCodes.PAYMENT_ADAPTER_UNAVAILABLE,
-        'The payment method this order was placed with is no longer available.',
-      );
+      throw adapterUnavailable();
     }
 
     const buyer = await this.deps.customerAccountRead.findById(order.placedByCustomerAccountId);
@@ -229,6 +252,17 @@ export class PaymentRetryService {
         error instanceof Error ? error.message : 'The payment could not be started.',
       );
       throw error;
+    }
+
+    if (started.kind === 'redirect') {
+      try {
+        await this.deps.paymentService.keepGatewayUrl(payment.id, started.url);
+      } catch (error) {
+        // The gateway's page is open and the buyer can pay on it: a lost address only means that
+        // they cannot come back to it. The address itself is never logged.
+        rethrowIfModuleDisabled(error);
+        this.deps.log.warn({ paymentId: payment.id }, 'payments: the address of a started payment was not kept');
+      }
     }
 
     return {

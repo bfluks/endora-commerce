@@ -5,7 +5,7 @@ import {
   ERROR_CODES,
   OrganizationCannotTransactError,
 } from '@endora-commerce/contracts';
-import { HttpError } from '@endora-commerce/platform/http';
+import { HttpError, productAudienceOf } from '@endora-commerce/platform/http';
 import { serializeOrderForCustomer, type CustomerCustomFieldProjection } from './order-response.js';
 import type { OrderService } from './services/order-service.js';
 import type { OrderApiIntakeService } from './services/order-api-intake-service.js';
@@ -110,7 +110,7 @@ export async function registerOrdersExternalRoutes(
     // POST /api/v1/external/orders — idempotent line-item placement.
     external.post(
       '/api/v1/external/orders',
-      { preHandler: requireBoundApiKey('orders:write') },
+      { preHandler: requireBoundApiKey('orders:write'), config: { request: { body: apiPlaceOrderRequestSchema } } },
       async (request, reply) => {
         const binding = requireBinding(request);
 
@@ -157,6 +157,13 @@ export async function registerOrdersExternalRoutes(
           },
           idempotencyKey,
           parsed.data,
+          {
+            language: await request.responseLanguage(),
+            acceptLanguage: request.headers['accept-language'],
+            // Feature 163 (W5) — who is asking, off the actor the auth plugin
+            // resolved for this bound key.
+            audience: productAudienceOf(request),
+          },
         );
         reply.status(result.replayed ? 200 : 201);
         return { data: await serializeOrderForCustomer(emFactory(), result.order, deps.customFieldValues) };
@@ -166,7 +173,7 @@ export async function registerOrdersExternalRoutes(
     // GET /api/v1/external/orders — the designated service account's view.
     external.get(
       '/api/v1/external/orders',
-      { preHandler: requireBoundApiKey('orders:read') },
+      { preHandler: requireBoundApiKey('orders:read'), config: { request: {} } },
       async (request) => {
         const binding = requireBinding(request);
         const ctx = {
@@ -185,7 +192,7 @@ export async function registerOrdersExternalRoutes(
     // GET /api/v1/external/orders/:id — out-of-visibility / foreign ⇒ 404.
     external.get<{ Params: { id: string } }>(
       '/api/v1/external/orders/:id',
-      { preHandler: requireBoundApiKey('orders:read') },
+      { preHandler: requireBoundApiKey('orders:read'), config: { request: {} } },
       async (request) => {
         const binding = requireBinding(request);
         const ctx = {

@@ -69,14 +69,24 @@ const ORDER_ID = '00000000-0000-4000-8000-0000000000f1';
 
 const REGISTRY = [{ moduleId: 'payments', contributions: payments.contributions }];
 
-const BUNDLE = passthroughBundle('core', [
-  'common.state.loading',
-  'common.state.error',
-  'orderDetail.payments.title',
-  'orderDetail.payments.empty',
-  'orderDetail.invoices.title',
-  'orderDetail.invoices.empty',
-]);
+const BUNDLE = {
+  ...passthroughBundle('core', [
+    'common.state.loading',
+    'common.state.error',
+    'orderDetail.payments.title',
+    'orderDetail.payments.empty',
+    'orderDetail.invoices.title',
+    'orderDetail.invoices.empty',
+  ]),
+  payments: {
+    'orderPayments.settlementMismatch': 'differs: {notified} vs {expected}',
+    'orderPayments.outside.paid': 'order paid',
+    'orderPayments.outside.paidOn': 'order paid on {date}',
+    'orderPayments.outside.refunded': 'order refunded',
+    'orderPayments.outside.refundedOn': 'order refunded on {date}',
+    'orderPayments.outside.attempts': 'attempts unchanged',
+  },
+};
 
 function renderZone(options: {
   readonly permissions?: readonly string[];
@@ -136,6 +146,131 @@ describe('payments contributes the order detail payment zone', () => {
     expect(container.textContent).toContain('orderDetail.invoices.title');
     expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/orders/${ORDER_ID}/payments`);
     expect(getSpy).toHaveBeenCalledWith(`/api/v1/admin/invoices?filter[orderId]=${ORDER_ID}`);
+  });
+
+  it('links a ready invoice to the admin PDF route, not the buyer route (issue #1341)', async () => {
+    const INVOICE_ID = '00000000-0000-4000-8000-0000000000f2';
+    getSpy.mockImplementation(async (url: string) => {
+      if (url.startsWith(`/api/v1/admin/orders/${ORDER_ID}/payments`)) return { data: [] };
+      if (url.startsWith('/api/v1/admin/invoices')) {
+        return {
+          data: [
+            {
+              id: INVOICE_ID,
+              kind: 'invoice',
+              number: 'FV 1/2026',
+              issuedAt: '2026-11-17T10:00:00.000Z',
+              currency: 'PLN',
+              total: 123,
+              status: 'ready',
+              pdfReady: true,
+            },
+          ],
+        };
+      }
+      throw new Error(`unexpected url ${url}`);
+    });
+    const container = renderZone({});
+    await waitFor(() => expect(container.querySelector('a[href]')).not.toBeNull());
+    const href = container.querySelector('a[href]')?.getAttribute('href') ?? '';
+    // The operator's session is an admin one: the customer-only
+    // `/api/v1/orders/:id/invoice` refuses it, and it may not be this row.
+    expect(href.endsWith(`/api/v1/admin/invoices/${INVOICE_ID}/pdf`)).toBe(true);
+    expect(href).not.toContain(`/api/v1/orders/${ORDER_ID}/invoice`);
+  });
+
+  /**
+   * A settlement whose amount or currency differs from what was owed leaves the
+   * attempt pending; the ledger says so on that attempt, with both amounts as
+   * their exact decimal text (a reported 100.004 must not read as 100.00).
+   */
+  it('shows a settlement difference on a pending attempt, and not once the attempt is paid', async () => {
+    const row = {
+      id: 'pay-1',
+      status: 'awaiting_payment',
+      amount: 100,
+      refundedAmount: 0,
+      currency: 'PLN',
+      paidAt: null,
+      refundedAt: null,
+      updatedAt: null,
+      externalReference: null,
+      refundReference: null,
+      failureReason: null,
+      attemptNo: 1,
+      settlementMismatches: ['40.00', '100.004'].map((notifiedAmount) => ({
+        expectedAmount: '100.00',
+        expectedCurrency: 'PLN',
+        notifiedAmount,
+        notifiedCurrency: 'PLN',
+      })),
+    };
+    getSpy.mockImplementation(async (url: string) => {
+      if (url.startsWith(`/api/v1/admin/orders/${ORDER_ID}/payments`)) return { data: [row] };
+      if (url.startsWith('/api/v1/admin/invoices')) return { data: [] };
+      throw new Error(`unexpected url ${url}`);
+    });
+    const container = renderZone({});
+    await waitFor(() => expect(container.textContent).toContain('differs: 100.004 PLN vs 100.00 PLN'));
+    // Issue #3765 — an earlier one is still there.
+    expect(container.textContent).toContain('differs: 40.00 PLN vs 100.00 PLN');
+
+    getSpy.mockImplementation(async (url: string) => {
+      if (url.startsWith(`/api/v1/admin/orders/${ORDER_ID}/payments`)) {
+        return { data: [{ ...row, status: 'paid', paidAt: '2026-12-07T10:00:00.000Z' }] };
+      }
+      if (url.startsWith('/api/v1/admin/invoices')) return { data: [] };
+      throw new Error(`unexpected url ${url}`);
+    });
+    const paid = renderZone({});
+    await waitFor(() => expect(paid.textContent).toContain('orderDetail.payments.title'));
+    expect(paid.textContent).not.toContain('differs:');
+  });
+
+  /** Issue #3838 — marking an order paid changes the order and none of its attempts. */
+  it('says that the order was marked as paid when no attempt records a payment', async () => {
+    const attempt = {
+      id: 'pay-1',
+      status: 'awaiting_payment',
+      amount: 100,
+      refundedAmount: 0,
+      currency: 'PLN',
+      paidAt: null as string | null,
+      refundedAt: null,
+      updatedAt: null,
+      externalReference: null,
+      refundReference: null,
+      failureReason: null,
+      settlementMismatches: [],
+      attemptNo: 1,
+    };
+    const answer = (body: unknown): void => {
+      getSpy.mockImplementation(async (url: string) =>
+        url.startsWith(`/api/v1/admin/orders/${ORDER_ID}/payments`) ? body : { data: [] },
+      );
+    };
+    answer({ data: [attempt], order: { paymentStatus: 'paid', changedAt: '2026-12-07T10:00:00.000Z' } });
+    const marked = renderZone({});
+    await waitFor(() => expect(marked.textContent).toMatch(/order paid on .*2026/));
+    expect(marked.textContent).toContain('attempts unchanged');
+
+    // The record of the change is gone: the status is still said, without a date.
+    answer({ data: [], order: { paymentStatus: 'paid', changedAt: null } });
+    const undated = renderZone({});
+    await waitFor(() => expect(undated.textContent).toContain('order paid'));
+    expect(undated.textContent).not.toContain('attempts unchanged');
+
+    // An attempt that records the payment, and an order that is not paid, need no sentence.
+    for (const body of [
+      { data: [{ ...attempt, status: 'paid', paidAt: '2026-12-07T10:00:00.000Z' }], order: { paymentStatus: 'paid', changedAt: null } },
+      { data: [attempt], order: { paymentStatus: 'awaiting_payment', changedAt: null } },
+    ]) {
+      answer(body);
+      const plain = renderZone({});
+      await waitFor(() => expect(plain.textContent).toContain('orderDetail.payments.title'));
+      await waitFor(() => expect(plain.querySelector('table')).not.toBeNull());
+      expect(plain.textContent).not.toContain('order paid');
+    }
   });
 
   it('renders nothing while the module is switched off, and fetches no chunk', async () => {

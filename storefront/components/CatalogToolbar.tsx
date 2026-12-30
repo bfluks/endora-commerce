@@ -3,7 +3,10 @@
 import { useRouter, usePathname } from 'next/navigation';
 import { useMemo, useTransition, type ChangeEvent, type ReactNode } from 'react';
 import type { ProductListSort } from '@endora-commerce/contracts';
-import { tForLocale } from '../lib/i18n/messages';
+import { format } from '../lib/i18n/format';
+import { formatCount } from '../lib/orderMinimum';
+import { useTranslator } from '../lib/i18n/translation-overrides';
+import { startNavigation } from './NavigationFeedback';
 
 /**
  * Optional mobile-only Filters trigger (the `MobileFilterSheet` element)
@@ -14,7 +17,7 @@ import { tForLocale } from '../lib/i18n/messages';
 /**
  * Bordered toolbar that sits between the catalog title and the product
  * grid. Mirrors `.toolbar` from the Industria design:
- *   left  — "Pokazuję X–Y" hint (mono numerals)
+ *   left  — "Showing X–Y" hint (mono numerals)
  *   right — sort select + per-page select + grid/list viewmode toggle
  *
  * Stays in sync with the URL: changing any control re-pushes the
@@ -22,10 +25,18 @@ import { tForLocale } from '../lib/i18n/messages';
  * UI responsive while the SSR re-render runs. `baseQuery` carries
  * search params we want to preserve across pushes (q, attribute
  * filters, etc.) — `cursor` is intentionally dropped so pagination
- * rewinds to page 1 when sort/limit/view changes.
+ * rewinds to page 1 when sort/limit/view changes. `page` is dropped by a
+ * sort or page-size change and kept by a view change, which shows the same
+ * products (`specs/221-numbered-pagination/` FR-032).
  */
 export function CatalogToolbar(props: {
   shown: number;
+  /**
+   * `specs/221-numbered-pagination/` FR-015 — the page of a numbered listing
+   * being shown, so the range line reads its positions in the whole listing
+   * (`25–48` on page 2 of 24). 1 when not given.
+   */
+  page?: number;
   sort: ProductListSort;
   limit: 24 | 48 | 96;
   view: 'grid' | 'list';
@@ -35,8 +46,8 @@ export function CatalogToolbar(props: {
    * Feature 086 / FR-023 — whether this page may be ordered by price at all,
    * as the **server** answered it on this response.
    *
-   * Never inferred here: a non-public sales channel publishes no prices and
-   * `pricing.unauthenticated_display_mode = none` hides them until login, and a
+   * Never inferred here: `pricing.unauthenticated_display_mode = none` hides
+   * prices until login, on one channel or on all of them, and a
    * storefront that guessed would guess wrong on exactly the deployments that
    * care. Offering an ordering the API refuses is a worse defect than offering
    * none, so `false` is the answer for an older backend that sends no
@@ -51,10 +62,12 @@ export function CatalogToolbar(props: {
    * ordering rather than at a help page.
    */
   priceControlsActive: boolean;
+  /** Issue #2678 — whether this page may be ordered by rating, as the server answered it. Without it no option is offered. */
+  ratingOrdering?: boolean;
   /** Feature 044 / US2 — mobile Filters trigger rendered at the toolbar start. */
   filtersSlot?: ReactNode;
 }): ReactNode {
-  const t = tForLocale(props.locale);
+  const t = useTranslator(props.locale);
   const router = useRouter();
   const pathname = usePathname() ?? '/catalog';
   const [pending, startTransition] = useTransition();
@@ -63,15 +76,19 @@ export function CatalogToolbar(props: {
     return Object.entries(props.baseQuery).filter(([k]) => k !== 'cursor');
   }, [props.baseQuery]);
 
-  const navigate = (overrides: Record<string, string>): void => {
-    const params = new URLSearchParams(baseEntries);
+  const navigate = (overrides: Record<string, string>, keepPage = false): void => {
+    const params = new URLSearchParams(baseEntries.filter(([k]) => keepPage || k !== 'page'));
     for (const [k, v] of Object.entries(overrides)) {
       if (v) params.set(k, v);
       else params.delete(k);
     }
     const qs = params.toString();
+    const target = qs ? `${pathname}?${qs}` : pathname;
+    // Issue #2876 — the progress bar. Outside the transition, which would hold the bar back until
+    // the new listing is there; and not for the address already shown, which never commits.
+    if (new URL(target, window.location.href).href !== window.location.href) startNavigation();
     startTransition(() => {
-      router.push(qs ? `${pathname}?${qs}` : pathname);
+      router.push(target);
     });
   };
 
@@ -84,8 +101,11 @@ export function CatalogToolbar(props: {
     navigate({ limit: next === 24 ? '' : String(next) });
   };
   const onViewChange = (next: 'grid' | 'list'): void => {
-    navigate({ view: next === 'grid' ? '' : next });
+    navigate({ view: next === 'grid' ? '' : next }, true);
   };
+
+  const from = ((props.page ?? 1) - 1) * props.limit + 1;
+  const to = from + props.shown - 1;
 
   return (
     <>
@@ -100,22 +120,34 @@ export function CatalogToolbar(props: {
           </div>
         ) : null}
         <span key="shown-count" className="max-md:text-[12px]">
-          Pokazuję <strong className="font-mono font-semibold text-fg">1–{props.shown}</strong>{' '}
-          <span className="max-md:hidden">wyników</span>
+          {props.shown === 0 ? (
+            // Issue #1326 — an empty listing has no range to show ("1–0").
+            t('commerce.listing.noResults')
+          ) : (
+            <>
+              {t('commerce.listing.showing')}{' '}
+              <strong className="font-mono font-semibold text-fg">
+                {from}–{to}
+              </strong>{' '}
+              {/* The noun agrees with the number next to it, the range's end. */}
+              <span className="max-md:hidden">{t.plural('commerce.listing.results', to)}</span>
+            </>
+          )}
         </span>
       </div>
       <div className="flex items-center gap-2">
         <select
           className="industria-select"
           name="sort"
-          value={props.sort}
+          // An ordering the page does not offer was not applied: the listing is in its default one.
+          value={props.sort === '-rating' && !props.ratingOrdering ? 'relevance' : props.sort}
           onChange={onSortChange}
-          aria-label="Sortuj"
+          aria-label={t('commerce.listing.sort.label')}
         >
-          <option value="relevance">Sortuj: trafność</option>
-          <option value="-createdAt">Najnowsze</option>
-          <option value="name">Nazwa A–Z</option>
-          <option value="-name">Nazwa Z–A</option>
+          <option value="relevance">{t('commerce.listing.sort.relevance')}</option>
+          <option value="-createdAt">{t('commerce.listing.sort.newest')}</option>
+          <option value="name">{t('commerce.listing.sort.nameAsc')}</option>
+          <option value="-name">{t('commerce.listing.sort.nameDesc')}</option>
           {props.priceOrdering ? (
             <option key="price" value="price">
               {t('catalog.sort.priceAsc')}
@@ -126,28 +158,35 @@ export function CatalogToolbar(props: {
               {t('catalog.sort.priceDesc')}
             </option>
           ) : null}
+          {props.ratingOrdering ? (
+            <option key="-rating" value="-rating">
+              {t('catalog.sort.ratingDesc')}
+            </option>
+          ) : null}
         </select>
         <select
           className="industria-select max-md:hidden"
           name="limit"
           value={String(props.limit)}
           onChange={onLimitChange}
-          aria-label="Wyników na stronę"
+          aria-label={t('commerce.listing.perPage.label')}
         >
-          <option value="24">24 / strona</option>
-          <option value="48">48 / strona</option>
-          <option value="96">96 / strona</option>
+          {([24, 48, 96] as const).map((n) => (
+            <option key={n} value={String(n)}>
+              {format(t('commerce.listing.perPage.option'), { count: formatCount(n, props.locale) })}
+            </option>
+          ))}
         </select>
         <div
           className="inline-flex h-[32px] items-center gap-[2px] rounded-sm border border-line bg-surface-alt p-[2px] max-md:hidden"
           role="radiogroup"
-          aria-label="Tryb widoku"
+          aria-label={t('commerce.listing.view.label')}
         >
           <button
             type="button"
             role="radio"
             aria-checked={props.view === 'grid'}
-            aria-label="Siatka"
+            aria-label={t('commerce.listing.view.grid')}
             className={`flex h-[26px] w-[28px] items-center justify-center rounded-[3px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--brand-600)] ${
               props.view === 'grid'
                 ? 'bg-surface text-fg shadow-sm'
@@ -161,7 +200,7 @@ export function CatalogToolbar(props: {
             type="button"
             role="radio"
             aria-checked={props.view === 'list'}
-            aria-label="Lista"
+            aria-label={t('commerce.listing.view.list')}
             className={`flex h-[26px] w-[28px] items-center justify-center rounded-[3px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--brand-600)] ${
               props.view === 'list'
                 ? 'bg-surface text-fg shadow-sm'

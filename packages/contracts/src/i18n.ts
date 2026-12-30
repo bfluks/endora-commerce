@@ -23,11 +23,23 @@ export const languageSchema = z.object({
 });
 export type Language = z.infer<typeof languageSchema>;
 
+/**
+ * `GET /api/v1/admin/languages` — every language row, active or not, the
+ * available catalogue included (issue #599).
+ */
+export const languageListResponseSchema = z.object({
+  data: z.array(languageSchema),
+});
+export type LanguageListResponse = z.infer<typeof languageListResponseSchema>;
+
 export const upsertLanguageRequestSchema = z.object({
   label: z.string().min(1).max(64),
   isActive: z.boolean().optional(),
   sortOrder: z.number().int().optional(),
 });
+
+/** `PUT /api/v1/admin/languages/:code` — the language the write names. */
+export const languageCodeParamsSchema = z.object({ code: LANGUAGE_CODE });
 
 export const setDefaultLanguageRequestSchema = z.object({
   code: LANGUAGE_CODE,
@@ -45,12 +57,25 @@ export const currencySchema = z.object({
 });
 export type Currency = z.infer<typeof currencySchema>;
 
+/**
+ * `GET /api/v1/admin/currencies` — every currency, active or not (issue #599).
+ * The rows are `currencySchema`: the catalogue's `symbolPosition` and
+ * `decimalPlaces` are `dictionaries`' admin screen to answer, not this one.
+ */
+export const currencyListResponseSchema = z.object({
+  data: z.array(currencySchema),
+});
+export type CurrencyListResponse = z.infer<typeof currencyListResponseSchema>;
+
 export const upsertCurrencyRequestSchema = z.object({
   label: z.string().min(1).max(64),
   symbol: z.string().min(1).max(8),
   isActive: z.boolean().optional(),
   sortOrder: z.number().int().optional(),
 });
+
+/** `PUT /api/v1/admin/currencies/:code` — the currency the write names. */
+export const currencyCodeParamsSchema = z.object({ code: CURRENCY_CODE });
 
 export const setDefaultCurrencyRequestSchema = z.object({
   code: CURRENCY_CODE,

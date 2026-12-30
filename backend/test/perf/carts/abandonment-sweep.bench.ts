@@ -2,17 +2,25 @@
 import { Cart, CartItem, type CartRow } from '../../helpers/package-entities.js';
 import { vi, afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { Knex } from '@mikro-orm/postgresql';
 import { setupTestDb, type TestDb } from '../../helpers/test-db.js';
 
 import { AuditLogService } from '@endora-commerce/platform/composition';
 
-import { CartAuditService } from '../../../../packages/modules/carts/src/backend/services/cart-audit-service.js';
+// **`dist`** — handed to a `dist` carts service in this file, whose constructor
+// type is the `dist` class (issue #2501).
+import { CartAuditService } from '../../../../packages/modules/carts/dist/backend/services/cart-audit-service.js';
 
+// **`dist`, not `src`** (issue #2501; the `Invoice` precedent in
+// `test/helpers/orders-neighbour-ports.ts`, D-160.6.1). This specifier
+// value-imports `carts`' `Cart` entity, and `CartAuditEntry` is
+// `@TransitivelyScoped('Cart', …)`, so a second, source-evaluated `Cart` class
+// beside the one the ORM registered out of `dist` is an ambiguity
+// `assertTransitiveParentsResolve` refuses at ORM init.
 import {
   CartAbandonmentWorker,
   DEFAULT_SWEEP_BATCH_SIZE,
-} from '../../../../packages/modules/carts/src/backend/services/cart-abandonment-worker.js';
+} from '../../../../packages/modules/carts/dist/backend/services/cart-abandonment-worker.js';
+import { tapStatements } from '../../helpers/statement-tap.js';
 
 
 /**
@@ -146,7 +154,7 @@ describe.skipIf(!shouldRun)('cart abandonment sweep — perf', () => {
 
     const emFactory = () => db.em();
     const auditLog = new AuditLogService(emFactory);
-    const cartAuditService = new CartAuditService(emFactory, auditLog);
+    const cartAuditService = new CartAuditService(auditLog);
     worker = new CartAbandonmentWorker({
       emFactory,
       cartAuditService,
@@ -162,17 +170,17 @@ describe.skipIf(!shouldRun)('cart abandonment sweep — perf', () => {
   });
 
   it('sweeps {seed} carts in under {budget} ms', async () => {
-    const knex: Knex = db.em().getConnection().getKnex();
+    let untap: () => void = () => undefined;
     let statements = 0;
     const countStatement = (): void => {
       statements += 1;
     };
 
-    knex.on('query', countStatement);
+    untap = tapStatements(db.em(), countStatement);
     const t0 = performance.now();
     const result = await worker.sweep();
     const elapsed = performance.now() - t0;
-    knex.off('query', countStatement);
+    untap();
 
     const batches = Math.ceil(cartCount / DEFAULT_SWEEP_BATCH_SIZE);
     const statementsPerCart = statements / result.abandonedCount;

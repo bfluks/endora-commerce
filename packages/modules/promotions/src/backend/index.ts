@@ -1,21 +1,27 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { ChannelMemberEntityType } from '@endora-commerce/contracts';
 import type {
+  CatalogCategoryReadPort,
   CatalogProductReadPort,
   CatalogPromoAttributePort,
+  CustomerGroupReadPort,
+  DeliveryMethodReadPort,
+  OrganizationDetailsPort,
+  PaymentMethodReadPort,
   PromotionApplyPort,
   PromotionCodePort,
   DictionaryValidator,
   DictionaryReferenceRegistryPort,
 } from '@endora-commerce/contracts';
 import type {
-  AuditPort,
   ModuleContext,
   OrganizationReadPort,
   RequireAdminFactory,
   SalesChannelMembershipPort,
+  SalesChannelResolutionPort,
 } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import { effectiveState, lazyPort } from '@endora-commerce/platform/kernel';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { PromotionUsageFinalizer } from '../ports/index.js';
 import { PromotionService } from './services/promotion-service.js';
 import { Promotion } from './entities/promotion.entity.js';
@@ -30,7 +36,12 @@ import { PromotionRuleStore } from './services/promotion-rule-store.js';
 import { PromotionStatsService } from './services/promotion-stats-service.js';
 import { registerPromotionRoutes } from './routes.js';
 import type { PromotionRuleTargetPorts } from './routes.js';
+import { createRuleTargets } from './services/rule-targets.js';
 import { registerPromotionCurrencyReferences } from './services/promotion-currency-reference.js';
+import {
+  PROMOTIONS_MERGE_PARTICIPATION_KEY,
+  PromotionOrganizationMergeParticipant,
+} from './merge/organization-merge-participant.js';
 
 /**
  * `promotions` — six optional arguments, four of which were gates (feature 072,
@@ -56,13 +67,12 @@ import { registerPromotionCurrencyReferences } from './services/promotion-curren
  * costs: the absent branch is untested by construction and only tests ever run
  * it.
  *
- * **One bundle stays in the root**, for the reason `megamenu`'s did.
- * `ruleTargets` reads `organizations`, `categories`, `payment_methods` and
- * `delivery_methods` tables directly; it belongs to modules that have not
- * converted, and pulling it in would give this module reads of storage it does
- * not own.
+ * `ruleTargets` was a bundle of the root's, which read four other modules'
+ * tables, so an installation whose root contributes nothing had empty pickers
+ * in the Rule Builder. Since issue #3112 this module fills it itself, from the
+ * owners' read ports (`services/rule-targets.ts`).
  *
- * `catalogQueryPort` used to be the second, and this comment used to say the
+ * `catalogQueryPort` used to come from the root too, and this comment used to say the
  * honest end state was for the two methods this module reached on
  * `CatalogQueryService` to move behind a narrower port. Feature 075's Phase P
  * did exactly that: `catalogPromoAttributePort` is those two questions, and
@@ -85,7 +95,12 @@ export interface PromotionsCradle {
     }): void;
   };
   readonly emFactory: () => EntityManager;
-  readonly auditLogService: AuditPort;
+  /**
+   * Issue #1844 — the promotion and coupon creates and the promotion edit are
+   * Commands; issue #2474 — so are the promotion delete, the named-rule writes
+   * and the bulk coupon (de)activation.
+   */
+  readonly commandBus: CommandBus;
   readonly requireAdmin: RequireAdminFactory;
   readonly salesChannelMembershipPort: SalesChannelMembershipPort;
   readonly dictionaryValidator: DictionaryValidator;
@@ -99,7 +114,7 @@ export interface PromotionsCradle {
    * "organizations"` each root spelled by hand against another module's table.
    */
   readonly organizationReadPort: OrganizationReadPort;
-  /** Rule Builder picker sources; root-shaped, reads four other modules' tables. */
+  /** The Rule Builder's picker sources; a composition may contribute its own. */
   readonly promotionRuleTargets: PromotionRuleTargetPorts;
   readonly promotionService: PromotionService;
   readonly promotionCouponService: CouponService;
@@ -133,23 +148,37 @@ export function registerModule(ctx: ModuleContext): void {
   });
 
   ctx.di.register({
-    // Contribution point: a composition with no picker sources gets empty
-    // pickers, not a broken Rule Builder.
+    // The owners' read ports, asked at every request. A composition that
+    // contributes its own sources replaces these (issue #3112).
     promotionRuleTargets: ctx
-      .asFunction((): PromotionRuleTargetPorts => ({}))
+      .asFunction(
+        (): PromotionRuleTargetPorts =>
+          createRuleTargets({
+            salesChannels: lazyPort<SalesChannelResolutionPort>(ctx, 'salesChannelResolutionPort'),
+            customerGroups: lazyPort<CustomerGroupReadPort>(ctx, 'customerGroupReadPort'),
+            organizations: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
+            categories: lazyPort<CatalogCategoryReadPort>(ctx, 'catalogCategoryReadPort'),
+            paymentMethods: () =>
+              effectiveState.isPresent('payment_methods')
+                ? lazyPort<PaymentMethodReadPort>(ctx, 'paymentMethodReadPort')
+                : null,
+            deliveryMethods: () =>
+              effectiveState.isPresent('delivery_methods')
+                ? lazyPort<DeliveryMethodReadPort>(ctx, 'deliveryMethodReadPort')
+                : null,
+          }),
+      )
       .singleton(),
 
     promotionCouponService: ctx
       .asFunction(
-        ({ emFactory, auditLogService }: PromotionsCradle) =>
-          new CouponService(emFactory, auditLogService),
+        ({ emFactory, commandBus }: PromotionsCradle) => new CouponService(emFactory, commandBus),
       )
       .singleton(),
 
     promotionRuleStore: ctx
       .asFunction(
-        ({ emFactory, auditLogService }: PromotionsCradle) =>
-          new PromotionRuleStore(emFactory, auditLogService),
+        ({ emFactory, commandBus }: PromotionsCradle) => new PromotionRuleStore(emFactory, commandBus),
       )
       .singleton(),
 
@@ -170,7 +199,10 @@ export function registerModule(ctx: ModuleContext): void {
   ctx.di.providePort<PromotionCodePort>(
     'promotionCodePort',
     ctx
-      .asFunction(({ emFactory }: PromotionsCradle) => new PromotionCodeService(emFactory))
+      .asFunction(
+        ({ emFactory }: PromotionsCradle) =>
+          new PromotionCodeService(emFactory, lazyPort<SalesChannelMembershipPort>(ctx, 'salesChannelMembershipPort')),
+      )
       .singleton(),
   );
 
@@ -214,12 +246,12 @@ export function registerModule(ctx: ModuleContext): void {
     'promotionService',
     ctx
       .asFunction(
-        ({ emFactory, auditLogService }: PromotionsCradle) =>
+        ({ emFactory, commandBus }: PromotionsCradle) =>
           new PromotionService(
             emFactory,
-            // Every argument up to and including `auditLog` is required
-            // (issues #164 and #251): each is resolved for every composition,
-            // so the type no longer says otherwise. `auditLogger` and
+            // Every argument up to and including `commandBus` is required
+            // (issues #164, #251, #1844 and #2474): each is resolved for every
+            // composition, so the type no longer says otherwise. `auditLogger` and
             // `actionRegistry` follow, and are the only two with a default —
             // both are genuine defaults (a console sink, the built-in action
             // catalogue), not gates an omission opens.
@@ -233,7 +265,7 @@ export function registerModule(ctx: ModuleContext): void {
                   .cradle<PromotionsCradle>()
                   .organizationReadPort.loadEffectiveOrganization(orgId)
               )?.status ?? null,
-            auditLogService,
+            commandBus,
           ),
       )
       .singleton(),
@@ -282,6 +314,21 @@ export function registerModule(ctx: ModuleContext): void {
       ctx.cradle<PromotionsCradle>().emFactory,
     );
   });
+  /**
+   * `specs/192-organization-merge/` T049 — this module's part of an
+   * Organization merge: the loser's promotions and usages move to the survivor
+   * and its per-Organization usage counters are summed into the survivor's, in
+   * the `records` phase, through `promotion.merge_reassign`. Registration only;
+   * the platform's runner calls it.
+   */
+  ctx.merge.participate(
+    'organization',
+    PROMOTIONS_MERGE_PARTICIPATION_KEY,
+    new PromotionOrganizationMergeParticipant({
+      emFactory: () => ctx.cradle<PromotionsCradle>().emFactory(),
+      commandBus: () => ctx.cradle<PromotionsCradle>().commandBus,
+    }),
+  );
 }
 
 /**

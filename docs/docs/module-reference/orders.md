@@ -29,6 +29,7 @@ Rendered from the module's own manifest, and from nothing written by hand. What 
 
 | Module | Binding | What it means |
 | --- | --- | --- |
+| `_i18n` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `addresses` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `admin_roles` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `admin_users` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
@@ -46,6 +47,7 @@ Rendered from the module's own manifest, and from nothing written by hand. What 
 | `carts` | gating only | resolves `cartReadPort`; withheld from `dependencies` because the install order cannot carry the edge |
 | `carts` | gating only | resolves `cartWritePort`; withheld from `dependencies` because the install order cannot carry the edge |
 | `admin_search` | no | contributes-to `adminSearchProviderRegistry` |
+| `credit_limits` | no | refuses-without `creditAvailabilityReadPort` — no order can be placed against a credit limit; an order that drew one can still be cancelled or marked paid, and its reservation is released once the module is back on |
 | `credit_limits` | no | degrades-without `creditLimitReadPort` — the order repair command cannot see which orders still hold credit, and says so instead of listing them |
 | `credit_limits` | no | refuses-without `creditLimitService` — no order can be placed against a credit limit; an order that drew one can still be cancelled or marked paid, and its reservation is released once the module is back on |
 | `delivery_methods` | no | degrades-without `deliveryMethodReadPort` — the admin create-order preview quotes no delivery cost, because there is no method catalogue to quote one from |
@@ -54,28 +56,37 @@ Rendered from the module's own manifest, and from nothing written by hand. What 
 | `inventory` | no | degrades-without `inventoryReservationApplyPort` — orders are placed without reserving stock, and a cancelled order keeps what it reserved until the module is switched back on, when it is released automatically |
 | `inventory` | no | degrades-without `inventoryStockReadPort` — orders are placed without reserving stock |
 | `invoices` | no | degrades-without `invoicePdfPort` — an order’s invoice PDF is no longer offered; nothing else about an order changes |
-| `invoices` | no | degrades-without `invoicePlacementApplyPort` — an order is placed without a proforma document; nothing else about the order changes |
 | `invoices` | no | degrades-without `invoiceReadPort` — an order’s invoice PDF is no longer offered; nothing else about an order changes |
+| `invoices` | no | degrades-without `orderTransferDetailsPort` — the confirmation e-mail of an order paid by bank transfer says that the shop sends the transfer details, instead of naming the proforma or the account |
 | `payment_methods` | no | degrades-without `paymentAdapterRegistry` — checkout offers no payment method to choose from |
 | `payment_methods` | no | degrades-without `paymentMethodReadPort` — the admin create-order preview quotes no payment surcharge, because there is no method catalogue to quote one from |
 | `payment_methods` | no | degrades-without `paymentOrderStatusRegistry` — checkout offers no payment method to choose from |
 | `payments` | no | degrades-without `paymentEmailRendererPort` — the order confirmation still goes out, with the payment line written from the method snapshot instead of a gateway’s own wording |
 | `payments` | no | refuses-without `paymentPlacementApplyPort` — the shop takes no orders at all: no payment method is left to choose, and a placement reaching checkout anyway is refused rather than recorded unpaid |
+| `payments` | no | degrades-without `paymentReadPort` — the figures shown before an order is marked refunded count no payment records, and a refunded mark can be withdrawn without asking them |
+| `product_visibility_rules` | no | degrades-without `adminProductVisibilityPort` — order lines are not checked against a visibility category |
 | `promotions` | no | refuses-without `promotionService` — no order can be placed or previewed at all — the discount total is recomputed through the promotion engine on every checkout, not only on a discounted basket |
 | `promotions` | no | refuses-without `promotionUsageFinalizer` — a basket carrying a discount cannot become an order — the redemption row is written inside the placement transaction, so the order rolls back with it |
 | `prompt_actions` | no | contributes-to `promptActionToolRegistry` |
-| `quote_requests` | no | degrades-without `quoteRequestReadPort` — an order placed from a basket that an accepted quote filled no longer records that quote, so the quote is not completed by it; the order itself is placed exactly as before |
+| `quote_requests` | no | degrades-without `quoteRequestReadPort` — a basket still priced at a quote`s agreed prices is refused, since nothing can confirm the quote is still valid; any other basket is placed as before and names no quote |
 | `quote_requests` | no | refuses-without `rfqService` — an order cannot be turned back into a quote — the reorder-as-quote action on the order screen refuses, and every other order surface keeps serving |
+| `related_payers` | no | refuses-without `relatedPayerPolicyPort` — an order naming a related payer cannot be placed or previewed, and an order from a quote naming another payer than the buyer is stopped; every other order is unaffected |
+| `returns` | no | degrades-without `returnRefundReadPort` — the figures shown before an order is marked refunded count no returns |
+| `returns` | no | degrades-without `withdrawalFunctionReadPort` — the confirmation e-mail of a consumer’s order holds no link to withdraw from the contract |
 | `shipments` | no | degrades-without `shippingEmailRendererPort` — the order confirmation still goes out, with the delivery line written from the method snapshot instead of a carrier’s own wording |
 
 ## Permissions
 
-_None._
+| Code | Label | Also needs |
+| --- | --- | --- |
+| `orders:read` | View orders | `customers:read` |
+| `orders:write` | Edit orders / change status | `customers:read`, `catalog:read` |
 
 ## Command palette
 
 | Action | Opens | Permission |
 | --- | --- | --- |
+| `new-order` | `/orders/new` | `orders:write` |
 | `open-orders` | `/orders` | `orders:read` |
 | `order-statuses` | `/orders/statuses` | `orders:read` |
 
@@ -88,6 +99,8 @@ _None._
 | `orders.confirmation_recipients` | Order confirmation recipients | `string_list` |
 | `orders.min_order_value` | Minimum order value | `number` |
 | `orders.reorder_enabled` | Reordering enabled | `boolean` |
+| `orders.stock.consume_on_sent` | Take sent pieces off the stock | `boolean` |
+| `orders.stock.sent_status` | Order status in which the goods are sent | `string` |
 
 ## Translations
 

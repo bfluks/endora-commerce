@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import type { KnownIconName } from '@endora-commerce/contracts';
 
@@ -23,7 +24,9 @@ import type { KnownIconName } from '@endora-commerce/contracts';
 export class ModuleAction {
   [OptionalProps]?:
     | 'descriptionKey'
-    | 'requiredPermission'
+    | 'keywordsKey'
+    | 'whenSetting'
+    | 'requiredPermissions'
     | 'keywords'
     | 'weight'
     | 'version'
@@ -48,11 +51,31 @@ export class ModuleAction {
   @Property({ type: 'string', length: 255 })
   targetRoute!: string;
 
-  @Property({ type: 'string', length: 64, nullable: true })
-  requiredPermission: string | null = null;
+  /**
+   * Issue #3451 — the codes the action is offered to, any one of them; always a
+   * list (one code is a one-element list). `null` is the only ungated value: a
+   * stored value the palette cannot read as a non-empty list of codes hides the
+   * action rather than reading as no gate.
+   */
+  @Property({ type: 'json', columnType: 'jsonb', nullable: true })
+  requiredPermissions: string[] | null = null;
 
   @Property({ type: 'json', columnType: 'jsonb' })
   keywords: string[] = [];
+
+  /**
+   * Issue #560 — the bundle key whose value lists this action's search words
+   * in the requested language; `null` for an action that declares none.
+   */
+  @Property({ type: 'string', length: 255, nullable: true })
+  keywordsKey: string | null = null;
+
+  /**
+   * `specs/209-quote-led-crm/` T057 — the manifest action's `whenSetting`, `{ code, equals }`;
+   * `null` for an unconditioned action. Judged per request against the surface flags.
+   */
+  @Property({ type: 'json', columnType: 'jsonb', nullable: true })
+  whenSetting: { code: string; equals: boolean } | null = null;
 
   @Property({ type: 'integer' })
   weight: number = 100;
