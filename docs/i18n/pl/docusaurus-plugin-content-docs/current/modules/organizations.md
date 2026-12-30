@@ -490,9 +490,9 @@ każdy kanał, w którym miała już zamówienia.
   tego administratora na każdym urządzeniu; *Przywróć domyślne* wraca do kolumn *Nazwa*, *Status*,
   *VAT* i *Zarejestrowano*. *Nazwa* jest zawsze widoczna i otwiera organizację. Poza tymi czterema
   lista proponuje *Adres* (ulica, kod pocztowy i miasto, kraj), *Miasto* i *NIP*, wyłączone, dopóki
-  ktoś ich nie wybierze; organizacja osobista nie ma NIP-u i pokazuje kreskę. NIP zostaje też pod
-  nazwą, jak dotąd. Na telefonie karta pokazuje wybrane kolumny w wybranej kolejności; przy kolumnach
-  domyślnych pomija *VAT* i *Zarejestrowano*, jak dotąd. Kolejka moderacji pokazuje te same kolumny.
+  ktoś ich nie wybierze. Na telefonie karta pokazuje wybrane kolumny w wybranej kolejności; przy
+  kolumnach domyślnych pomija *VAT* i *Zarejestrowano*, jak dotąd, a NIP zostaje na niej pod nazwą,
+  także gdy jego kolumna jest widoczna; tabela na komputerze nigdy go tam nie pokazuje. Kolejka moderacji pokazuje te same kolumny.
   Układ kolumn nie trafia do dziennika audytu (`specs/227-list-layouts/`).
 - **Nowa organizacja** — przycisk na liście organizacji i akcja w palecie poleceń (⌘K / Ctrl+K),
   widoczne z uprawnieniem `customers:manage`. Formularz pyta o nazwę, NIP, adres siedziby, status

@@ -136,9 +136,11 @@ function RegisteredAddress({ address, language }: { address: AdminOrganization['
   const place = [address?.postalCode?.trim(), address?.city?.trim()].filter(Boolean).join(' ');
   const country = address?.country ? countryName(address.country, language) : '';
   if (!street && !place && !country) return EMPTY_CELL;
-  // Long addresses wrap inside the cell, so the page never scrolls sideways.
+  // Long addresses wrap inside the cell, so the page never scrolls sideways. The
+  // width is held in the desktop table only — `lg`, where `ResponsiveTable`
+  // swaps the phone cards for it — so a card's address uses the card's width.
   return (
-    <span className="block min-w-40 max-w-64 whitespace-normal break-words">
+    <span className="block whitespace-normal break-words lg:min-w-40 lg:max-w-64">
       {[street, place, country].filter(Boolean).join(', ')}
     </span>
   );
@@ -322,14 +324,22 @@ export function OrganizationsList({
         primary: true,
         // The name is the way into the record, as on every other list; a
         // separate "Open" button in each row only repeated it.
+        // A minimum width in the desktop table only (`lg`, where `ResponsiveTable`
+        // swaps the cards for it), so a long name stays readable beside every
+        // offered column; on a card the name keeps the card's width.
         render: (o) => (
-          <Link id={organizationNameId(o.id)} to={`/organizations/${o.id}`} className="font-medium text-primary hover:underline">
+          <Link
+            id={organizationNameId(o.id)}
+            to={`/organizations/${o.id}`}
+            className="font-medium break-words text-primary hover:underline lg:inline-block lg:min-w-64"
+          >
             {o.name}
           </Link>
         ),
-        // A personal Organization has no tax ID (`specs/177-tax-id-scope/`). The
-        // number stays under the name also when its own column is shown
-        // (`specs/227-list-layouts/contracts/admin-ui.md` §4).
+        // The phone card's second line: `ResponsiveTable` draws `meta` on cards
+        // only, never in the desktop table. The tax ID stays there also when
+        // its own column is shown (`specs/227-list-layouts/contracts/admin-ui.md` §4).
+        // A personal Organization has no tax ID (`specs/177-tax-id-scope/`).
         meta: (o) =>
           o.isPersonal ? (
             <span className="text-xs text-muted-foreground">{t('organizations.personalAccount')}</span>

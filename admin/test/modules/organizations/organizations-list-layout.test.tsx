@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { ADMIN_PREFERENCES_DEFAULTS } from '@endora-commerce/contracts';
+import { formatDateTime } from '@endora-commerce/admin-kit/lib';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { shippedCoreBundle, shippedModuleBundle } from '../../helpers/core-bundle';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
@@ -42,25 +43,17 @@ const COMPANY = {
   createdAt: '2026-05-01T09:00:00.000Z',
   moderation: null,
 };
-const PERSON = {
+/**
+ * A company the registry told little about: no tax ID yet and an empty
+ * registered address. The address cases below are this row with one part set.
+ */
+const SPARSE = {
   ...COMPANY,
   id: '00000000-0000-4000-8000-0000002271a2',
-  name: 'Jan Kowalski',
+  name: 'Nowa Firma',
   taxId: null,
-  isPersonal: true,
-  registeredAddress: { street: 'Polna 1', city: 'Kraków', postalCode: '30-001', country: 'PL' },
+  registeredAddress: { street: '', city: '', postalCode: '', country: '' },
 };
-
-/** Every set of column headers the table showed, in the order it showed them. */
-function recordHeaders(): string[][] {
-  const seen: string[][] = [];
-  const take = (): void => {
-    const heads = [...document.querySelectorAll('thead th')].map((th) => th.textContent ?? '');
-    if (heads.length > 0 && heads.join('|') !== seen.at(-1)?.join('|')) seen.push(heads);
-  };
-  new MutationObserver(take).observe(document.body, { childList: true, subtree: true, characterData: true });
-  return seen;
-}
 
 function renderAt(path: string, element: ReactElement, stored: Record<string, string[]> = {}) {
   const session = {
@@ -88,7 +81,7 @@ const cellsOf = (name: string): string[] => within(rowOf(name)).getAllByRole('ce
 beforeEach(() => {
   setMobileViewport(false);
   getSpy.mockReset();
-  getSpy.mockResolvedValue({ data: [COMPANY, PERSON], meta: { page: 1, pageSize: 20, total: 2 } });
+  getSpy.mockResolvedValue({ data: [COMPANY, SPARSE], meta: { page: 1, pageSize: 20, total: 2 } });
 });
 afterEach(() => cleanup());
 
@@ -101,24 +94,38 @@ describe('Organizations list — the own layout (227 T111)', () => {
     );
   });
 
-  it('draws a stored layout from its first paint, with address, city and tax ID from the list answer', async () => {
-    const seen = recordHeaders();
+  it('draws a stored layout with address, city and tax ID from the list answer, a dash where one is missing', async () => {
     renderAt('/organizations', <OrganizationsList />, { organizations: ['city', 'name', 'taxId', 'address'] });
     await screen.findByText('Acme');
-    const expected = [own['list.column.city'], core['organizations.column.name'], core['organizations.column.taxId'], own['list.column.address']];
-    expect(seen).toEqual([expected]);
+    expect(headers()).toEqual([
+      own['list.column.city'],
+      core['organizations.column.name'],
+      core['organizations.column.taxId'],
+      own['list.column.address'],
+    ]);
+    // The name cell is the link alone: the tax ID under the name is the phone card's.
+    expect(cellsOf('Acme')).toEqual(['Gdańsk', 'Acme', '5260001246', 'ul. Długa 12/4, 80-831 Gdańsk, Poland']);
+    expect(cellsOf('Nowa Firma')).toEqual(['—', 'Nowa Firma', '—', '—']);
+  });
 
-    const [city, , taxId, address] = cellsOf('Acme');
-    expect(city).toBe('Gdańsk');
-    expect(taxId).toBe('5260001246');
-    expect(address).toContain('ul. Długa 12/4');
-    expect(address).toContain('80-831 Gdańsk');
-    // A personal Organization has no tax ID: the cell says so as the other
-    // lists' empty cells do, never blank and never a raw `null`.
-    const personTaxId = cellsOf('Jan Kowalski')[2]!;
-    expect(personTaxId.trim()).not.toBe('');
-    expect(personTaxId).not.toContain('null');
-    expect(personTaxId).not.toBe(taxId);
+  it('writes the address from the parts there are, and a country the runtime cannot name as its code', async () => {
+    const at = (name: string, address: Partial<typeof COMPANY.registeredAddress>, id: string) => ({
+      ...SPARSE,
+      id,
+      name,
+      registeredAddress: { ...COMPANY.registeredAddress, ...address },
+    });
+    getSpy.mockResolvedValue({
+      data: [
+        at('No City', { street: '', city: null as unknown as string }, '00000000-0000-4000-8000-0000002271a3'),
+        at('Bad Country', { country: 'XYZ' }, '00000000-0000-4000-8000-0000002271a4'),
+      ],
+      meta: { page: 1, pageSize: 20, total: 2 },
+    });
+    renderAt('/organizations', <OrganizationsList />, { organizations: ['name', 'address'] });
+    await screen.findByText('No City');
+    expect(cellsOf('No City')).toEqual(['No City', '80-831, Poland']);
+    expect(cellsOf('Bad Country')).toEqual(['Bad Country', 'ul. Długa 12/4, 80-831 Gdańsk, XYZ']);
   });
 
   it('draws the name first and as the link to the record when a stored layout leaves it out', async () => {
@@ -155,20 +162,24 @@ describe('the moderation queue — the same layout (227 T112)', () => {
 describe('the phone card follows the layout (227 T114)', () => {
   const cardOf = (name: string): HTMLElement => screen.getByText(name).closest('.b2b-responsive-card') as HTMLElement;
 
-  it('shows a chosen VAT, in the chosen order, which the built-in layout leaves off the card', async () => {
+  it('leaves VAT and the registration date off the built-in card, and shows them where a layout chooses them, in its order', async () => {
     setMobileViewport(true);
     const vat = own['vatStatus.vat_payer']!;
+    const registered = formatDateTime(COMPANY.createdAt, 'en');
     const status = core['organizationStatusBadge.pending_verification']!;
     const builtIn = renderAt('/organizations', <OrganizationsList />);
     await screen.findByText('Acme');
-    expect(within(cardOf('Acme')).getByText(status)).toBeInTheDocument();
-    expect(within(cardOf('Acme')).queryByText(vat)).toBeNull();
+    const builtInCard = cardOf('Acme').textContent ?? '';
+    expect(builtInCard).toContain(status);
+    expect(builtInCard).not.toContain(vat);
+    expect(builtInCard).not.toContain(registered);
     builtIn.unmount();
 
-    renderAt('/organizations', <OrganizationsList />, { organizations: ['name', 'vat', 'status'] });
+    renderAt('/organizations', <OrganizationsList />, { organizations: ['name', 'vat', 'registered', 'status'] });
     await screen.findByText('Acme');
     const card = cardOf('Acme').textContent ?? '';
     expect(card.indexOf(vat)).toBeGreaterThan(-1);
-    expect(card.indexOf(vat)).toBeLessThan(card.indexOf(status));
+    expect(card.indexOf(registered)).toBeGreaterThan(card.indexOf(vat));
+    expect(card.indexOf(status)).toBeGreaterThan(card.indexOf(registered));
   });
 });

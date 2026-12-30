@@ -84,7 +84,7 @@ code and when it is not reversed; the field says what is missing.
 | Quote requests (`quote-requests`) | number | as `DEFAULT_VISIBLE` when slice 9 starts | the others; created, salesperson (9a), `cf.*` (9c) | — |
 | Projects (`projects-list`) | number, title | the columns when slice 11 starts | `cf.*` (11b) | — |
 
-- Tax ID stays under the organization's name as today, also when its column is shown.
+- On the phone card, the tax ID stays under the organization's name as today, also when its column is shown. The desktop table never showed it there and still does not: `ResponsiveTable` draws `meta` on cards only.
 - *Source quote* is offered when `quote_requests` is present and the reader holds `rfqs:read` or `rfqs:handle`. The number links to the quote.
 - *Net amount* is headed *Goods net, before discount*.
 - Labels exist in English and Polish. The Polish text is written for the salesperson, not translated word for word.
