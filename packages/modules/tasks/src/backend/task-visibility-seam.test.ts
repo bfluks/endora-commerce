@@ -210,7 +210,6 @@ const SQL_WITHOUT_RULE_SCOPED_TABLES: Readonly<Record<string, string>> = {
  */
 const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/attachment-service.ts': 5,
-  'services/calendar-service.ts': 1,
   'services/comment-service.ts': 4,
   'services/digest-service.ts': 2,
   'services/hierarchy-service.ts': 5,
@@ -230,7 +229,7 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/task-asset-references.ts': 5,
   'services/task-commands.ts': 10,
   'services/task-history-service.ts': 1,
-  'services/task-service.ts': 22,
+  'services/task-service.ts': 23,
   'services/task-visibility.ts': 0,
   'services/task-reassignment.ts': 1,
   'services/time-zone-rederive-service.ts': 5,
