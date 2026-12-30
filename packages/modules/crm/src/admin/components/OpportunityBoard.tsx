@@ -1,6 +1,6 @@
-import { useMemo, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle } from 'lucide-react';
+import { useCallback, useMemo, type ReactNode } from 'react';
+import { OpportunityLink } from './OpportunityLink.js';
+import { AlertTriangle, Hourglass } from 'lucide-react';
 import type {
   OpportunityBoardCardField,
   OpportunityCurrencyTotal,
@@ -9,14 +9,16 @@ import type {
 } from '@endora-commerce/contracts';
 import {
   KanbanBoard,
+  MoveToMenu,
   type KanbanBoardLabels,
   type KanbanCardRenderState,
 } from '@endora-commerce/admin-kit/components';
 import { Button } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { BoardCardFields } from './BoardCardFields.js';
+import { StallBadge } from './StallBadge.js';
+import { OverdueBadge } from './OverdueBadge.js';
 import { errorMessage, moneyLabel } from '../lib/labels.js';
-import { MoveToMenu } from './MoveToMenu.js';
 
 /** One lane as the page holds it: the server's column, plus what the screen knows about it. */
 export interface BoardColumnView {
@@ -24,6 +26,11 @@ export interface BoardColumnView {
   /** Every Opportunity in the status that matches the filters — not only the cards shown. */
   count: number;
   valueTotals: OpportunityCurrencyTotal[];
+  /**
+   * `specs/224-crm-stalled-opportunities/` FR-033 — how many of the lane's Opportunities that
+   * match the filters are stalled; absent for a status without an idle threshold.
+   */
+  stalledCount?: number | undefined;
   items: OpportunitySummary[];
   hasMore: boolean;
   /** The lane's own read: on its way, there, or failed. */
@@ -38,6 +45,8 @@ export interface OpportunityBoardProps {
   cardFields: readonly OpportunityBoardCardField[];
   /** The statuses the workflow allows from `statusCode`, in board order. */
   targetsOf: (statusCode: string) => readonly OpportunityStatusRef[];
+  /** The stage a quote's share sets, which its card cannot be moved to by hand; `null` for none. */
+  quoteSharedStatusCode: string | null;
   /** `crm:write` — without it the board is read-only: no handle, no menu. */
   canWrite: boolean;
   /** Cards whose move is in flight. */
@@ -53,6 +62,11 @@ export interface OpportunityBoardProps {
    * itself, a move from the menu is the page's to announce.
    */
   onMove: (item: OpportunitySummary, toStatusCode: string, via: 'drag' | 'menu') => Promise<void>;
+  /**
+   * A quote's card was dropped on a closing stage, which the board refuses without asking the
+   * server: the page shows `reason` as it shows a refused move.
+   */
+  onQuoteStageRefused: (item: OpportunitySummary, to: OpportunityStatusRef, reason: string) => void;
   onShowMore: (statusCode: string) => void;
 }
 
@@ -77,9 +91,34 @@ const itemId = (item: OpportunitySummary): string => item.id;
  *    same lanes `canDrop` accepts (WCAG 2.2 SC 2.5.7).
  */
 export function OpportunityBoard(props: OpportunityBoardProps): ReactNode {
-  const { columns, cardFields, targetsOf, canWrite, movingIds, refusedOrders, filtered, onMove, onShowMore } =
-    props;
+  const {
+    columns,
+    cardFields,
+    targetsOf,
+    quoteSharedStatusCode,
+    canWrite,
+    movingIds,
+    refusedOrders,
+    filtered,
+    onMove,
+    onQuoteStageRefused,
+    onShowMore,
+  } = props;
   const t = useTranslation('crm');
+  /**
+   * `specs/209-quote-led-crm/` FR-045 — why a quote's card may not be moved to `status` by hand, or
+   * `null`: the quote's progress sets the closing stages and its share the shared one. The server
+   * refuses such a move anyway; the board neither offers nor accepts the drop.
+   */
+  const quoteSets = useCallback((item: OpportunitySummary, status: OpportunityStatusRef): string | null => {
+    if (item.quoteRequest === undefined) return null;
+    if (status.kind !== 'open') return t('errors.CRM_QUOTE_LED_MANAGED.closing_stage');
+    return status.code === quoteSharedStatusCode ? t('errors.CRM_QUOTE_LED_MANAGED.shared_stage') : null;
+  }, [t, quoteSharedStatusCode]);
+  const movesOf = (item: OpportunitySummary): readonly OpportunityStatusRef[] =>
+    item.quoteRequest !== undefined && item.status.kind !== 'open'
+      ? []
+      : targetsOf(item.status.code).filter((target) => quoteSets(item, target) === null);
 
   const itemsByColumn = useMemo(
     () => Object.fromEntries(columns.map((column) => [column.status.code, column.items])),
@@ -95,33 +134,42 @@ export function OpportunityBoard(props: OpportunityBoardProps): ReactNode {
       instructions: t('board.drag.instructions'),
       pickedUp: (item, from) =>
         t('board.announce.pickedUp', { title: item.title, status: from.status.name }),
-      over: (item, column, allowed) =>
-        t(allowed ? 'board.announce.overAllowed' : 'board.announce.overRefused', {
-          title: item.title,
-          status: column.status.name,
-        }),
+      over: (item, column, allowed) => {
+        const reason = allowed ? null : quoteSets(item, column.status);
+        return reason !== null
+          ? t('board.announce.overQuoteClosing', { title: item.title, status: column.status.name, reason })
+          : t(allowed ? 'board.announce.overAllowed' : 'board.announce.overRefused', {
+              title: item.title,
+              status: column.status.name,
+            });
+      },
       dropped: (item, _from, to) =>
         t('board.announce.dropped', { title: item.title, status: to.status.name }),
-      refused: (item, from, to) =>
-        t('board.announce.refused', {
-          title: item.title,
-          from: from.status.name,
-          to: to.status.name,
-        }),
+      refused: (item, from, to) => {
+        const reason = quoteSets(item, to.status);
+        return reason !== null
+          ? t('board.announce.refusedQuoteClosing', { title: item.title, from: from.status.name, reason })
+          : t('board.announce.refused', {
+              title: item.title,
+              from: from.status.name,
+              to: to.status.name,
+            });
+      },
+      refusedReason: (item, column) => quoteSets(item, column.status) ?? undefined,
       cancelled: (item, from) =>
         t('board.announce.cancelled', { title: item.title, status: from.status.name }),
       moveFailed: (item, from, _to, error) =>
         t('board.announce.moveFailed', {
           title: item.title,
           status: from.status.name,
-          reason: errorMessage(error, t('board.move.error')),
+          reason: errorMessage(error, t('board.move.error'), t),
         }),
     }),
-    [t],
+    [t, quoteSets],
   );
 
   const renderCard = (item: OpportunitySummary, state: KanbanCardRenderState): ReactNode => {
-    const targets = canWrite ? targetsOf(item.status.code) : [];
+    const targets = canWrite ? movesOf(item) : [];
     const refused = refusedOrders.get(item.id) ?? 0;
     return (
       <div className="space-y-1.5">
@@ -129,14 +177,21 @@ export function OpportunityBoard(props: OpportunityBoardProps): ReactNode {
             drag, so a block-level one would take the whole first row of the
             card away from the pointer. */}
         <p className="break-words text-sm font-medium">
-          <Link
-            to={`/crm/opportunities/${item.id}`}
+          {/* `specs/209-quote-led-crm/` FR-032, A-4 — a quote's card reads the quote's number and
+              opens the quote; a reader who may not open quotes reads the number alone. */}
+          <OpportunityLink
+            opportunity={item}
+            label={item.title}
             className="text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {item.title}
-          </Link>
+          />
         </p>
         <BoardCardFields item={item} fields={cardFields} />
+        {item.stall || item.overdue ? (
+          <div className="flex flex-wrap gap-1">
+            {item.stall ? <StallBadge mark={item.stall} statusName={item.status.name} size="short" /> : null}
+            {item.overdue && item.expectedCloseDate ? <OverdueBadge expectedCloseDate={item.expectedCloseDate} /> : null}
+          </div>
+        ) : null}
         {refused > 0 ? (
           <p className="flex items-start gap-1 text-xs font-medium text-destructive">
             <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
@@ -167,11 +222,17 @@ export function OpportunityBoard(props: OpportunityBoardProps): ReactNode {
       getItemId={itemId}
       disabled={!canWrite}
       canDrop={(item, toColumnId): boolean =>
-        canWrite && targetsOf(item.status.code).some((target) => target.code === toColumnId)
+        canWrite && movesOf(item).some((target) => target.code === toColumnId)
       }
       onMove={(movedId, fromColumnId, toColumnId): Promise<void> | void => {
         const item = itemsByColumn[fromColumnId]?.find((candidate) => candidate.id === movedId);
         return item ? onMove(item, toColumnId, 'drag') : undefined;
+      }}
+      onRefuse={(refusedId, fromColumnId, toColumnId): void => {
+        const item = itemsByColumn[fromColumnId]?.find((candidate) => candidate.id === refusedId);
+        const to = columns.find((column) => column.status.code === toColumnId)?.status;
+        const reason = item && to ? quoteSets(item, to) : null;
+        if (item && to && reason !== null) onQuoteStageRefused(item, to, reason);
       }}
       getColumnState={(column): BoardColumnView['state'] => column.state}
       renderColumnHeader={(column): ReactNode => (
@@ -189,6 +250,12 @@ export function OpportunityBoard(props: OpportunityBoardProps): ReactNode {
               <p className="text-xs text-muted-foreground">
                 {t('board.column.count', { count: column.count })}
               </p>
+              {column.stalledCount ? (
+                <p className="flex items-center gap-1 text-xs font-medium text-amber-800">
+                  <Hourglass aria-hidden="true" className="size-3.5 shrink-0" />
+                  {t('board.column.stalledCount', { count: column.stalledCount })}
+                </p>
+              ) : null}
               {column.valueTotals.map((total) => (
                 <p key={total.currency} className="text-xs font-medium tabular-nums">
                   {moneyLabel(total.total, total.currency)}

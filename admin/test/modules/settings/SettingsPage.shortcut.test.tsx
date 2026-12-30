@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
 import { renderWithI18n, passthroughBundle } from '../../helpers/render-with-i18n';
 
 /**
@@ -10,6 +11,12 @@ import { renderWithI18n, passthroughBundle } from '../../helpers/render-with-i18
  * given setting. The chord is shifted so it does not collide with the global
  * ⌘K command palette, whose handler skips shifted presses.
  */
+
+// The tab strip between the module's screens needs a router and a session this
+// file does not mount; it is covered by `settings-section-tabs.test.tsx` (#1550).
+vi.mock('../../../../packages/modules/settings/src/admin/components/SettingsSectionTabs', () => ({
+  SettingsSectionTabs: () => null,
+}));
 
 vi.mock('../../../../packages/modules/settings/src/admin/api/settings-client', () => ({
   settingsClient: {
@@ -37,10 +44,15 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 const { SettingsPage } = await import(
   '../../../../packages/modules/settings/src/admin/pages/SettingsPage'
 );
+const { adminSession, withSession } = await import('../../helpers/render-with-session');
+
+/** The screen reads the session for `settings:write` (issue #3238); this file holds every code. */
+function signedIn(ui: ReactElement): ReactElement {
+  return withSession(ui, { session: adminSession({ permissions: ['*'] }) });
+}
 
 const bundle = passthroughBundle('settings', [
   'page.title',
-  'page.description',
   'search.placeholder',
   'search.shortcut',
   'search.noResults',
@@ -60,7 +72,7 @@ function searchInput(): HTMLInputElement {
 
 describe('SettingsPage — filter shortcut', () => {
   it('focuses the filter input on Ctrl+Shift+K', async () => {
-    renderWithI18n(<SettingsPage />, bundle);
+    renderWithI18n(signedIn(<SettingsPage />), bundle);
     await waitFor(() => expect(searchInput()).toBeTruthy());
 
     expect(document.activeElement).not.toBe(searchInput());
@@ -72,7 +84,7 @@ describe('SettingsPage — filter shortcut', () => {
   });
 
   it('selects the existing query so the next keystroke replaces it', async () => {
-    renderWithI18n(<SettingsPage />, bundle);
+    renderWithI18n(signedIn(<SettingsPage />), bundle);
     await waitFor(() => expect(searchInput()).toBeTruthy());
 
     const user = userEvent.setup();
@@ -91,7 +103,7 @@ describe('SettingsPage — filter shortcut', () => {
   });
 
   it('advertises the chord on the input and renders the hint', async () => {
-    renderWithI18n(<SettingsPage />, bundle);
+    renderWithI18n(signedIn(<SettingsPage />), bundle);
     await waitFor(() => expect(searchInput()).toBeTruthy());
 
     expect(searchInput().getAttribute('aria-keyshortcuts')).toBe(

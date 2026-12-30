@@ -26,14 +26,18 @@ import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { crmApi } from '../api.js';
 import { CreateDocumentButton, CreatedDocumentNotice } from './CreateFromOpportunity.js';
 import { errorMessage, moneyLabel } from '../lib/labels.js';
+import { useReturnHere } from '../lib/return-here.js';
 
 const SEARCH_DEBOUNCE_MS = 250;
 
 /** The module that owns Quote Requests; its presence is the server's to say. */
 const QUOTE_REQUESTS_MODULE = 'quote_requests';
 
-/** The code the Quote Requests module reads a request with; linking one asks for it too. */
-const QUOTE_REQUESTS_READ = 'rfqs:handle';
+/**
+ * The code linking a Quote Request asks for. Reading one also accepts `rfqs:read` (issue #3238),
+ * which the server decides per link (`available`); linking stays on `rfqs:handle`.
+ */
+const QUOTE_REQUESTS_LINK = 'rfqs:handle';
 
 /**
  * A Quote Request status as a bundle key: `Created from admin` →
@@ -80,11 +84,12 @@ export interface LinkedQuoteRequestsProps {
  * shows nothing of the request and stays with `crm:write`.
  */
 export function LinkedQuoteRequests(props: LinkedQuoteRequestsProps): ReactNode {
+  const returnHere = useReturnHere();
   const { opportunity, canWrite, reload } = props;
   const t = useTranslation('crm');
   const { isPresent } = useModulePresence();
   const { hasPermission } = useAuth();
-  const canLink = canWrite && hasPermission(QUOTE_REQUESTS_READ);
+  const canLink = canWrite && hasPermission(QUOTE_REQUESTS_LINK);
   const headingId = useId();
   const pickerId = useId();
   const [switchedOff, setSwitchedOff] = useState(false);
@@ -159,7 +164,7 @@ export function LinkedQuoteRequests(props: LinkedQuoteRequestsProps): ReactNode 
       setNotice(done);
     } catch (failure) {
       if (disabledModuleOf(failure) === QUOTE_REQUESTS_MODULE) setSwitchedOff(true);
-      else setError(errorMessage(failure, t('links.error.generic')));
+      else setError(errorMessage(failure, t('links.error.generic'), t));
     } finally {
       setBusy(null);
     }
@@ -191,9 +196,12 @@ export function LinkedQuoteRequests(props: LinkedQuoteRequestsProps): ReactNode 
         <h2 id={headingId} className="text-sm font-semibold tracking-tight">
           {t('links.quote.title')}
         </h2>
-        {present ? <CreateDocumentButton kind="quote_request" opportunity={opportunity} /> : null}
+        {/* The result of "Create quote request" is said beside it (#1499). */}
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <CreatedDocumentNotice kind="quote_request" opportunity={opportunity} reload={reload} />
+          {present ? <CreateDocumentButton kind="quote_request" opportunity={opportunity} /> : null}
+        </div>
       </div>
-      <CreatedDocumentNotice kind="quote_request" opportunity={opportunity} reload={reload} />
 
       {!present ? (
         <Alert>
@@ -234,7 +242,7 @@ export function LinkedQuoteRequests(props: LinkedQuoteRequestsProps): ReactNode 
                   <TableCell>
                     {shown ? (
                       <Link
-                        to={`/quote-requests/${item.documentId}`}
+                        to={returnHere(`/quote-requests/${item.documentId}`)}
                         className="font-medium text-primary underline-offset-4 hover:underline"
                       >
                         {item.number}
@@ -255,6 +263,11 @@ export function LinkedQuoteRequests(props: LinkedQuoteRequestsProps): ReactNode 
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {shown ? moneyLabel(item.total, item.currency ?? opportunity.currency) : null}
+                    {shown && item.total !== undefined && item.agreement && item.agreement !== 'agreed' ? (
+                      <Badge variant="outline" className="ml-2 font-normal">
+                        {t(item.agreement === 'partial' ? 'links.quote.partiallyAgreed' : 'links.quote.notYetAgreed')}
+                      </Badge>
+                    ) : null}
                   </TableCell>
                   {canWrite ? (
                     <TableCell className="text-right">

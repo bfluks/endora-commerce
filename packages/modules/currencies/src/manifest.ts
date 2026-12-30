@@ -5,12 +5,15 @@ import { defineModuleManifest } from '@endora-commerce/contracts';
  *
  * Predates the lifecycle system; this manifest is the static record
  * required so the module participates in the registry. No install /
- * uninstall hook today — the module's schema is owned by earlier
- * platform-wide migrations.
+ * uninstall hook today. Since issue #611 the module creates its own schema and
+ * its `PLN` / `EUR` rows in `Migration20261117T065542CurrenciesTable`; until
+ * then `languages`' and `dictionaries`' frozen inits did.
  */
 export const manifest = defineModuleManifest({
   id: 'currencies',
   docs: { dir: 'docs' },
+  // Issue #1809 — the module's name, description and lock reason in Polish for Platform → Modules.
+  i18n: { bundlesDir: 'i18n' },
   name: 'Currencies',
   description:
     'Currency reference data and per-channel currency configuration.',
@@ -56,12 +59,11 @@ export const manifest = defineModuleManifest({
    * currencies required the authority to delete one.
    *
    * The **other** door to this table is `dictionaries`'
-   * `/api/v1/admin/dictionary/currencies/*`, gated on `dictionary.write`. It is
-   * out of this repair's scope and is reported rather than changed: that is the
-   * screen an operator actually uses, it is a code `dictionaries` owns rather
-   * than a borrowed one, and re-gating it is the same question asked of the
-   * whole reference-data registry (countries and languages alike) rather than
-   * of currencies.
+   * `/api/v1/admin/dictionary/currencies/*`, gated on codes `dictionaries`
+   * owns rather than borrowed ones. Since issue #3238 its reads accept
+   * `dictionary.read` or `dictionary.write` and its writes stay on
+   * `dictionary.write`, the same pair across the whole reference-data registry
+   * (countries and languages alike) rather than one for currencies.
    *
    * No data migration: see `test/contract/currencies/permission-authority.test.ts`.
    */

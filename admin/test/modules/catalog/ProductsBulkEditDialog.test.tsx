@@ -91,6 +91,7 @@ interface MockAttribute {
   label: Record<string, string>;
   labelDefault: string;
   valueType: string;
+  adminAccess?: 'edit' | 'read' | 'hidden';
 }
 
 function primeOnOpenGets(opts: { attrs?: MockAttribute[] } = {}): void {
@@ -124,10 +125,12 @@ describe('ProductsBulkEditDialog — interaction', () => {
   it('Apply is disabled until at least one field-group is touched (T013)', async () => {
     primeOnOpenGets();
     renderWithI18n(
+      <MemoryRouter>
       <ProductsBulkEditDialog
         productIds={['11111111-2222-4333-8444-555555555551']}
         onClose={vi.fn()}
-      />,
+      />
+      </MemoryRouter>,
       BUNDLE,
     );
 
@@ -151,11 +154,13 @@ describe('ProductsBulkEditDialog — interaction', () => {
 
     const onApplied = vi.fn();
     renderWithI18n(
+      <MemoryRouter>
       <ProductsBulkEditDialog
         productIds={['11111111-2222-4333-8444-555555555551']}
         onClose={vi.fn()}
         onApplied={onApplied}
-      />,
+      />
+      </MemoryRouter>,
       BUNDLE,
     );
 
@@ -300,7 +305,9 @@ describe('ProductsBulkEditDialog — interaction', () => {
     });
 
     renderWithI18n(
-      <ProductsBulkEditDialog productIds={['p1']} onClose={vi.fn()} />,
+      <MemoryRouter>
+      <ProductsBulkEditDialog productIds={['p1']} onClose={vi.fn()} />
+      </MemoryRouter>,
       BUNDLE,
     );
 
@@ -335,6 +342,32 @@ describe('ProductsBulkEditDialog — interaction', () => {
     expect(av.warranty_years).toBeUndefined();
   });
 
+  // Issue #1336 (feature 175 FR-036) — bulk edit honours the admin access level: a read-only or
+  // hidden attribute is not offered; an editable one, or one an older answer gives no level, is.
+  it('offers only editable attributes, leaving read-only and hidden ones out (#1336)', async () => {
+    const attr = (id: string, label: string, adminAccess?: MockAttribute['adminAccess']): MockAttribute => ({
+      id,
+      key: id,
+      label: { 'en-US': label },
+      labelDefault: label,
+      valueType: 'string',
+      ...(adminAccess ? { adminAccess } : {}),
+    });
+    primeOnOpenGets({
+      attrs: [attr('brand', 'Brand', 'edit'), attr('erp_code', 'ERP code', 'read'), attr('sync_token', 'Sync token', 'hidden'), attr('legacy', 'Legacy')],
+    });
+    renderWithI18n(
+      <MemoryRouter>
+      <ProductsBulkEditDialog productIds={['p1']} onClose={vi.fn()} />
+      </MemoryRouter>,
+      BUNDLE,
+    );
+    await screen.findByText('Brand');
+    expect(screen.getByText('Legacy')).toBeInTheDocument();
+    expect(screen.queryByText('ERP code')).toBeNull();
+    expect(screen.queryByText('Sync token')).toBeNull();
+  });
+
   it('Renders sales-channel options from the real `{ items }` envelope without crashing', async () => {
     // Regression: the sales-channels list endpoint returns `{ items }`, not
     // `{ data }`. Reading the wrong key left `channels` as `undefined` and
@@ -358,13 +391,16 @@ describe('ProductsBulkEditDialog — interaction', () => {
     });
 
     renderWithI18n(
-      <ProductsBulkEditDialog productIds={['p1']} onClose={vi.fn()} />,
+      <MemoryRouter>
+      <ProductsBulkEditDialog productIds={['p1']} onClose={vi.fn()} />
+      </MemoryRouter>,
       BUNDLE,
     );
 
-    // The dialog mounts and the channel option renders (no crash).
+    // The dialog mounts and the channel option renders (no crash) — a labelled
+    // checkbox since UX audit slice S14 (it was a toggle button).
     expect(
-      await screen.findByRole('button', { name: 'Web' }),
+      await screen.findByRole('checkbox', { name: 'Web' }),
     ).toBeInTheDocument();
   });
 
@@ -401,7 +437,9 @@ describe('ProductsBulkEditDialog — interaction', () => {
     });
 
     renderWithI18n(
-      <ProductsBulkEditDialog productIds={['p1']} onClose={vi.fn()} />,
+      <MemoryRouter>
+      <ProductsBulkEditDialog productIds={['p1']} onClose={vi.fn()} />
+      </MemoryRouter>,
       BUNDLE,
     );
 
@@ -414,7 +452,7 @@ describe('ProductsBulkEditDialog — interaction', () => {
       .querySelector('input[type="checkbox"]') as HTMLInputElement;
     await user.click(touchCheckbox);
 
-    await user.click(screen.getByRole('checkbox', { name: 'Bulk Cat' }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Bulk Cat' }));
 
     await user.click(
       screen.getByRole('button', { name: 'productsList.bulkEdit.action.apply' }),

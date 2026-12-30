@@ -16,7 +16,7 @@ Rendered from the module's own manifest, and from nothing written by hand. What 
 | | |
 | --- | --- |
 | Module id | `credit_limits` |
-| Name | Credit Limits |
+| Name | Credit limits |
 | Version | `1.0.0` |
 | Ships from | `@endora-commerce/mod-credit-limits` |
 | Licence | `MIT` |
@@ -36,7 +36,9 @@ An operator switches this module on and off on **/platform/modules**. The choice
 
 ## Permissions
 
-_None._
+| Code | Label | Also needs |
+| --- | --- | --- |
+| `credit_limits:manage` | Grant + adjust credit limits | `customers:read` |
 
 ## Command palette
 
