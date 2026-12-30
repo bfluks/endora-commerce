@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { pluralGroupsOf, requiredCategories } from '@endora-commerce/contracts';
 import { manifest } from '../manifest.js';
 import { contributions } from './index.js';
 
@@ -96,6 +97,25 @@ describe('tasks admin contributions', () => {
   });
 
   it('ships every English key in Polish too, and no Polish key English lacks', () => {
-    expect(Object.keys(bundle('pl')).sort()).toEqual(Object.keys(bundle('en')).sort());
+    // A counted sentence is a plural group whose forms are each language's own (226 T220): Polish has
+    // `few` and `many`, English has not. Every other key is the same in both.
+    const shape = (language: 'en' | 'pl'): { messages: string[]; groups: Record<string, string[]> } => {
+      const entries = bundle(language);
+      const groups = pluralGroupsOf(entries);
+      const grouped = new Set([...groups].flatMap(([base, forms]) => Object.keys(forms).map((form) => `${base}.${form}`)));
+      return {
+        messages: Object.keys(entries).filter((key) => !grouped.has(key)).sort(),
+        groups: Object.fromEntries([...groups].map(([base, forms]) => [base, Object.keys(forms).sort()])),
+      };
+    };
+    const english = shape('en');
+    const polish = shape('pl');
+    expect(polish.messages).toEqual(english.messages);
+    expect(Object.keys(polish.groups).sort()).toEqual(Object.keys(english.groups).sort());
+    for (const [language, groups] of [['en', english.groups], ['pl', polish.groups]] as const) {
+      for (const [base, forms] of Object.entries(groups)) {
+        expect(forms, `${language}: ${base}`).toEqual([...requiredCategories(language)].sort());
+      }
+    }
   });
 });
