@@ -43,9 +43,9 @@ describe('check-channel-resolution / analyzeSource', () => {
     expect(v.some((x) => x.kind === 'request-channel-reresolution')).toBe(true);
   });
 
-  it('does NOT flag reading channel.isPublic off an already-resolved channel', () => {
+  it('does NOT flag reading a display property off an already-resolved channel', () => {
     const v = analyzeSource(
-      `const showPrice = channel?.isPublic ?? true; const c = request.salesChannel;`,
+      `const open = channel?.anonymousAccess ?? true; const c = request.salesChannel;`,
       SURFACE,
     );
     expect(v).toHaveLength(0);
@@ -113,6 +113,35 @@ describe('check-channel-resolution / analyzeSource', () => {
     expect(
       analyzeSource(`init = { headers: { 'X-Sales-Channel': channel.code } };`, NON_SURFACE),
     ).toHaveLength(0);
+  });
+
+  it('does NOT flag a response naming the header in its Vary value', () => {
+    // `specs/213-url-redirects/` — a response that differs per request channel
+    // says so with `Vary: X-Sales-Channel`. The header name as the value of a
+    // `Vary` header being set is a statement about the response, not a read.
+    for (const spelling of ['X-Sales-Channel', 'x-sales-channel']) {
+      for (const call of ['reply.header', 'res.setHeader']) {
+        for (const name of ['Vary', 'vary']) {
+          const v = analyzeSource(`${call}('${name}', '${spelling}');`, SURFACE);
+          expect(v, `${call}('${name}', '${spelling}')`).toHaveLength(0);
+        }
+      }
+    }
+    // Chained after another header, as a route writes it.
+    expect(
+      analyzeSource(`reply.header('ETag', etag).header('Vary', 'x-sales-channel');`, SURFACE),
+    ).toHaveLength(0);
+  });
+
+  it('still flags the header name as the value of any other header, or as the name of one', () => {
+    for (const source of [
+      `reply.header('Link', 'x-sales-channel');`,
+      `reply.header('x-sales-channel', code);`,
+      `reply.header(VARY, 'x-sales-channel');`,
+      `vary('Vary', 'x-sales-channel');`,
+    ]) {
+      expect(analyzeSource(source, SURFACE), source).toHaveLength(1);
+    }
   });
 
   it('still flags the header read in every shape that is not a sent header', () => {

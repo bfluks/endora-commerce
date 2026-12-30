@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -16,7 +17,7 @@ import { randomUUID } from 'crypto';
 @GlobalEntity()
 @Entity({ tableName: 'stock_levels' })
 export class StockLevel {
-  [OptionalProps]?: 'id' | 'createdAt' | 'updatedAt' | 'variantId' | 'reserved';
+  [OptionalProps]?: 'id' | 'createdAt' | 'updatedAt' | 'variantId' | 'reserved' | 'retiredAt';
 
   @PrimaryKey({ type: 'uuid' })
   id: string = randomUUID();
@@ -37,6 +38,10 @@ export class StockLevel {
 
   @Property({ type: 'integer' })
   reserved: number = 0;
+
+  /** When the row's variant was deleted. The row then counts nowhere, and can still be released (issue #3558). */
+  @Property({ type: 'datetime', nullable: true })
+  retiredAt?: Date | null;
 
   @Property({ type: 'datetime', onCreate: () => new Date() })
   createdAt: Date = new Date();

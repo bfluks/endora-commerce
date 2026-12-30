@@ -1,14 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AuditLogEntry } from '@endora-commerce/platform/kernel';
 import {
   setupBackendServer,
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
+import { Organization } from '../../helpers/package-entities.js';
 
 /**
  * T095 — Email-verification round-trip: register creates a pending
- * verification; hitting the verify endpoint with the token flips Organization
- * status to active and CustomerAccount.emailVerifiedAt to a timestamp.
+ * verification; hitting the verify endpoint with the token stamps
+ * CustomerAccount.emailVerifiedAt and leaves the Organization status to
+ * moderation (issue #1893).
  */
 
 describe('email verification flow', () => {
@@ -46,7 +49,7 @@ describe('email verification flow', () => {
         acceptedTermsVersion: '1.0.0',
       },
     });
-    expect(register.statusCode).toBe(201);
+    expect(register.statusCode).toBe(202);
 
     // Fixture path: the test fetches the token synthesised by the registration
     // service from Mailhog or from a `/test-hooks` probe endpoint exposed only
@@ -68,5 +71,31 @@ describe('email verification flow', () => {
       data: { organizationId: string; customerAccountId: string; verifiedAt: string };
     };
     expect(body.data.verifiedAt).toMatch(/T.*Z/);
+
+    // Issue #1893 — under the default `manual` moderation the verified address does not
+    // activate the Organization: it waits for the operator's approval.
+    const organization = await h.em().findOneOrFail(Organization, { id: body.data.organizationId });
+    expect(organization.status).toBe('pending_verification');
+
+    // The same link followed again answers as the first time (a page can be loaded
+    // twice), and there is still one entry of the verification and one of the
+    // account's stamp, committed together by one Command (issue #2128).
+    const again = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/email-verification/verify',
+      payload: { token },
+    });
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toEqual(body);
+    const entries = await h.em().fork().find(AuditLogEntry, {
+      $or: [
+        { action: 'organization.email_verified', objectId: body.data.organizationId },
+        { action: 'customer_account.email_verified', objectId: body.data.customerAccountId },
+      ],
+    });
+    expect(entries.map((entry) => entry.action).sort()).toEqual(['customer_account.email_verified', 'organization.email_verified']);
+    expect(entries.find((entry) => entry.action === 'organization.email_verified')?.stateAfter).toEqual({
+      customerAccountId: body.data.customerAccountId,
+    });
   });
 });

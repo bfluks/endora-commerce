@@ -4,16 +4,24 @@ import {
   type BuyerLinePricePort,
   type BuyerLinePriceQuery,
   type CatalogProductReadPort,
+  type CatalogProductRecord,
   type CustomerAccountReadPort,
   type OrganizationDetailsPort,
+  isUuidShape,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
+import { NoSystemDefaultChannel } from '@endora-commerce/platform/kernel';
+import type { PriceSource } from '@endora-commerce/contracts';
 import type { PricingServiceContract } from './pricing-service.interface.js';
+import type { BookExplanation } from './book-resolver.js';
+import { effectiveCustomerGroupId } from './customer-group-rule.js';
 
 /**
- * How many lines one chunk resolves. Each chunk is one product read (an `IN`
+ * How many products one read asks for. Each chunk is one product read (an `IN`
  * list of at most this many ids), so a 200-line cart conversion is a few
- * bounded queries rather than one unbounded list (threat model T11).
+ * bounded queries rather than one unbounded list (threat model T11). The lines
+ * are then priced in one batched call for the whole query (issue #943), so the
+ * pricing context is resolved once, not once per chunk.
  */
 export const BUYER_LINE_PRICE_CHUNK_SIZE = 100;
 
@@ -35,7 +43,7 @@ export interface BuyerPriceChannelLookup {
 }
 
 export interface BuyerLinePriceServiceDeps {
-  pricingService: Pick<PricingServiceContract, 'resolveLinePrice'>;
+  pricingService: Pick<PricingServiceContract, 'resolveLinePrices'>;
   catalogProductRead: Pick<CatalogProductReadPort, 'findByIds'>;
   customerAccountRead: Pick<CustomerAccountReadPort, 'findById'>;
   organizationDetails: Pick<OrganizationDetailsPort, 'findById'>;
@@ -51,9 +59,11 @@ export interface BuyerLinePriceDetailedAnswer extends BuyerLinePriceAnswer {
    * the published `BuyerLinePriceAnswer` is not widened (D-77).
    */
   matrixEntryId: string | null;
+  /** Feature 160 — the tier that priced the line, the buyer price a charged sale undercut, and why (FR-020). */
+  source?: PriceSource | undefined;
+  compareAt?: string | null | undefined;
+  explanation?: BookExplanation | undefined;
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * One message for a malformed and an unknown channel id alike, and neither
@@ -88,7 +98,11 @@ export class BuyerLinePriceService implements BuyerLinePricePort {
     return detailed.map(({ key, price }) => ({ key, price }));
   }
 
-  async resolveDetailed(query: BuyerLinePriceQuery): Promise<BuyerLinePriceDetailedAnswer[]> {
+  /** `explain` — the explainer route: every ranked runner-up per line, resolved past the answer cache. */
+  async resolveDetailed(
+    query: BuyerLinePriceQuery,
+    options: { explain?: boolean } = {},
+  ): Promise<BuyerLinePriceDetailedAnswer[]> {
     // The channel first: an unknown one is refused before anything is read.
     const salesChannel = await this.#channel(query.salesChannelId);
     if (query.lines.length === 0) return [];
@@ -116,49 +130,67 @@ export class BuyerLinePriceService implements BuyerLinePricePort {
     const organization = organizationId
       ? await this.deps.organizationDetails.findById(organizationId)
       : null;
-    const customerGroupId = customer?.customerGroupId ?? organization?.customerGroupId ?? null;
+    // The one rule (D-287 P0): the account's own group, else its organization's.
+    const customerGroupId = effectiveCustomerGroupId({ customer, organization });
     const currencyCode = query.currencyCode?.toUpperCase() ?? salesChannel.defaultCurrency;
 
-    const answers: BuyerLinePriceDetailedAnswer[] = [];
+    // Threat model T11 — the products are read in bounded chunks, each one `IN` list.
+    const byId = new Map<string, CatalogProductRecord>();
     for (let start = 0; start < query.lines.length; start += BUYER_LINE_PRICE_CHUNK_SIZE) {
       const chunk = query.lines.slice(start, start + BUYER_LINE_PRICE_CHUNK_SIZE);
-      const products = await this.deps.catalogProductRead.findByIds([
-        ...new Set(chunk.map((line) => line.productId)),
-      ]);
-      const byId = new Map(products.map((product) => [product.id, product]));
-      // Sequential within a chunk: the engine reads per line, and a chunk is
-      // the bound on how much one call may ask of the database at once.
-      for (const line of chunk) {
+      const products = await this.deps.catalogProductRead.findByIds([...new Set(chunk.map((line) => line.productId))]);
+      for (const product of products) byId.set(product.id, product);
+    }
+    // D-287 P0 — one batched resolution, not one `resolveLinePrice` per line (about seven
+    // statements each). Issue #943 — and one for the whole query, not one per chunk: each call
+    // resolves the pricing context again (the channel's offer, the precedence, the buyer's books,
+    // the display mode), about a dozen statements, which a 1,000-line quote paid ten times. Keys
+    // are positional so two lines that share a caller key cannot overwrite each other's answer.
+    const priced = await this.deps.pricingService.resolveLinePrices({
+      lines: query.lines.flatMap((line, index) => {
         const product = byId.get(line.productId);
-        if (!product) {
-          answers.push({ key: line.key, price: null, productFound: false, matrixEntryId: null });
-          continue;
-        }
-        const resolved = await this.deps.pricingService.resolveLinePrice({
-          product,
-          variantId: line.variantId ?? null,
-          context: {
-            quantity: Math.max(1, line.quantity || 1),
-            organization: organization ?? null,
-            customerGroupId,
-            salesChannel,
-            currencyCode,
-          },
-        });
-        answers.push({
-          key: line.key,
-          price: resolved
-            ? {
-                amount: resolved.amount,
-                currency: resolved.currency,
-                isSale: resolved.isSale,
-                priceListId: resolved.priceListId,
-              }
-            : null,
-          productFound: true,
-          matrixEntryId: resolved?.matrixEntryId ?? null,
-        });
+        return product
+          ? [
+              {
+                key: String(index),
+                product,
+                variantId: line.variantId ?? null,
+                quantity: Math.max(1, line.quantity || 1),
+              },
+            ]
+          : [];
+      }),
+      context: {
+        organization: organization ?? null,
+        customerGroupId,
+        salesChannel,
+        currencyCode,
+      },
+      ...(options.explain ? { explain: true } : {}),
+    });
+    const answers: BuyerLinePriceDetailedAnswer[] = [];
+    for (const [index, line] of query.lines.entries()) {
+      if (!byId.has(line.productId)) {
+        answers.push({ key: line.key, price: null, productFound: false, matrixEntryId: null });
+        continue;
       }
+      const resolved = priced.get(String(index)) ?? null;
+      answers.push({
+        key: line.key,
+        price: resolved
+          ? {
+              amount: resolved.amount,
+              currency: resolved.currency,
+              isSale: resolved.isSale,
+              priceListId: resolved.priceListId,
+            }
+          : null,
+        productFound: true,
+        matrixEntryId: resolved?.matrixEntryId ?? null,
+        ...(resolved?.source !== undefined ? { source: resolved.source } : {}),
+        ...(resolved?.compareAt !== undefined ? { compareAt: resolved.compareAt } : {}),
+        ...(resolved?.explanation !== undefined ? { explanation: resolved.explanation } : {}),
+      });
     }
     return answers;
   }
@@ -166,13 +198,14 @@ export class BuyerLinePriceService implements BuyerLinePricePort {
   async #channel(salesChannelId: string | null): Promise<BuyerPriceChannel> {
     if (salesChannelId === null) {
       const fallback = await this.deps.salesChannels.findSystemDefault();
-      if (!fallback) {
-        throw new HttpError(400, ERROR_CODES.VALIDATION_FAILED, 'No default sales channel.');
-      }
+      // Issue #636 (#86): not the caller's error and nothing a buyer can fix —
+      // the boot reconciler guarantees a default channel — so the platform's
+      // one spelling of that state (D-48), a 500 like the resolver's own.
+      if (!fallback) throw new NoSystemDefaultChannel();
       return fallback;
     }
     // Shape first: a malformed id would reach Postgres as a failed `uuid` cast.
-    if (!UUID.test(salesChannelId)) throw unknownChannel();
+    if (!isUuidShape(salesChannelId)) throw unknownChannel();
     const channel = await this.deps.salesChannels.findById(salesChannelId);
     if (!channel) throw unknownChannel();
     return channel;

@@ -9,8 +9,10 @@ import type {
   UpdatePushPreferencesRequest,
 } from '@endora-commerce/contracts';
 import { backendBaseUrl } from '../env.mjs';
+import { activeChannelHeaders } from './channel-headers';
 import type { RequestContext } from './client';
 import { apiGetAuthed, apiMutate } from './mutations';
+import { withReadTimeout } from './read-timeout';
 
 const DEFAULT_CONFIG: PwaPublicConfig = {
   appName: process.env['NEXT_PUBLIC_APP_NAME'] ?? 'B2B Platform',
@@ -33,13 +35,16 @@ const DEFAULT_CONFIG: PwaPublicConfig = {
 export async function fetchPwaConfig(channelCode?: string): Promise<PwaPublicConfig> {
   const baseUrl = backendBaseUrl();
   try {
-    const res = await fetch(`${baseUrl}/api/v1/storefront/pwa/config`, {
-      headers: channelCode ? { 'X-Sales-Channel': channelCode } : {},
-      // Bounded propagation (FR-009) without hammering the backend per request.
-      next: { revalidate: 60 },
+    const path = '/api/v1/storefront/pwa/config';
+    return await withReadTimeout(path, async () => {
+      const res = await fetch(`${baseUrl}${path}`, {
+        headers: await activeChannelHeaders({ salesChannelCode: channelCode }),
+        // Bounded propagation (FR-009) without hammering the backend per request.
+        next: { revalidate: 60 },
+      });
+      if (!res.ok) return DEFAULT_CONFIG;
+      return (await res.json()) as PwaPublicConfig;
     });
-    if (!res.ok) return DEFAULT_CONFIG;
-    return (await res.json()) as PwaPublicConfig;
   } catch {
     return DEFAULT_CONFIG;
   }

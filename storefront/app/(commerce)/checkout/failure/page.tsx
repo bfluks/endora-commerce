@@ -1,27 +1,40 @@
+import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
-import { redirect } from 'next/navigation';
 import { FailurePanel } from '../../../../components/checkout/FailurePanel';
 import { PaymentFailurePanel } from '../../../../components/checkout/PaymentFailurePanel';
 import { getMyOrder } from '../../../../lib/api/orders';
 import { retryOrderPayment } from '../../../../lib/api/payments';
-import { offersPaymentRetry, paymentRetryDestination } from '../../../../lib/payment-retry';
-import { getSessionCookie } from '../../../../lib/session';
+import { isClosedOrder, offersPaymentRetry, paymentRetryDestination } from '../../../../lib/payment-retry';
+import { getSessionCookie, readRemovedCouponFlash } from '../../../../lib/session';
+import { orderCouponRemovedText } from '../../../../lib/checkout/coupon-removed';
 import { getServerContext } from '../../../../lib/server-context';
-import { StorefrontApiError } from '../../../../lib/api/client';
-import { tForLocale } from '../../../../lib/i18n/messages';
+import { CART_UNAVAILABLE, getCart } from '../../../../lib/api/cart';
+import { cartLineNameWithVariant, cartLineUnavailableText, isShortOfStock } from '../../../../lib/cartMinimum';
+import { StorefrontApiError, type RequestContext } from '../../../../lib/api/client';
 import {
   checkoutSuccessUrl,
   parseReturnOutcome,
   paymentReturnUrl,
   resolvePostPaymentLanding,
 } from '../../../../lib/payments/post-payment-landing';
+import { localeRedirect } from '../../../../lib/i18n/navigation';
+import { refusalChangedCart } from '../../../../lib/commerce-errors';
+import { checkoutSections } from '../../../../lib/checkout/sections/compose';
+import { placementErrors } from '../../../../lib/checkout/sections/host';
+import { urlErrorText } from '../../../../lib/url-error-figures';
+import { ORDER_ERRORS, paymentRetryRefusedHref } from '../../../../lib/orders/order-errors';
+import { currencyMismatchText, isCurrencyMismatchReason, readCurrencyMismatch } from '../../../../lib/checkout/currency-mismatch';
+import { tForLocale } from '../../../../lib/i18n/messages';
+import { pageTitle } from '../../../../lib/seo/page-title';
 
 /**
  * Checkout Failure Page — **two readers**, told different things (issue #287).
  *
  * *No `id`*: the buyer feature 036 wrote this page for. Placement threw, the
- * transaction rolled back, and the cart is genuinely intact — so the copy
- * promises exactly that and "Try again" belongs on `/checkout`. Its one caller
+ * transaction rolled back, and the cart is intact — so the copy promises exactly
+ * that, except after a refusal that changes the cart (`refusalChangedCart`), and "Try again" belongs on `/checkout`. One reason is
+ * different (`cart_ordered`): another order was placed from the cart, and the
+ * page leads to the orders. Its one caller
  * is `submitAction` in `../page.tsx`.
  *
  * *With an `id`*: the buyer the owner's ruling sends here — their order exists
@@ -36,24 +49,69 @@ import {
  *
  * Authenticated, transactional → noindex.
  */
-export const metadata = { robots: { index: false, follow: false } };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: await pageTitle('checkout.failure.title'), robots: { index: false, follow: false } };
+}
 
 export default async function CheckoutFailurePage({
   searchParams,
 }: {
-  searchParams: Promise<{ reason?: string; id?: string; outcome?: string }>;
+  searchParams: Promise<{
+    reason?: string | string[];
+    id?: string;
+    outcome?: string;
+    /** Issue #791 — the figures beside `reason`, typed values read through `lib/url-typed-values.ts`. */
+    min?: string;
+    sku?: string;
+    minValue?: string;
+    subtotal?: string;
+    available?: string;
+    total?: string;
+    currency?: string | string[];
+    /** Issue #3638 — why the coupon came off the cart. */
+    why?: string | string[];
+  }>;
 }): Promise<ReactNode> {
-  const { reason, id, outcome: rawOutcome } = await searchParams;
-  const { locale } = await getServerContext();
+  const { reason: rawReason, id, outcome: rawOutcome, currency: rawCurrency, why, ...figures } = await searchParams;
+  const { locale, ctx } = await getServerContext();
 
   // The placement failure: no order was ever created, so there is nothing to
-  // read and nothing to pay.
-  if (!id) return <FailurePanel reason={reason ?? null} locale={locale} />;
+  // read and nothing to pay. Issue #745 — `reason` is a code, worded here; one
+  // this page does not know reads as the generic failure, never as given.
+  // Issue #791 — a minimum or credit-limit refusal names its figures when they
+  // are in shape, and reads as its bare sentence when they are not.
+  if (!id) {
+    const currency = Array.isArray(rawCurrency) ? undefined : rawCurrency;
+    const reason = Array.isArray(rawReason) ? 'FAILED' : rawReason;
+    const mismatch = readCurrencyMismatch(reason, rawCurrency);
+    const fallbackReason = isCurrencyMismatchReason(reason) ? 'ORDER_CURRENCY_MISMATCH' : reason;
+    const couponText =
+      reason === 'ORDER_COUPON_REMOVED'
+        ? orderCouponRemovedText({ why, total: figures.total, currency }, await readRemovedCouponFlash(), tForLocale(locale), locale)
+        : null;
+    const text = mismatch
+      ? currencyMismatchText(mismatch, tForLocale(locale))
+      : (couponText ??
+        // Issue #2681 — a checkout section words its own module's refusal codes.
+        urlErrorText(placementErrors(checkoutSections()), fallbackReason, { ...figures, currency }, locale));
+    // The cart was kept, so it says which lines are short and why, under the names the buyer knows:
+    // the address carries none.
+    const stockLines = reason === 'STOCK_UNAVAILABLE' ? await linesShortOfStock(locale, ctx) : [];
+    return (
+      <FailurePanel
+        stockLines={stockLines}
+        reason={text}
+        alreadyOrdered={reason === 'VERSION_CONFLICT.cart_ordered'}
+        cartChanged={refusalChangedCart(reason)}
+        locale={locale}
+      />
+    );
+  }
 
   const outcome = parseReturnOutcome(rawOutcome);
   const session = await getSessionCookie();
   if (!session) {
-    redirect(`/login?next=${encodeURIComponent(paymentReturnUrl(id, outcome))}`);
+    return await localeRedirect(`/login?next=${encodeURIComponent(paymentReturnUrl(id, outcome))}`);
   }
 
   let order;
@@ -61,7 +119,7 @@ export default async function CheckoutFailurePage({
     order = await getMyOrder(session, id);
   } catch (err) {
     if (err instanceof StorefrontApiError && err.status === 404) {
-      redirect('/account/orders');
+      return await localeRedirect('/account/orders');
     }
     throw err;
   }
@@ -73,8 +131,11 @@ export default async function CheckoutFailurePage({
   });
   // The payment settled after the buyer was sent here, or the notification is
   // still in flight. Either way this page's verdict is out of date.
-  if (landing.kind === 'success') redirect(checkoutSuccessUrl(order.id));
-  if (landing.kind === 'pending') redirect(paymentReturnUrl(order.id, outcome));
+  if (landing.kind === 'success') return await localeRedirect(checkoutSuccessUrl(order.id));
+  if (landing.kind === 'pending') return await localeRedirect(paymentReturnUrl(order.id, outcome));
+
+  // The order is over, so it is not waiting to be paid: its own page says where it stands.
+  if (isClosedOrder(order.status)) return await localeRedirect(`/orders/${order.id}`);
 
   return (
     <PaymentFailurePanel
@@ -88,6 +149,22 @@ export default async function CheckoutFailurePage({
   );
 }
 
+/** The lines of the buyer's cart the shop has too few of; none when the cart cannot be read. */
+async function linesShortOfStock(
+  locale: string,
+  ctx: RequestContext,
+): Promise<Array<{ id: string; name: string; reason: string }>> {
+  const session = await getSessionCookie();
+  if (!session) return [];
+  const result = await getCart({ session }, ctx).catch(() => CART_UNAVAILABLE);
+  if (result === CART_UNAVAILABLE) return [];
+  return result.cart.items.filter(isShortOfStock).map((item) => ({
+    id: item.id,
+    name: cartLineNameWithVariant(item, locale),
+    reason: cartLineUnavailableText(item, locale),
+  }));
+}
+
 /**
  * Start a fresh payment attempt for this order (issue #287).
  *
@@ -97,29 +174,21 @@ export default async function CheckoutFailurePage({
  * it: `redirect()` works by throwing, so calling it in the `try` would be
  * caught by the handler meant for API failures.
  *
- * A refusal goes to the order page's own `?error=` channel, which is the
- * platform's sentence about the order rather than about this page.
+ * A refusal goes to the order page's own `?error=` channel, as a code the
+ * order page words (issue #745).
  */
 async function payAgainAction(formData: FormData): Promise<void> {
   'use server';
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const id = (formData.get('id') as string) ?? '';
-  const { locale } = await getServerContext();
-  const t = tForLocale(locale);
 
   let target: string;
   try {
     const result = await retryOrderPayment(session, id);
-    target =
-      paymentRetryDestination(result) ??
-      `/orders/${id}?error=${encodeURIComponent(
-        result.opened ? t('order.payment.retry.failed') : t('order.payment.retry.inProgress'),
-      )}`;
+    target = paymentRetryDestination(result) ?? paymentRetryRefusedHref(id, result.opened);
   } catch (err) {
-    const message =
-      err instanceof StorefrontApiError ? err.message : t('order.payment.retry.failed');
-    target = `/orders/${id}?error=${encodeURIComponent(message)}`;
+    target = `/orders/${id}?error=${ORDER_ERRORS.failureCode(err, 'PAYMENT_RETRY_FAILED')}`;
   }
-  redirect(target);
+  return await localeRedirect(target);
 }

@@ -1,21 +1,39 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  customerAddressBookSchema,
+  customerDefaultsSchema,
+} from '@endora-commerce/contracts';
+import {
   setupBackendServer,
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
+import { deepStrict, disagreements } from '../../helpers/strict-schema.js';
 import { ManifestReconciler } from '../../../src/kernel/settings/manifest-reconciler.js';
 import { manifest as customersManifest } from '../../../../packages/modules/customers/src/manifest.js';
 
 /**
- * Feature 040, US2 — contract test for the self-service address book and
- * default payment/delivery/address preferences. Uses a freshly-registered
- * org-less customer so the personal-address eligibility path (R5/T034) is
- * exercised end-to-end.
+ * `specs/173-b2c-address-book-merge/` — the personal address book is retired
+ * for everyone (OD-3), and a B2C customer's one book is their personal
+ * Organization's (OD-1). Release 2 removed what release 1 left of the book.
+ *
+ *  - **T-C5** every former personal-book route answers the platform's ordinary
+ *    `404`, and a `PUT /me/customer/defaults` naming an address field is a
+ *    validation error that changes nothing (OD-8, release-2 judgement);
+ *  - **T-C2** `GET /me/customer/defaults` reports the Organization book's
+ *    defaults, and a `PUT` carrying only method fields still works (FR-010);
+ *  - **T-C3** the admin card reads `{ organization }` (OD-6);
+ *  - **T-C4** a personal Organization's member creates, updates and deletes on
+ *    `/organizations/mine/addresses` with no new permission (OD-4, FR-011).
+ *
+ * The customer is registered through the storefront's own sign-up, so the
+ * account stands in a real personal Organization (D-178).
  */
-describe('Customer address book + defaults (US2)', () => {
+describe('personal address book retired; the Organization book is the one book (spec 173)', () => {
   let h: BackendServerHandle;
   let cookie: string;
+  let customerId: string;
+  let organizationId: string;
 
   function cookieFromResponse(setCookie: string | string[] | undefined): string {
     const raw = Array.isArray(setCookie) ? setCookie.join('\n') : String(setCookie ?? '');
@@ -24,15 +42,16 @@ describe('Customer address book + defaults (US2)', () => {
     return decodeURIComponent(m[1]!);
   }
 
-  const addr = (over: Partial<Record<string, unknown>> = {}) => ({
+  const ADDRESS = {
     kind: 'delivery',
-    recipientName: 'Jan Kowalski',
-    street: 'ul. Testowa 1',
-    city: 'Warszawa',
-    postalCode: '00-001',
+    recipientName: 'Anna Nowak',
+    street: 'ul. Długa 5',
+    city: 'Gdańsk',
+    postalCode: '80-001',
     country: 'PL',
-    ...over,
-  });
+  } as const;
+
+  const SOME_ID = '00000000-0000-4000-8000-00000000c0de';
 
   beforeAll(async () => {
     h = await setupBackendServer();
@@ -48,115 +67,168 @@ describe('Customer address book + defaults (US2)', () => {
       method: 'POST',
       url: '/api/v1/customers/register',
       payload: {
-        email: `us2-${Date.now()}@example.test`,
+        email: `spec173-${Date.now()}@example.test`,
         password: 'a-very-strong-pass',
-        firstName: 'Us',
-        lastName: 'Two',
+        firstName: 'Anna',
+        lastName: 'Nowak',
         acceptedTermsVersion: 'v1',
       },
     });
+    expect(reg.statusCode, reg.body).toBe(201);
     cookie = cookieFromResponse(reg.headers['set-cookie']);
+    const me = await h.app.inject({ method: 'GET', url: '/api/v1/me/customer', cookies: { b2b_session: cookie } });
+    const profile = (me.json() as { data: { id: string; organizationId: string } }).data;
+    customerId = profile.id;
+    organizationId = profile.organizationId;
   });
 
   afterAll(async () => {
     await teardownBackendServer(h);
   });
 
-  it('creates addresses, enforces one default per kind, and lists them', async () => {
-    const a = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/me/customer/addresses',
-      cookies: { b2b_session: cookie },
-      payload: addr({ isDefault: true }),
-    });
-    expect(a.statusCode).toBe(201);
-    const b = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/me/customer/addresses',
-      cookies: { b2b_session: cookie },
-      payload: addr({ isDefault: true }),
-    });
-    expect(b.statusCode).toBe(201);
+  type Probe = {
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+    url: string;
+    payload?: Record<string, unknown>;
+    admin?: boolean;
+  };
+  /** Every route release 1 answered `410 CUSTOMER_ADDRESS_BOOK_RETIRED` on. */
+  const FORMER: Probe[] = [
+    { method: 'GET', url: '/api/v1/me/customer/addresses' },
+    { method: 'POST', url: '/api/v1/me/customer/addresses', payload: ADDRESS },
+    { method: 'PATCH', url: `/api/v1/me/customer/addresses/${SOME_ID}`, payload: { city: 'Sopot' } },
+    { method: 'DELETE', url: `/api/v1/me/customer/addresses/${SOME_ID}` },
+    { method: 'PUT', url: `/api/v1/me/customer/addresses/${SOME_ID}/default` },
+    { method: 'POST', url: 'ADMIN', payload: ADDRESS, admin: true },
+  ];
 
-    const list = await h.app.inject({
-      method: 'GET',
-      url: '/api/v1/me/customer/addresses',
-      cookies: { b2b_session: cookie },
+  async function send(probe: Probe, language: 'en' | 'pl') {
+    const url = probe.url === 'ADMIN' ? `/api/v1/admin/customers/${customerId}/addresses` : probe.url;
+    return h.app.inject({
+      method: probe.method,
+      url,
+      cookies: { b2b_session: probe.admin ? 'stub-admin-session' : cookie },
+      headers: { 'accept-language': language },
+      ...(probe.payload !== undefined ? { payload: probe.payload } : {}),
     });
-    expect(list.statusCode).toBe(200);
-    const body = list.json() as {
-      data: { personal: Array<{ id: string; isDefault: boolean }>; organization: unknown[] };
-    };
-    expect(body.data.personal).toHaveLength(2);
-    expect(body.data.personal.filter((x) => x.isDefault)).toHaveLength(1);
-    // Org-less customer → no shared org addresses.
-    expect(body.data.organization).toEqual([]);
+  }
+
+  describe('T-C5 — the former personal-book routes are gone (release 2)', () => {
+    it.each(FORMER.map((p) => [`${p.method} ${p.url}`, p] as const))('%s answers 404', async (_name, probe) => {
+      for (const language of ['en', 'pl'] as const) {
+        const res = await send(probe, language);
+        expect(res.statusCode, res.body).toBe(404);
+        expect(res.body).not.toContain('CUSTOMER_ADDRESS_BOOK_RETIRED');
+      }
+    });
+
+    it.each([
+      ['billingAddressId', { billingAddressId: SOME_ID }],
+      ['shippingAddressId', { shippingAddressId: null }],
+      ['an address field beside a method field', { paymentMethodId: null, shippingAddressId: SOME_ID }],
+    ] as const)('PUT /me/customer/defaults with %s is a validation error, and changes nothing', async (_name, payload) => {
+      const before = await h.app.inject({
+        method: 'GET',
+        url: '/api/v1/me/customer/defaults',
+        cookies: { b2b_session: cookie },
+      });
+      const put = await h.app.inject({
+        method: 'PUT',
+        url: '/api/v1/me/customer/defaults',
+        cookies: { b2b_session: cookie },
+        payload,
+      });
+      expect(put.statusCode, put.body).toBe(400);
+      expect((put.json() as { error: { code: string } }).error.code).toBe('VALIDATION_FAILED');
+      const after = await h.app.inject({
+        method: 'GET',
+        url: '/api/v1/me/customer/defaults',
+        cookies: { b2b_session: cookie },
+      });
+      expect(after.json()).toEqual(before.json());
+    });
   });
 
-  it('sets a personal address as a default preference (eligibility honors personal addresses)', async () => {
-    const created = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/me/customer/addresses',
-      cookies: { b2b_session: cookie },
-      payload: addr({ kind: 'billing' }),
-    });
-    const addressId = (created.json() as { data: { id: string } }).data.id;
+  describe('T-C4 — a personal Organization member writes the Organization book', () => {
+    it('creates (201), updates (200) and deletes (204)', async () => {
+      const created = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/organizations/mine/addresses',
+        cookies: { b2b_session: cookie },
+        payload: { ...ADDRESS, recipientName: 'Temporary' },
+      });
+      expect(created.statusCode, created.body).toBe(201);
+      const createdData = (created.json() as { data: { id: string; organizationId: string } }).data;
+      expect(createdData.organizationId).toBe(organizationId);
 
-    const put = await h.app.inject({
-      method: 'PUT',
-      url: '/api/v1/me/customer/defaults',
-      cookies: { b2b_session: cookie },
-      payload: { billingAddressId: addressId },
-    });
-    expect(put.statusCode).toBe(200);
+      const patched = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/organizations/mine/addresses/${createdData.id}`,
+        cookies: { b2b_session: cookie },
+        payload: { city: 'Sopot' },
+      });
+      expect(patched.statusCode, patched.body).toBe(200);
+      expect((patched.json() as { data: { city: string } }).data.city).toBe('Sopot');
 
-    const get = await h.app.inject({
-      method: 'GET',
-      url: '/api/v1/me/customer/defaults',
-      cookies: { b2b_session: cookie },
+      const deleted = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/v1/organizations/mine/addresses/${createdData.id}`,
+        cookies: { b2b_session: cookie },
+      });
+      expect(deleted.statusCode, deleted.body).toBe(204);
     });
-    expect(get.statusCode).toBe(200);
-    // The personal billing address resolves as eligible (R5/T034), not dropped.
-    expect((get.json() as { data: { billingAddressId: string | null } }).data.billingAddressId).toBe(addressId);
   });
 
-  it('deletes an address (204) and removes it from the list', async () => {
-    const created = await h.app.inject({
-      method: 'POST',
-      url: '/api/v1/me/customer/addresses',
-      cookies: { b2b_session: cookie },
-      payload: addr({ kind: 'billing' }),
+  describe('T-C2 — the defaults are the Organization book’s', () => {
+    it('GET reports the Organization defaults of each kind', async () => {
+      const ids: Record<string, string> = {};
+      for (const kind of ['delivery', 'billing'] as const) {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: '/api/v1/organizations/mine/addresses',
+          cookies: { b2b_session: cookie },
+          payload: { ...ADDRESS, kind, isDefault: true },
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        ids[kind] = (res.json() as { data: { id: string } }).data.id;
+      }
+      const get = await h.app.inject({
+        method: 'GET',
+        url: '/api/v1/me/customer/defaults',
+        cookies: { b2b_session: cookie },
+      });
+      expect(get.statusCode, get.body).toBe(200);
+      const data = (get.json() as { data: unknown }).data;
+      expect(disagreements(deepStrict(customerDefaultsSchema), data)).toEqual([]);
+      expect(data).toMatchObject({ shippingAddressId: ids['delivery'], billingAddressId: ids['billing'] });
     });
-    const id = (created.json() as { data: { id: string } }).data.id;
-    const del = await h.app.inject({
-      method: 'DELETE',
-      url: `/api/v1/me/customer/addresses/${id}`,
-      cookies: { b2b_session: cookie },
+
+    it('a PUT carrying only method fields still works', async () => {
+      const put = await h.app.inject({
+        method: 'PUT',
+        url: '/api/v1/me/customer/defaults',
+        cookies: { b2b_session: cookie },
+        payload: { paymentMethodId: null, deliveryMethodId: null },
+      });
+      expect(put.statusCode, put.body).toBe(200);
+      expect((put.json() as { data: { paymentMethodId: string | null } }).data.paymentMethodId).toBeNull();
     });
-    expect(del.statusCode).toBe(204);
-    const list = await h.app.inject({
-      method: 'GET',
-      url: '/api/v1/me/customer/addresses',
-      cookies: { b2b_session: cookie },
-    });
-    const ids = (list.json() as { data: { personal: Array<{ id: string }> } }).data.personal.map((x) => x.id);
-    expect(ids).not.toContain(id);
   });
 
-  // Issue #144 — the same omission on the self-service side: `:addressId`
-  // reached PostgreSQL unvalidated, so a non-UUID answered 500.
-  it.each<[method: 'PATCH' | 'PUT' | 'DELETE', suffix: string, payload?: Record<string, unknown>]>([
-    ['PATCH', '', { city: 'Gdansk' }],
-    ['PUT', '/default'],
-    ['DELETE', ''],
-  ])('%s /addresses/:addressId%s answers 404 for an id that is not a UUID', async (method, suffix, payload) => {
-    const res = await h.app.inject({
-      method,
-      url: `/api/v1/me/customer/addresses/not-a-uuid${suffix}`,
-      cookies: { b2b_session: cookie },
-      ...(payload !== undefined ? { payload } : {}),
+  describe('T-C3 — the admin card lists the Organization book, and only it (release 2)', () => {
+    it('answers { organization } with no personal list', async () => {
+      const res = await h.app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/customers/${customerId}/addresses`,
+        cookies: { b2b_session: 'stub-admin-session' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const data = (res.json() as { data: Record<string, unknown> }).data;
+      expect(disagreements(deepStrict(customerAddressBookSchema), data)).toEqual([]);
+      expect(Object.keys(data)).toEqual(['organization']);
+      const book = data as { organization: Array<{ organizationId: string }> };
+      expect(book.organization.length).toBeGreaterThan(0);
+      expect(book.organization.every((a) => a.organizationId === organizationId)).toBe(true);
     });
-    expect(res.statusCode, res.body).toBe(404);
-    expect((res.json() as { error: { code: string } }).error.code).toBe('CUSTOMER_ADDRESS_NOT_FOUND');
   });
 });

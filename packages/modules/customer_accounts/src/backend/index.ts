@@ -1,48 +1,77 @@
 import { randomUUID } from 'node:crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
+import type { Redis } from 'ioredis';
 import { z } from 'zod';
-import type { ChannelMemberEntityType } from '@endora-commerce/contracts';
+import { CUSTOMER_ACCOUNT_ANONYMIZED_EVENT, type ChannelMemberEntityType } from '@endora-commerce/contracts';
 import { normalizeEmailAddress } from '@endora-commerce/contracts';
-import type { AuditReferenceRegistryPort, OrganizationDetailsPort } from '@endora-commerce/contracts';
+import type { AuditReferenceRegistryPort } from '@endora-commerce/contracts';
 import type {
+  AdminI18nTranslatePort,
   AuthSessionPort,
   CustomerAccountAdminSearchPort,
+  CustomerAccountCommandPort,
   CustomerAccountLifecycleWritePort,
   CustomerAccountMemberWritePort,
   CustomerAccountReadPort,
+  CustomerAccountRoleCommandPort,
+  CustomerAccountMemberCommandPort,
+  CustomerAccountPreferencePort,
   CustomerAuthPort,
   CustomerAuthenticationThrottlePort,
+  CustomerAccountValueChangeReadPort,
   CustomerGroupReadPort,
   CustomerPasswordResetPort,
   CustomerPasswordStatePort,
+  CustomerSocialLoginPort,
   CustomerPasswordVerificationPort,
   CustomerRolePort,
   CustomerRollupScopePort,
   MfaEnrolmentStatePort,
   MfaLoginPort,
+  OrganizationRoleReadPort,
+  OrderReadPort,
+  SecretReencryptionRegistryPort,
+  SettingWriteValidatorRegistryPort,
 } from '@endora-commerce/contracts';
-import type { AttemptCounterStore, AuditPort } from '@endora-commerce/platform/kernel';
+import type {
+  AttemptCounterStore,
+  AuditPort,
+  SalesChannelAccessPort,
+} from '@endora-commerce/platform/kernel';
 import type { CommandBus } from '@endora-commerce/platform/commands';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
+import type { EventBus } from '@endora-commerce/platform/events';
 import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  lazyEntityExtensionReads,
+  lazyPort,
+  type EntityExtensionReads,
+  deferRequireAdmin,
+  parseEncryptionKeyList,
+} from '@endora-commerce/platform/kernel';
 import { registerCustomerAccountAuditReferences } from './services/audit-references.js';
 import { effectiveState } from '@endora-commerce/platform/kernel';
-import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
-import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
-// Feature 075, Phase C — a pure function, so the kernel rather than `auth`.
-import { hashPassword } from '@endora-commerce/platform/kernel';
+import type { RequireAdminFactory, RequireCustomerGuard } from '@endora-commerce/platform/kernel';
+import type { SalesChannelResolutionPort, SettingsReadPort } from '@endora-commerce/platform/kernel';
 import type { PersonalOrganizationProvisionApi } from '@endora-commerce/mod-organizations/ports';
 import { CustomerAccount } from './entities/customer-account.entity.js';
+import { CustomerCommunicationConsent } from './entities/customer-communication-consent.entity.js';
+import { CustomerCommunicationConsentProof } from './entities/customer-communication-consent-proof.entity.js';
+import { CustomerAccountValueChange } from './entities/customer-account-value-change.entity.js';
+import { CustomerAccountValueChangeReadService } from './services/customer-account-value-store.js';
 import { CustomerGroup } from './entities/customer-group.entity.js';
 import { PasswordResetToken } from './entities/password-reset-token.entity.js';
+import { prepareCustomerAccountCreate } from './commands/customer-account-create.command.js';
+import { makeRegisterSocialCommand } from './commands/customer-account-register-social.command.js';
+import { customerAccountFieldSetRegistration } from './forms/customer-account-field-set.js';
 import { registerCustomerGroupAdminRoutes } from './routes.admin.js';
 import {
   CustomerAccountMemberWriteService,
   CustomerAccountReadService,
   CustomerPasswordStateService,
   CustomerPasswordVerificationService,
+  createCustomerAccountRoleCommandPort,
+  createCustomerAccountMemberCommandPort,
   createCustomerAuthPort,
   createCustomerRolePort,
 } from './services/customer-account-ports.js';
@@ -51,19 +80,44 @@ import {
   CustomerAccountLifecycleWriteService,
 } from './services/customer-account-lifecycle-ports.js';
 import { CustomerAuthService } from './services/customer-auth-service.js';
+import { CustomerAccountCommandService } from './services/customer-account-command-port.js';
+import { CustomerAccountPreferenceService } from './services/customer-account-preference-port.js';
 import { CustomerAuthenticationThrottle } from './services/customer-authentication-throttle.js';
 import { CustomerGroupReadService } from './services/customer-group-read-port.js';
 import { CustomerGroupService } from './services/customer-group-service.js';
 import { CustomerRollupScopeService } from './services/customer-rollup-scope.js';
 import { PasswordResetService } from './services/password-reset-service.js';
-import { RoleService } from './services/role-service.js';
+import { CommunicationConsentPurposeRegistry } from './services/communication-consent-purpose-registry.js';
+import { CommunicationConsentSenders, createConsentSenderSettingValidator } from './services/communication-consent-sender.js';
+import { CommunicationConsentService } from './services/communication-consent-service.js';
+import {
+  createConsentWithdrawalLinks,
+  type ConsentLinkSeal,
+  type ConsentWithdrawalLinks,
+} from './services/consent-withdrawal-links.js';
+import { ConsentProofAddressCodec } from './services/consent-proof-address-codec.js';
+import { createConsentProofReencryptionStore } from './services/consent-proof-reencryption.js';
+import { ConsentProofService } from './services/consent-proof-service.js';
+import { EXPIRE_CONSENT_PROOF_ACTION } from './commands/consent-proof.commands.js';
+import { registerConsentProofAdminRoutes } from './routes.admin.consent-proofs.js';
+import { startConsentProofExpiry } from './workers/consent-proof-expiry-worker.js';
+import { registerCommunicationConsentRoutes } from './routes.communication-consents.js';
 import type { TwoFactorEnrolmentReader } from './services/two-factor-enrolments.js';
+import type { MembershipPort } from '@endora-commerce/contracts';
+import type { RecordMergeService } from '@endora-commerce/platform/kernel';
+import { createMembershipPort } from './services/membership-port.js';
+import { organizationFactsOver } from './commands/customer-account-role-rules.js';
+import { toCustomerAccountRecord, toOneCustomerAccountRecord } from './services/customer-account-ports.js';
+import {
+  CUSTOMER_ACCOUNTS_MERGE_PARTICIPATION_KEY,
+  CustomerAccountMergeParticipant,
+} from './merge/organization-merge-participant.js';
 
 /**
  * `customer_accounts` — one customer auth service, where there were two
  * (feature 072, wave 1, T094).
  *
- * The module owns no routes: `organizations` serves customer login and
+ * The module serves no sign-in route: `organizations` serves customer login and
  * registration, `customers` serves the self-service surface. Both built their
  * own `CustomerAuthService`, and the third constructor argument differed:
  *
@@ -134,29 +188,35 @@ export interface CustomerAccountsCradle {
   readonly redis: AttemptCounterStore;
   /** Feature 054 — the customer-group writes audit co-transactionally. */
   readonly commandBus: CommandBus;
+  /** The in-process bus `customer_account.anonymized.v1` is published on (read per call). */
+  readonly eventBus: EventBus;
   /** `auth`'s admin guard, for the customer-group admin routes. */
   readonly requireAdmin: RequireAdminFactory;
   readonly settingsReadPort: SettingsReadPort;
-  /**
-   * Which channel a global-scope settings read resolves against — the
-   * deployment's system-default channel. A property of the deployment, so a
-   * root supplies it; `inventory` reads the same name.
-   */
-  readonly settingsChannelResolver: () => Promise<string | null>;
   /**
    * The two customer-side halves of `mfa`'s `SocialIdentityDeps` (T143a): match
    * a verified provider e-mail to an account, and create one when nothing
    * matches and the platform allows an org-less registration.
    */
-  readonly customerSocialLoginPort: {
-    resolveByEmail(email: string): Promise<{ id: string } | null>;
-    autoCreate(email: string): Promise<{ id: string } | null>;
-  };
+  readonly customerSocialLoginPort: CustomerSocialLoginPort;
   readonly customerAuthService: CustomerAuthService;
   readonly passwordResetService: PasswordResetService;
   readonly customerAuthenticationThrottle: CustomerAuthenticationThrottle;
-  readonly customerRoleService: RoleService;
   readonly customerGroupService: CustomerGroupService;
+  readonly requireCustomer: RequireCustomerGuard;
+  /**
+   * The platform's purpose-bound seal, named by its shape: a module never imports the platform's
+   * composition subpath (`check:platform-surface`).
+   */
+  readonly cursorSeal: ConsentLinkSeal;
+  readonly consentWithdrawalLinks: ConsentWithdrawalLinks;
+  readonly communicationConsentPurposeRegistry: CommunicationConsentPurposeRegistry;
+  readonly communicationConsentSenders: CommunicationConsentSenders;
+  readonly communicationConsentPort: CommunicationConsentService;
+  readonly consentProofService: ConsentProofService;
+  /** Whether this process consumes queues, and the connection to build one on. */
+  readonly processRunsWorkers: boolean;
+  readonly moduleQueueRedis: Redis | undefined;
 }
 
 export function registerModule(ctx: ModuleContext): void {
@@ -198,6 +258,23 @@ export function registerModule(ctx: ModuleContext): void {
   const mfaEnrolmentStatePort = lazyPort<MfaEnrolmentStatePort>(ctx, 'mfaEnrolmentStatePort');
 
   /**
+   * `specs/170-organization-roles/` — which roles an Organization has is
+   * `organizations`' fact (this module already declares that module). Resolved
+   * per call, like every port above; never captured into a singleton.
+   */
+  const organizationRoles = lazyPort<OrganizationRoleReadPort>(ctx, 'organizationRoleReadPort');
+
+  /**
+   * Issue #1966 — what this module's Commands read of an Organization and its
+   * roles, on the Command's own `EntityManager`, through `organizations`'
+   * co-transactional seam. `organizationRoles` above answers from the role
+   * cache on another connection; it stays for reads outside a Command.
+   */
+  const organizationFacts = organizationFactsOver(() =>
+    lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
+  );
+
+  /**
    * The degrade is performed by **not resolving**, exactly as the login port's
    * getter below does it — presence is decided first and there is deliberately
    * no `catch` anywhere near the port. A buyer's own account page is the wrong
@@ -224,9 +301,10 @@ export function registerModule(ctx: ModuleContext): void {
   // crossing a boundary is the problem this feature exists to remove — so they
   // get record-returning siblings rather than a rename. `customerAuthPort` and
   // `customerRolePort` are what the consumers rewired to — `customers` was the
-  // last of them, in issue #195 — and `customerAuthService` /
-  // `customerRoleService` stay registered because those two adapters are built
-  // over them.
+  // last of them, in issue #195 — and `customerAuthService` stays registered
+  // because that adapter is built over it. `customerRoleService` went with
+  // `RoleService` (`specs/170-organization-roles/` WP-02b): `customerRolePort`
+  // runs the member Commands itself.
   // ---------------------------------------------------------------------------
 
   ctx.di.providePort<CustomerAccountReadPort>(
@@ -234,54 +312,155 @@ export function registerModule(ctx: ModuleContext): void {
     ctx
       .asFunction(
         ({ emFactory }: CustomerAccountsCradle) =>
-          new CustomerAccountReadService(emFactory, twoFactorEnrolments),
+          new CustomerAccountReadService(
+            emFactory,
+            twoFactorEnrolments,
+            organizationRoles,
+            // `specs/187-side-table-extensions/` FR-058 — `include` on the
+            // record reads; the kernel's `entityExtensionReads` is resolved
+            // only for a read that names one.
+            lazyEntityExtensionReads(() => ctx.cradle<{ entityExtensionReads: EntityExtensionReads }>().entityExtensionReads),
+          ),
       )
       .singleton(),
   );
 
   /**
-   * Feature 075, Phase C — the member lifecycle `organizations` runs over this
-   * table. Published when that module was cut: it created and mutated the
-   * entity in seven places, and the argon2 hash it needed to do so came from an
-   * import of `auth`. Both are on this side of the port now, and each write
-   * records its own audit row, as `roleService` beside it always has.
+   * `specs/186-aggregate-ports/` US3 (issue #1822) — the CustomerAccount
+   * aggregate port: every lifecycle write of an account as one audited Command,
+   * the one `customers`' and `organizations`' admin routes run. What it needs of
+   * other modules is resolved per call: `organizations`' roles (already above),
+   * whether an Organization is personal (the depletion guard's exemption), the
+   * personal-Organization provisioning seam (D-178), and `auth`'s sessions,
+   * which a block and a deletion end after their commit. The bus is read per
+   * call, never captured.
+   */
+  // `specs/189-command-middleware/` D-296.12 — the kernel's grant for this
+  // module's declared erasure (`customerAccountFieldSetRegistration.erasures`),
+  // closed over by the scrub's factory below and never registered in the
+  // container: the bus runs `customer_account.anonymized` only with it.
+  const anonymization = ctx.erasureGrant('customer_account.anonymized');
+  // Issue #3020 — the address in the proof of a consent, under the key of the secret settings. Read per use:
+  // a key that is set and cannot be used refuses there, and does not keep the platform from starting.
+  const proofAddressCodec = (): ConsentProofAddressCodec | null =>
+    ConsentProofAddressCodec.from(
+      process.env['SETTINGS_SECRET_ENCRYPTION_KEY'],
+      parseEncryptionKeyList(process.env['SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS']),
+    );
+  // Issue #3585 — and the rules version the retention sweep records with each
+  // history redaction, declared in the manifest's `erasureActions`: a
+  // catch-all `admit` that let the scrub through must not hold the account's
+  // erasure up at its last step.
+  const historyRedaction = ctx.erasureGrant('customer_account.history_redaction_recorded');
+  // `specs/189-command-middleware/` D-296.14 — the kernel's grants for the
+  // buyer's own writes this module's manifest lists in
+  // `buyerSelfServiceActions`, closed over by their factories and never
+  // registered in the container: the bus honours a `buyerSelfService` claim
+  // only with its own action's grant.
+  const buyerSelfServiceGrants = {
+    create: ctx.buyerSelfServiceGrant('customer_account.create'),
+    registerStandalone: ctx.buyerSelfServiceGrant('customer_account.register_standalone'),
+    registerSocial: ctx.buyerSelfServiceGrant('customer_account.register_social'),
+  };
+  // `specs/189-command-middleware/` D-296.15 — the checks of the callers'
+  // grants for the two actions the command port offers a `buyerSelfService`
+  // option on; asking for them is this module's opt-in. Closed over by the
+  // port, never registered in the container.
+  const buyerSelfServiceCallChecks = {
+    create: ctx.buyerSelfServiceCallCheck('customer_account.create'),
+    registerStandalone: ctx.buyerSelfServiceCallCheck('customer_account.register_standalone'),
+  };
+  ctx.di.providePort<CustomerAccountCommandPort>(
+    'customerAccountCommandPort',
+    ctx
+      .asFunction(({ emFactory, commandBus }: CustomerAccountsCradle) => {
+        return new CustomerAccountCommandService({
+          commandBus,
+          emFactory,
+          twoFactorEnrolments,
+          organizationFacts,
+          // D-178 — `lazyPort` rather than a captured value: the gate stays
+          // live inside this singleton and the seam is resolved per call.
+          personalOrganizations: lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
+          sessions: lazyPort<AuthSessionPort>(ctx, 'authSessionPort'),
+          afterCommit: (fn) => ctx.cradle<CustomerAccountsCradle>().eventBus.afterScope(fn),
+          anonymization,
+          proofAddressCodec,
+          historyRedaction,
+          buyerSelfServiceGrants,
+          buyerSelfServiceCallChecks,
+          // `specs/170-forms-module/` research R-17 — the anonymisation is
+          // announced in a bus scope this write awaits, so a subscriber's
+          // erasure runs within the sweep step (cms' `publishContentChange`
+          // precedent). A handler's failure is the bus's to log and never
+          // fails the sweep.
+          announceAnonymized: async (payload) => {
+            const bus = ctx.cradle<CustomerAccountsCradle>().eventBus;
+            await bus.run(async () => {
+              bus.emit(CUSTOMER_ACCOUNT_ANONYMIZED_EVENT, payload);
+            });
+          },
+        });
+      })
+      .singleton(),
+  );
+
+  /**
+   * Feature 075, Phase C — what is left of the member lifecycle `organizations`
+   * runs over this table: `attachToOrganization`, for
+   * `specs/191-membership-join-requests/` to replace. Its other writes were
+   * removed in 0.114.0; they are `customerAccountCommandPort`'s.
    */
   ctx.di.providePort<CustomerAccountMemberWritePort>(
     'customerAccountMemberWritePort',
     ctx
       .asFunction(
-        ({ emFactory, auditLogService }: CustomerAccountsCradle) =>
-          new CustomerAccountMemberWriteService(emFactory, twoFactorEnrolments, auditLogService),
+        ({ commandBus }: CustomerAccountsCradle) =>
+          new CustomerAccountMemberWriteService(
+            // Issue #2474 — the attach is the `customer_account.attach_organization` Command.
+            commandBus,
+            twoFactorEnrolments,
+            // Issue #2146 — asked on the Command's own transaction, for every caller.
+            lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
+          ),
       )
       .singleton(),
   );
 
   /**
-   * Feature 075, Phase C — the account lifecycle `customers` runs over this
-   * table, and the list its admin screen reads it with.
-   *
-   * `customers` is the management surface over these accounts and it ran both
-   * by holding the entity: block, unblock, soft-delete, restore, the retention
-   * sweep's scrub, the organisation and group assignments, standalone
-   * registration and the custom-field patch, plus the paginated admin query.
-   * The policy — who may act on whom, and the "an organisation keeps an
-   * administrator" guard — stayed on that side; the statement and its one audit
-   * row are here.
+   * Feature 075, Phase C — what is left of the account lifecycle `customers`
+   * runs over this table: the two Organization moves, deprecated since 0.114.0
+   * and delegated to `membershipPort` (`specs/191-membership-join-requests/`
+   * T026). Its other writes and its work-list reads were removed in 0.114.0;
+   * they are `customerAccountCommandPort`'s and `customerAccountReadPort`'s.
    */
   ctx.di.providePort<CustomerAccountLifecycleWritePort>(
     'customerAccountLifecycleWritePort',
     ctx
       .asFunction(
-        ({ emFactory, auditLogService, commandBus }: CustomerAccountsCradle) =>
-          new CustomerAccountLifecycleWriteService(
-            emFactory,
-            auditLogService,
+        () =>
+          new CustomerAccountLifecycleWriteService({
+            membership: lazyPort<MembershipPort>(ctx, 'membershipPort'),
+          }),
+      )
+      .singleton(),
+  );
+
+  /**
+   * Issue #652 (D-292) — the account's preferred language: the owner's choice
+   * (`customers`' self-service route) and a federated sign-in's capture
+   * (`mfa`). Both run `customer_account.set_preferred_language` on the bus.
+   */
+  ctx.di.providePort<CustomerAccountPreferencePort>(
+    'customerAccountPreferencePort',
+    ctx
+      .asFunction(
+        ({ commandBus }: CustomerAccountsCradle) =>
+          new CustomerAccountPreferenceService(
             twoFactorEnrolments,
-            // D-178 — `lazyPort` rather than a captured value: the gate stays
-            // live inside this singleton and the seam is resolved per call. The
-            // proxy is what makes the capture legal at all.
-            lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
             commandBus,
+            // 186 R-17.4 — the owner's choice runs the aggregate port's write.
+            lazyPort<CustomerAccountCommandPort>(ctx, 'customerAccountCommandPort'),
           ),
       )
       .singleton(),
@@ -357,20 +536,58 @@ export function registerModule(ctx: ModuleContext): void {
     'customerPasswordVerificationPort',
     ctx
       .asFunction(
-        ({ emFactory }: CustomerAccountsCradle) =>
-          new CustomerPasswordVerificationService(emFactory),
+        ({ emFactory, customerAuthenticationThrottle }: CustomerAccountsCradle) =>
+          new CustomerPasswordVerificationService(emFactory, customerAuthenticationThrottle),
       )
       .singleton(),
   );
 
+  /**
+   * The member-management surface `organizations` calls, over the member
+   * Commands (`specs/170-organization-roles/` WP-02b) — it adapted
+   * `RoleService`, which wrote and audited by hand and is gone.
+   */
   ctx.di.providePort<CustomerRolePort>(
     'customerRolePort',
     ctx
+      .asFunction(({ emFactory, commandBus }: CustomerAccountsCradle) =>
+        createCustomerRolePort({ emFactory, commandBus, roles: organizationRoles, organizationFacts, twoFactorEnrolments }),
+      )
+      .singleton(),
+  );
+
+  /**
+   * `specs/170-organization-roles/` WP-02b — the role assignment as a Command
+   * factory (`contracts/commands-audit-events.md` §2; research R-22).
+   * `organizations` runs `changeRole` as a child of `organization_role.delete`
+   * through `ctx.run`, so a deleted role's holders move in that Command's
+   * transaction, each with its own audit entry.
+   */
+  ctx.di.providePort<CustomerAccountRoleCommandPort<EntityManager>>(
+    'customerAccountRoleCommandPort',
+    ctx
+      .asFunction(({ emFactory }: CustomerAccountsCradle) =>
+        createCustomerAccountRoleCommandPort({ emFactory, organizationFacts }),
+      )
+      .singleton(),
+  );
+
+  /**
+   * `specs/176-command-hooks-outbox/` FR-002 — the account creation as a
+   * Command factory (`contracts/registration-command.md`). `organizations`
+   * runs `customer_account.create` as the child of `organization.register`
+   * through `ctx.run`, so a registration's Organization and administrator
+   * commit together; the password is hashed before that transaction opens.
+   */
+  ctx.di.providePort<CustomerAccountMemberCommandPort>(
+    'customerAccountMemberCommandPort',
+    ctx
       .asFunction(() =>
-        createCustomerRolePort(
-          () => ctx.cradle<CustomerAccountsCradle>().customerRoleService,
-          twoFactorEnrolments,
-        ),
+        createCustomerAccountMemberCommandPort({
+          // Issue #2146 — the single-owner rule of a personal Organization,
+          // asked inside `customer_account.create` on its own transaction.
+          personalMembership: () => lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
+        }),
       )
       .singleton(),
   );
@@ -409,7 +626,7 @@ export function registerModule(ctx: ModuleContext): void {
     'customerAuthService',
     ctx
       .asFunction(
-        ({ emFactory, auditLogService, customerAuthenticationThrottle }: CustomerAccountsCradle) =>
+        ({ emFactory, customerAuthenticationThrottle, commandBus }: CustomerAccountsCradle) =>
           new CustomerAuthService(
             emFactory,
             // Feature 075, Phase C — `auth`'s **published** session surface,
@@ -425,8 +642,25 @@ export function registerModule(ctx: ModuleContext): void {
             // `if (mfaPort)` branch — the password-only fallback of feature 042
             // FR-033 — is what `undefined` selects.
             () => (effectiveState.isPresent('mfa') ? mfaLoginPort : undefined),
-            auditLogService,
+            // Issue #2474 — the password change is the `customer_account.change_password` Command.
+            commandBus,
             customerAuthenticationThrottle,
+            // Feature 154 — kernel-provided and ungated, like the membership
+            // port; resolved per call so the singleton holds no captured value.
+            lazyPort<SalesChannelAccessPort>(ctx, 'salesChannelAccessPort'),
+            // Issue #652 (D-292) — the sign-in fills an unknown preferred
+            // language. This module's own service, so built here rather than
+            // resolved through its port. A failure is logged by account id —
+            // never the tag, which is personal data — and the sign-in goes on.
+            {
+              captureIfUnset: (customerAccountId, language) =>
+                new CustomerAccountPreferenceService(twoFactorEnrolments, commandBus).captureIfUnset(
+                  customerAccountId,
+                  language,
+                ),
+              onFailure: (err, customerAccountId) =>
+                ctx.log.warn({ err, customerAccountId }, 'customer_accounts: preferred-language capture at sign-in failed'),
+            },
           ),
       )
       .singleton(),
@@ -439,7 +673,7 @@ export function registerModule(ctx: ModuleContext): void {
     'passwordResetService',
     ctx
       .asFunction(
-        ({ emFactory, auditLogService, customerAuthenticationThrottle }: CustomerAccountsCradle) =>
+        ({ emFactory, auditLogService, customerAuthenticationThrottle, commandBus }: CustomerAccountsCradle) =>
           new PasswordResetService(
             emFactory,
             lazyPort<AuthSessionPort>(ctx, 'authSessionPort'),
@@ -448,17 +682,8 @@ export function registerModule(ctx: ModuleContext): void {
             // never by catching the gate.
             () => (effectiveState.isPresent('mfa') ? mfaLoginPort : undefined),
             customerAuthenticationThrottle,
+            commandBus,
           ),
-      )
-      .singleton(),
-  );
-
-  ctx.di.providePort(
-    'customerRoleService',
-    ctx
-      .asFunction(
-        ({ emFactory, auditLogService }: CustomerAccountsCradle) =>
-          new RoleService(emFactory, auditLogService),
       )
       .singleton(),
   );
@@ -470,7 +695,7 @@ export function registerModule(ctx: ModuleContext): void {
         ({ emFactory }: CustomerAccountsCradle) =>
           async (
             customerAccountId: string,
-          ): Promise<{ organizationId: string | null; active: boolean } | null> => {
+          ): Promise<{ organizationId: string | null; active: boolean; organizationRoleId: string } | null> => {
             // Runs in the auth hook, before a tenant context exists, so the
             // read is system-scoped — identity resolution precedes tenancy.
             return withSystemScope('auth: resolve customer org', async () => {
@@ -483,6 +708,12 @@ export function registerModule(ctx: ModuleContext): void {
               return {
                 organizationId: customer.organizationId ?? null,
                 active: customer.blockedAt == null && customer.deletedAt == null,
+                // `specs/170-organization-roles/` research R-15 — the member's
+                // role, stamped on the actor out of the read this hook makes
+                // anyway, so a permission check needs no read of its own. Read
+                // fresh on every request: an assignment change applies to the
+                // next request on every process.
+                organizationRoleId: customer.organizationRoleId,
               };
             });
           },
@@ -499,12 +730,14 @@ export function registerModule(ctx: ModuleContext): void {
    * resolution precedes tenancy, exactly as `customerOrgResolver` above.
    *
    * The refusal is the return type rather than a throw: `null` is what
-   * `SocialIdentityService` reads as `registration_required`, so the policy
+   * `SocialIdentityService` reads as `registration_disabled_in_channel`, so the policy
    * lands on the caller as a redirect to the login screen and not as a 500.
    *
-   * Both answers carry the account's organisation, which the second-factor
+   * Every answer carries the account's organisation, which the second-factor
    * decision after a federated sign-in resolves an organisation's enforcement
-   * from, and `resolveByEmail` says whether the account is blocked.
+   * from, and both reads say whether the account is blocked. `resolveById` is
+   * the account a stored provider link names, which is how a linked identity
+   * signs in.
    *
    * The setting is `customers.allow_registration_without_organization`, and it
    * is named here even though `customers` owns it. That module already depends
@@ -512,10 +745,10 @@ export function registerModule(ctx: ModuleContext): void {
    * platform-wide question "may an account exist without an Organization" is in
    * any case about *this* table.
    */
-  ctx.di.providePort(
+  ctx.di.providePort<CustomerSocialLoginPort>(
     'customerSocialLoginPort',
     ctx
-      .asFunction(({ emFactory, auditLogService }: CustomerAccountsCradle) => ({
+      .asFunction(({ emFactory }: CustomerAccountsCradle) => ({
         async resolveByEmail(email: string): Promise<{
           id: string;
           organizationId: string | null;
@@ -545,19 +778,40 @@ export function registerModule(ctx: ModuleContext): void {
           });
         },
 
+        async resolveById(id: string): Promise<{
+          id: string;
+          organizationId: string | null;
+          blocked: boolean;
+        } | null> {
+          return withSystemScope('mfa: resolve linked customer', async () => {
+            const customer = await emFactory().findOne(CustomerAccount, { id, deletedAt: null });
+            return customer
+              ? {
+                  id: customer.id,
+                  organizationId: customer.organizationId ?? null,
+                  blocked: customer.blockedAt != null,
+                }
+              : null;
+          });
+        },
+
         async autoCreate(
           email: string,
+          context: { salesChannelId: string | null; preferredLanguage?: string | null },
         ): Promise<{ id: string; organizationId: string | null } | null> {
           const cradle = ctx.cradle<CustomerAccountsCradle>();
-          // The channel a global-scope read resolves against. Both roots used
-          // to pass the literal `'default'` here, which is **not** a channel
-          // id: `sales_channel_id` is a uuid column, so the query threw
-          // `invalid input syntax for type uuid` on every call, the closure's
-          // `catch` read that as "not allowed", and federated sign-in could
-          // therefore never create an account in production however the
-          // operator had configured it. The harness had no gate at all and
-          // always created one. Neither was the behaviour anybody wanted.
-          const salesChannelId = await cradle.settingsChannelResolver();
+          // Issue #773 — the setting is read for the channel the sign-in was
+          // started on, which `SocialIdentityService` carries out of the OAuth
+          // transaction, exactly as `POST /api/v1/customers/register` reads it
+          // for the request's channel. This read used the deployment's
+          // system-default channel instead, so the default channel's value
+          // opened (or closed) federated sign-up on every store. No channel
+          // means no account: a gate with no channel to ask fails closed.
+          //
+          // Before that, both roots passed the literal `'default'`, which is
+          // not a channel id: the uuid column threw on every call and the
+          // `catch` below read it as "not allowed".
+          const salesChannelId = context.salesChannelId;
           if (salesChannelId === null) return null;
 
           let allowed = false;
@@ -578,68 +832,53 @@ export function registerModule(ctx: ModuleContext): void {
           if (!allowed) return null;
 
           const folded = normalizeEmailAddress(email);
-          const customerAccountId = randomUUID();
-          // No password was ever chosen for this account: it signs in through
-          // the provider. A random one keeps the column non-null without minting
-          // a credential anybody could guess — and issue #222 is the other half
-          // of that sentence: `passwordSetAt` stays null, so a reader can tell
-          // this account from one whose holder really has a password. Do not
-          // stamp it here.
-          const passwordHash = await hashPassword(randomUUID() + randomUUID());
           const provision = lazyPort<PersonalOrganizationProvisionApi>(
             ctx,
             'personalOrganizationProvisionApi',
           );
+          // Issue #2023 — the account is the registration's child
+          // `customer_account.create`, prepared (and its password hashed)
+          // before the transaction opens; its id is the one the personal
+          // organisation records as its account link. No password was ever
+          // chosen for this account: it signs in through the provider. A random
+          // one keeps the column non-null without minting a credential anybody
+          // could guess — and issue #222 is the other half of that sentence:
+          // `passwordChosen: false` keeps `passwordSetAt` null, so a reader can
+          // tell this account from one whose holder really has a password. The
+          // provider sends no name; the address is confirmed by the provider.
+          const account = await prepareCustomerAccountCreate(
+            {
+              email: folded,
+              password: randomUUID() + randomUUID(),
+              firstName: '',
+              lastName: '',
+              emailVerified: true,
+              // Issue #652 (D-292) — the language of the page the sign-in started on.
+              preferredLanguage: context.preferredLanguage ?? null,
+            },
+            {
+              // A brand-new account holds no second factor.
+              toRecord: (row) => toCustomerAccountRecord(row, false),
+              personalMembership: () => provision,
+            },
+            { passwordChosen: false },
+          );
+          // `specs/193-admin-form-extensions/` D-300.10, D-300.31 — the federated
+          // sign-in is one Command, `customer_account.register_social`: the
+          // personal organisation (`organization.personal.provision`) and the
+          // account (`customer_account.create`), its children, on its one
+          // transaction. It is a buyer's own write under the anonymous system
+          // actor, so it says so, its children inherit it, and a deployment's
+          // field rule does not refuse the visitor. The bus opens the event
+          // scope itself (issue #1926): the channel binding's access-cache drop
+          // follows the commit.
           return withSystemScope('mfa: auto-create customer from social login', async () =>
-            emFactory().transactional(async (em) => {
-              /**
-               * D-178 — the personal organisation, in the same transaction as
-               * the account.
-               *
-               * This path provisioned **none**, so every account a federated
-               * sign-in created carried `organization_id = NULL` permanently:
-               * not a window but the steady state of a shipped feature, and the
-               * buyer reaching checkout was told to attach an Organization they
-               * had no way to attach. `customers`' self-registration provisioned
-               * one in a second unit of work; this one is a single transaction,
-               * which is what closes the window that shape leaves.
-               *
-               * The provider sends no name with the claim this seam reads, so
-               * the organisation is named from the address' local part — which
-               * is exactly what `PersonalOrganizationService.personalName` falls
-               * back to for a nameless account.
-               */
-              const organization = await provision.provisionFor(em, {
-                customerAccountId,
-                email: folded,
-              });
-              const account = em.create(CustomerAccount, {
-                id: customerAccountId,
-                email: folded,
-                passwordHash,
-                passwordSetAt: null,
-                firstName: '',
-                lastName: '',
-                role: 'regular_user',
-                organizationId: organization.id,
-                emailVerifiedAt: new Date(),
-              });
-              // The other way an account is created without an admin —
-              // `customers`' standalone self-registration — records this same
-              // shape with a null actor, and this path did not record anything at
-              // all until the coverage scan reached `backend.ts` (issue #122). An
-              // account appearing out of a federated sign-in is exactly the event
-              // an operator later needs to explain.
-              recordAuditFromContext(auditLogService, em, {
-                action: 'customer_account.register_social',
-                objectType: 'customer_account',
-                objectId: account.id,
-                stateBefore: null,
-                stateAfter: { email: account.email },
-              });
-              await em.flush();
-              return { id: account.id, organizationId: organization.id };
-            }),
+            cradle.commandBus.run(
+              makeRegisterSocialCommand(
+                { personalOrganizations: provision, buyerSelfService: buyerSelfServiceGrants.registerSocial },
+                { account, email: folded, salesChannelId },
+              ),
+            ),
           );
         },
       }))
@@ -679,20 +918,130 @@ export function registerModule(ctx: ModuleContext): void {
       .singleton(),
   );
 
-  // The module's only routes. They are the customer-group admin surface and
-  // nothing else — customer login, registration and self-service stay with
+  // Issue #3627 — the values the history on the customer page shows.
+  ctx.di.providePort<CustomerAccountValueChangeReadPort>(
+    'customerAccountValueChangeReadPort',
+    ctx
+      .asFunction(({ emFactory }: CustomerAccountsCradle) => new CustomerAccountValueChangeReadService(emFactory))
+      .singleton(),
+  );
+
+  // The customer-group admin surface. Customer login, registration and self-service stay with
   // `organizations` and `customers`, which own those screens.
   ctx.routes(async (app) => {
     await registerCustomerGroupAdminRoutes(app, {
       customerGroupService: () => ctx.cradle<CustomerAccountsCradle>().customerGroupService,
-      requireAdmin: (permission) => async (req, reply) =>
-        ctx.cradle<CustomerAccountsCradle>().requireAdmin(permission)(req, reply),
+      requireAdmin: deferRequireAdmin(() => ctx.cradle<CustomerAccountsCradle>().requireAdmin),
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // The communication-consent register
+  // (`specs/215-product-reviews/contracts/communication-consents.md`): consents to e-mails that need one.
+  // It lives in this module because this module cannot be switched off, so a customer can always withdraw,
+  // whether or not the module that sends the e-mail is on. That module declares its purpose in the registry
+  // and is asked for its presence at every read; nothing here names one.
+  // ---------------------------------------------------------------------------
+
+  ctx.di.providePort(
+    'communicationConsentPurposeRegistry',
+    ctx.asFunction(() => new CommunicationConsentPurposeRegistry((id) => effectiveState.isPresent(id))).singleton(),
+  );
+  ctx.di.register({
+    consentWithdrawalLinks: ctx
+      .asFunction(({ cursorSeal }: CustomerAccountsCradle) => createConsentWithdrawalLinks(cursorSeal))
+      .singleton(),
+  });
+  ctx.di.register({
+    communicationConsentSenders: ctx
+      .asFunction(
+        () =>
+          new CommunicationConsentSenders({
+            settings: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),
+            channels: lazyPort<SalesChannelResolutionPort>(ctx, 'salesChannelResolutionPort'),
+          }),
+      )
+      .singleton(),
+  });
+  // A contribution, so no presence probe: the registry asks for the contributor's presence at each write.
+  ctx.onBoot(() => {
+    lazyPort<SettingWriteValidatorRegistryPort>(ctx, 'settingWriteValidatorRegistry').register(createConsentSenderSettingValidator());
+  });
+  const messages = lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService');
+  ctx.di.providePort(
+    'communicationConsentPort',
+    ctx
+      .asFunction(
+        ({ emFactory, consentWithdrawalLinks, communicationConsentSenders }: CustomerAccountsCradle) =>
+          new CommunicationConsentService({
+            emFactory,
+            commandBus: () => ctx.cradle<CustomerAccountsCradle>().commandBus,
+            purposes: lazyPort<CommunicationConsentPurposeRegistry>(ctx, 'communicationConsentPurposeRegistry'),
+            senders: communicationConsentSenders,
+            links: consentWithdrawalLinks,
+            translate: (moduleId, key, language) => messages.translate(moduleId, key, language),
+          }),
+      )
+      .singleton(),
+  );
+  ctx.routes(async (app) => {
+    await registerCommunicationConsentRoutes(app, {
+      consents: () => ctx.cradle<CustomerAccountsCradle>().communicationConsentPort,
+      requireCustomer: (request) => ctx.cradle<CustomerAccountsCradle>().requireCustomer(request),
+    });
+  });
+
+  // The proof archive (issue #3020, `specs/215-product-reviews/contracts/consent-proofs.md`): what an
+  // anonymised account's consents become. Only the search below, the daily deletion and the re-encryption read
+  // it, so nothing can send an e-mail or withdraw a consent from it.
+  const proofExpiry = ctx.erasureGrant(EXPIRE_CONSENT_PROOF_ACTION);
+  ctx.di.register({
+    consentProofService: ctx
+      .asFunction(
+        ({ emFactory }: CustomerAccountsCradle) =>
+          new ConsentProofService({
+            emFactory,
+            commandBus: () => ctx.cradle<CustomerAccountsCradle>().commandBus,
+            codec: proofAddressCodec,
+            // `orders` depends on this module, so the edge is not binding; asked before the port is resolved.
+            orders: () => (effectiveState.isPresent('orders') ? lazyPort<OrderReadPort>(ctx, 'orderReadPort') : null),
+            namesOf: (proof, language) =>
+              ctx.cradle<CustomerAccountsCradle>().communicationConsentPort.namesOf(proof, language),
+            expiry: proofExpiry,
+          }),
+      )
+      .singleton(),
+  });
+  ctx.onBoot(() => {
+    lazyPort<SecretReencryptionRegistryPort>(ctx, 'secretReencryptionRegistry').register(
+      createConsentProofReencryptionStore({
+        emFactory: () => ctx.cradle<CustomerAccountsCradle>().emFactory(),
+        codec: proofAddressCodec,
+      }),
+    );
+  });
+  ctx.routes(async (app) => {
+    const proofs = () => ctx.cradle<CustomerAccountsCradle>().consentProofService;
+    await registerConsentProofAdminRoutes(app, {
+      proofs,
+      requireAdmin: deferRequireAdmin(() => ctx.cradle<CustomerAccountsCradle>().requireAdmin),
+    });
+    await startConsentProofExpiry({
+      processRunsWorkers: ctx.cradle<CustomerAccountsCradle>().processRunsWorkers,
+      moduleQueueRedis: ctx.cradle<CustomerAccountsCradle>().moduleQueueRedis,
+      proofs,
+      log: ctx.log,
+      attach: (worker) => ctx.worker(worker, { logger: app.log }),
+      onClose: (close) => {
+        app.addHook('onClose', close);
+      },
     });
   });
 
   /**
-   * What an audit row about an impersonated customer is called, and where the admin app shows it
-   * (feature 075, D-87 drain).
+   * What an audit row calls a customer — one who acted for themselves, or one an
+   * admin impersonated — and where the admin app shows it (feature 075, D-87
+   * drain; issue #741).
    *
    * `audit_logs` used to answer both by hand — one SQL statement naming this
    * module's table, and this module's admin route spelled into its own switch.
@@ -713,9 +1062,56 @@ export function registerModule(ctx: ModuleContext): void {
     registerCustomerAccountAuditReferences(
       lazyPort<AuditReferenceRegistryPort>(ctx, 'auditReferenceRegistry'),
       ctx.cradle<CustomerAccountsCradle>().emFactory,
-      lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
     );
   });
+
+  /**
+   * `membershipPort` (`specs/191-membership-join-requests/contracts/membership-port.md`):
+   * the membership move as one audited, hookable Command
+   * (`customer_account.organization.change`) in the modes `move`,
+   * `detach_to_personal` (191 WP-1, #1831) and `merge` (spec 192 T069). The
+   * operator's assign / unassign and the deprecated lifecycle moves run
+   * through it. No permission is checked here.
+   */
+  const membershipDeps = {
+    // Issue #1966 — the target, the source and the target's roles, and (#2147)
+    // whether the account is a personal target's recorded owner, all on the
+    // move's own transaction.
+    organizationFacts,
+    // Issue #1407 — `organizations`' rule on who may join a personal
+    // Organization, asked on the move's own transaction (#2188).
+    personalMembership: () => lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
+    recordMerge: () => ctx.cradle<{ recordMergeService: RecordMergeService }>().recordMergeService,
+    // D-178 — the detach's destination, provisioned on the move's transaction.
+    personalOrganizations: () => lazyPort<PersonalOrganizationProvisionApi>(ctx, 'personalOrganizationProvisionApi'),
+    toRecord: (account: Parameters<typeof toOneCustomerAccountRecord>[1]) =>
+      toOneCustomerAccountRecord(twoFactorEnrolments, account),
+    commandBus: () => ctx.cradle<CustomerAccountsCradle>().commandBus,
+  };
+  ctx.di.providePort<MembershipPort>(
+    'membershipPort',
+    ctx.asFunction(() => createMembershipPort(membershipDeps)).singleton(),
+  );
+
+  // `specs/192-organization-merge/` T070 — the loser's members move to the
+  // survivor in the `members` phase, one membership Command per account in the
+  // mode `merge`, with the role the host's role map names.
+  const membership = createMembershipPort(membershipDeps);
+  ctx.merge.participate(
+    'organization',
+    CUSTOMER_ACCOUNTS_MERGE_PARTICIPATION_KEY,
+    new CustomerAccountMergeParticipant({
+      emFactory: () => ctx.cradle<CustomerAccountsCradle>().emFactory(),
+      roles: organizationRoles,
+      changeOrganization: (input) => membership.changeOrganization(input),
+    }),
+  );
+
+  // `specs/193-admin-form-extensions/` WP-E3 (FR-041, FR-081, D-300.33) — every
+  // write of the `customer_account` field set the field-rule check can hold:
+  // the three hookable account writes and, rule-check-only, both
+  // self-registrations.
+  ctx.fieldSets([customerAccountFieldSetRegistration]);
 }
 
 /**
@@ -733,7 +1129,14 @@ export function registerModule(ctx: ModuleContext): void {
  * module became a package, so the registered set is the same list in the same
  * sequence.
  */
-export const entities = [CustomerAccount, CustomerGroup, PasswordResetToken];
+export const entities = [
+  CustomerAccount,
+  CustomerGroup,
+  PasswordResetToken,
+  CustomerCommunicationConsent,
+  CustomerCommunicationConsentProof,
+  CustomerAccountValueChange,
+];
 
 /**
  * The sales-channel membership bridge this module owns (feature 120, FR-015).
