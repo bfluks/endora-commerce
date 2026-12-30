@@ -355,18 +355,60 @@ export class TaskService {
   }
 
   /**
-   * The list's conditions for another reader of the same rows — the calendar
-   * (`specs/226-department-tasks/` research R9): the visibility pre-filter,
-   * every filter and the custom-field filter, over `tasks t`, exactly as the
-   * list composes them; `null` when nothing can match.
+   * The Tasks due from `from` to `to` (both included) under the list's
+   * conditions, and the list's count of each query of `counts` — all under
+   * one visibility scope, so an item and a count never disagree about who may
+   * see what. The calendar's one read (`specs/226-department-tasks/` research
+   * R9): ordered by day, those without a time first, then by time and number;
+   * at most `limit` of them, `more` saying there were others. A count whose
+   * query is `null` can hold nothing and is 0 without a statement.
+   *
+   * The range is compared with `due_on` as it is stored, so the index on it
+   * serves the read.
    */
-  async conditions(query: TaskBoardFilters, scope: TaskVisibilityScope): Promise<{ sql: string[]; params: unknown[] } | null> {
-    return this.#where(query, scope);
+  async dueBetween<K extends string>(
+    read: {
+      filters: TaskBoardFilters;
+      from: string;
+      to: string;
+      limit: number;
+      counts: Record<K, TaskBoardFilters | null>;
+    },
+    language: TranslationLanguage,
+  ): Promise<{ items: TaskSummary[]; more: boolean; counts: Record<K, number> }> {
+    const scope = await this.deps.visibility.scope();
+    const kinds = Object.keys(read.counts) as K[];
+    const [rows, ...counted] = await Promise.all([
+      this.#dueRows(read, scope),
+      ...kinds.map((kind) => {
+        const query = read.counts[kind];
+        return query === null ? Promise.resolve(0) : this.count(query, scope);
+      }),
+    ]);
+    const more = rows.length > read.limit;
+    const page = more ? rows.slice(0, read.limit) : rows;
+    return {
+      items: await this.#summaries(page, language, scope),
+      more,
+      counts: Object.fromEntries(kinds.map((kind, index) => [kind, counted[index] ?? 0])) as Record<K, number>,
+    };
   }
 
-  /** Rows the caller may see, shaped as the list shapes them — for a reader that composed {@link conditions}. */
-  async summaries(rows: readonly TaskRow[], language: TranslationLanguage, scope: TaskVisibilityScope): Promise<TaskSummary[]> {
-    return this.#summaries(rows, language, scope);
+  /** {@link dueBetween}'s rows: one more than the limit, to know whether there are more. */
+  async #dueRows(
+    read: { filters: TaskBoardFilters; from: string; to: string; limit: number },
+    scope: TaskVisibilityScope,
+  ): Promise<TaskRow[]> {
+    const condition = await this.#where(read.filters, scope);
+    if (condition === null) return [];
+    const where = [`t."due_on" >= ?::date`, `t."due_on" <= ?::date`, ...condition.sql];
+    return (await this.deps.emFactory().execute(
+      `select ${TASK_COLUMNS} from "tasks" t
+        where ${where.join(' and ')}
+        order by t."due_on" asc, t."due_at" asc nulls first, t."number" asc, t."id" asc
+        limit ?`,
+      [read.from, read.to, ...condition.params, read.limit + 1],
+    )) as TaskRow[];
   }
 
   /**

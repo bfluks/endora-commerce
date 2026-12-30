@@ -156,6 +156,12 @@ closing is refused with `422`.
 
   On *My tasks* `statusCategory` is implied and is not sent.
 
+  **The reader's filters and the counts.** A filter of the reader's that contradicts a count makes it `0`, and a `0`
+  is shown as text, not a link: a `statusCategory` without `open` (both counts), `noDueDate=false` (`undated`),
+  `overdue=false` (`overdueBefore`). Every other filter narrows the count and stays in its link, so the number and the
+  list behind the link agree: a `statusCategory` holding `open` and more is replaced by `open`, which is what both
+  keep; a `status` stays as it is; a `dueTo` of the reader's that is later than the day before `from` does not widen
+  the overdue count.
 - `items` and `offered.items` together are at most 500.
 - My tasks asks with `assignee=me&statusCategory=open&draft=false`, as its board does today.
 - `noDueDate=true` is a new filter of the list, *My tasks*, the board and the count.

@@ -552,10 +552,9 @@ export function registerModule(ctx: ModuleContext): void {
     // The calendar is the list again, by due day (`specs/226-department-tasks/`
     // research R9): the list's conditions and mapping, in `tasks.time_zone`.
     tasksCalendarService: ctx
-      .asFunction(({ emFactory, tasksTaskService }: TasksCradle) => {
+      .asFunction(({ tasksTaskService }: TasksCradle) => {
         const settings = lazyPort<SettingsReadPort>(ctx, 'settingsReadPort');
         return new TaskCalendarService({
-          emFactory,
           tasks: tasksTaskService,
           timeZone: () => settings.get('tasks.time_zone', null, TaskTimeZoneSchema.shape.timeZone),
         });

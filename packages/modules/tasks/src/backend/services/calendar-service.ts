@@ -1,36 +1,37 @@
-import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   addCalendarDays,
   TASK_CALENDAR_ITEMS_MAX,
   type TaskCalendar,
+  type TaskCalendarCounts,
   type TaskCalendarQuery,
   type TranslationLanguage,
 } from '@endora-commerce/contracts';
 import { calendarRangeAround, timeOfDayIn, todayIn } from '../domain/due-moment.js';
-import { TASK_COLUMNS, type TaskRow } from './task-access.js';
 import type { TaskBoardFilters, TaskService } from './task-service.js';
 
 /**
  * The calendar of *Tasks* and *My tasks* (`specs/226-department-tasks/`
  * User Story 4, research R9, `contracts/admin-api.md` §4).
  *
- * It reads through the list's own conditions (`TaskService.conditions`: the
- * visibility pre-filter first, then every filter and the custom-field filter),
- * so a Task the list hides is hidden here, and a Task's day is `tasks.due_on`,
- * the column the due filters use (SC-005). Rows are shaped by the list's own
- * mapping (`TaskService.summaries`). The two counts are the list's count of
- * exactly the query each one's link opens.
+ * It is one read of the list (`TaskService.dueBetween`): the visibility
+ * pre-filter first, then every filter and the custom-field filter, so a Task
+ * the list hides is hidden here, and a Task's day is `tasks.due_on`, the
+ * column the due filters use (SC-005). The two counts are the list's count of
+ * exactly the query each one's link opens, under the same visibility scope.
  *
  * The statements are fixed: the items, the facts of their page, two counts —
  * none per Task.
  */
 
 export interface TaskCalendarServiceDeps {
-  emFactory: () => EntityManager;
-  tasks: Pick<TaskService, 'visibilityScope' | 'conditions' | 'summaries' | 'count'>;
+  tasks: Pick<TaskService, 'dueBetween'>;
   /** `tasks.time_zone` — the zone the days and due times are in (FR-036). */
   timeZone: () => Promise<string>;
-  /** The server's clock; a test may stop it. */
+  /**
+   * The server's clock, for the day it is — which week or month a read without
+   * a range answers; a test stops it. Whether a Task is overdue is the
+   * database's clock, as on the list.
+   */
   now?: () => Date;
 }
 
@@ -44,20 +45,30 @@ function filtersOf(query: TaskCalendarQuery): TaskBoardFilters {
  * The query each count's link opens (`contracts/admin-api.md` §4): the
  * reader's filters, open Tasks only, and — for the overdue count — overdue up
  * to the day before the range, or the reader's own `dueTo` when it is earlier.
+ *
+ * A filter of the reader's that contradicts a count makes it `null` — nothing
+ * can be in it, and the link is not offered: a status category without
+ * *open*, `noDueDate=false` for the undated count, `overdue=false` for the
+ * overdue one. Any other filter narrows the count, and its link carries it.
  */
 export function calendarCountQueries(
   filters: TaskBoardFilters,
   from: string,
-): { undated: TaskBoardFilters; overdueBefore: TaskBoardFilters } {
+): Record<keyof TaskCalendarCounts, TaskBoardFilters | null> {
+  const categories = filters.statusCategory ?? [];
+  if (categories.length > 0 && !categories.includes('open')) return { undated: null, overdueBefore: null };
   const dayBefore = addCalendarDays(from, -1);
   const open = { ...filters, statusCategory: ['open' as const] };
   return {
-    undated: { ...open, noDueDate: true },
-    overdueBefore: {
-      ...open,
-      overdue: true,
-      dueTo: filters.dueTo !== undefined && filters.dueTo < dayBefore ? filters.dueTo : dayBefore,
-    },
+    undated: filters.noDueDate === false ? null : { ...open, noDueDate: true },
+    overdueBefore:
+      filters.overdue === false
+        ? null
+        : {
+            ...open,
+            overdue: true,
+            dueTo: filters.dueTo !== undefined && filters.dueTo < dayBefore ? filters.dueTo : dayBefore,
+          },
   };
 }
 
@@ -78,51 +89,21 @@ export class TaskCalendarService {
       (filters.status?.length ?? 0) === 0 && (filters.statusCategory?.length ?? 0) === 0
         ? { ...filters, statusCategory: ['open'] }
         : filters;
-    const scope = await this.deps.tasks.visibilityScope();
-    const countQueries = calendarCountQueries(filters, from);
-    const [rows, undated, overdueBefore] = await Promise.all([
-      this.#rows(shown, scope, from, to),
-      this.deps.tasks.count(countQueries.undated, scope),
-      this.deps.tasks.count(countQueries.overdueBefore, scope),
-    ]);
-    const truncated = rows.length > TASK_CALENDAR_ITEMS_MAX;
-    const page = truncated ? rows.slice(0, TASK_CALENDAR_ITEMS_MAX) : rows;
-    const summaries = await this.deps.tasks.summaries(page, language, scope);
+    const read = await this.deps.tasks.dueBetween(
+      { filters: shown, from, to, limit: TASK_CALENDAR_ITEMS_MAX, counts: calendarCountQueries(filters, from) },
+      language,
+    );
     return {
       timeZone,
       today,
       from,
       to,
-      items: summaries.map((summary) => ({
+      items: read.items.map((summary) => ({
         ...summary,
         dueTime: summary.dueAt === null ? null : timeOfDayIn(new Date(summary.dueAt), timeZone),
       })),
-      truncated,
-      counts: { undated, overdueBefore },
+      truncated: read.more,
+      counts: read.counts,
     };
-  }
-
-  /**
-   * The Tasks due within the range under the list's conditions, by day, those
-   * without a time first, then by time and number; one more than the limit, to
-   * know whether there are more. The range is compared with the column as it
-   * is stored, so the index on `due_on` serves it.
-   */
-  async #rows(
-    filters: TaskBoardFilters,
-    scope: Awaited<ReturnType<TaskService['visibilityScope']>>,
-    from: string,
-    to: string,
-  ): Promise<TaskRow[]> {
-    const condition = await this.deps.tasks.conditions(filters, scope);
-    if (condition === null) return [];
-    const where = [`t."due_on" >= ?::date`, `t."due_on" <= ?::date`, ...condition.sql];
-    return (await this.deps.emFactory().execute(
-      `select ${TASK_COLUMNS} from "tasks" t
-        where ${where.join(' and ')}
-        order by t."due_on" asc, t."due_at" asc nulls first, t."number" asc, t."id" asc
-        limit ?`,
-      [from, to, ...condition.params, TASK_CALENDAR_ITEMS_MAX + 1],
-    )) as TaskRow[];
   }
 }
