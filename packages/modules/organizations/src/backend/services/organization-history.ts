@@ -21,6 +21,19 @@ import { ORGANIZATION_VALUE_FIELDS } from './organization-value-store.js';
 /** The permission `custom_fields` gates its definitions and values with. */
 const CUSTOM_FIELDS_READ_PERMISSION = 'custom_fields:read';
 
+/**
+ * `specs/228-bulk-owner-reassignment/` (FR-029, R-12) — the sales representative actions whose
+ * people the history names. Their entries hold administrator ids only; {@link salesRepState} reads
+ * them into the two keys below, which no other entry carries, and the names are resolved per reader.
+ */
+const SALES_REP_ACTIONS: ReadonlySet<string> = new Set([
+  'organization.sales_rep_assign',
+  'organization.sales_rep_unassign',
+  'organization.sales_rep_replace',
+]);
+const SALES_REP_IDS = 'salesRepAdminUserIds';
+const SALES_REP_OPERATION = 'salesRepOperationId';
+
 /** The codes and names of an entry's own state the history serves. */
 const SERVED_KEYS: ReadonlySet<string> = new Set([
   'status',
@@ -28,7 +41,31 @@ const SERVED_KEYS: ReadonlySet<string> = new Set([
   'creditInheritanceMode',
   'changedFields',
   'changedCustomFields',
+  SALES_REP_IDS,
+  SALES_REP_OPERATION,
 ]);
+
+const asObject = (state: unknown): Record<string, unknown> | null =>
+  state !== null && typeof state === 'object' && !Array.isArray(state) ? (state as Record<string, unknown>) : null;
+const ids = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []);
+
+/**
+ * One state of an audited entry as the history reads it. A sales representative action keeps the
+ * people it names (`adminUserId` of an assignment or a removal, `adminUserIds` of a replacement) and
+ * a replacement's operation id, and nothing else; every other entry loses the two keys if it
+ * happened to carry them.
+ */
+export function salesRepState(action: string, state: unknown): unknown {
+  const record = asObject(state);
+  if (record === null) return state;
+  if (!SALES_REP_ACTIONS.has(action)) {
+    const { [SALES_REP_IDS]: _ids, [SALES_REP_OPERATION]: _operation, ...rest } = record;
+    return rest;
+  }
+  const people = typeof record['adminUserId'] === 'string' ? [record['adminUserId']] : ids(record['adminUserIds']);
+  const operationId = typeof record['operationId'] === 'string' ? record['operationId'] : null;
+  return { [SALES_REP_IDS]: people, ...(operationId === null ? {} : { [SALES_REP_OPERATION]: operationId }) };
+}
 
 /** The fields whose values an entry may hold and the history only names. */
 const NAMED_FIELDS = [
@@ -91,7 +128,19 @@ export async function readOrganizationHistory(
   organizationId: string,
   query: RecordHistoryQuery,
 ): Promise<RecordHistoryPage> {
-  return readRecordHistory(deps, {
+  const auditLog: Pick<AuditPort, 'query'> = {
+    query: async (query) =>
+      // A copy of each entry, never the entry: it may be a managed row of the audit log.
+      (await deps.auditLog.query(query)).map(
+        (entry) =>
+          ({
+            ...entry,
+            stateBefore: salesRepState(entry.action, entry.stateBefore ?? null),
+            stateAfter: salesRepState(entry.action, entry.stateAfter ?? null),
+          }) as unknown as typeof entry,
+      ),
+  };
+  return readRecordHistory({ ...deps, auditLog }, {
     objectType: 'organization',
     objectId: organizationId,
     query,
@@ -109,10 +158,37 @@ export async function readOrganizationHistory(
     },
     serve: async (entries: readonly RecordHistoryStates[]) => {
       const mayReadCustomFields = await deps.mayReadCustomFields();
+      const named = await salesRepNames(deps.adminUsers, entries);
       return entries.map((entry) => ({
-        before: mayReadCustomFields ? entry.before : withoutCustomFields(entry.before),
-        after: mayReadCustomFields ? entry.after : withoutCustomFields(entry.after),
+        before: named(mayReadCustomFields ? entry.before : withoutCustomFields(entry.before)),
+        after: named(mayReadCustomFields ? entry.after : withoutCustomFields(entry.after)),
       }));
     },
   });
+}
+
+/**
+ * The people of the sales representative entries of one page, by name, resolved now: `salesReps`
+ * in place of the ids, `operationId` in place of the replacement's. A removed or unknown person is
+ * named `null`, and is still an id.
+ */
+async function salesRepNames(
+  adminUsers: Pick<AdminUserReadPort, 'findByIds'>,
+  entries: readonly RecordHistoryStates[],
+): Promise<(state: unknown) => unknown> {
+  const wanted = [...new Set(entries.flatMap((entry) => [entry.before, entry.after]).flatMap((state) => ids(asObject(state)?.[SALES_REP_IDS])))];
+  const people = wanted.length > 0 ? await adminUsers.findByIds(wanted) : [];
+  const names = new Map(
+    people.filter((person) => person.deletedAt === null).map((person) => [person.id, `${person.firstName} ${person.lastName}`.trim()]),
+  );
+  return (state) => {
+    const record = asObject(state);
+    if (record === null || !(SALES_REP_IDS in record)) return state;
+    const { [SALES_REP_IDS]: held, [SALES_REP_OPERATION]: operationId, ...rest } = record;
+    return {
+      ...rest,
+      salesReps: ids(held).map((adminUserId) => ({ adminUserId, name: names.get(adminUserId) ?? null })),
+      ...(typeof operationId === 'string' ? { operationId } : {}),
+    };
+  };
 }

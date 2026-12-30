@@ -291,6 +291,10 @@ describe('Organization merge — the organizations host', () => {
   });
 
   describe('a merge run by the platform runner through the host’s own phases', () => {
+    // Ids that sort against the places they are given.
+    const REP_KEPT = 'f2280000-0000-4000-8000-000000000003';
+    const REP_LATE = '12280000-0000-4000-8000-000000000001';
+    const REP_EARLY = '22280000-0000-4000-8000-000000000002';
     let survivor: { id: string; taxId: string | null };
     let loser: { id: string; taxId: string | null };
     let child: { id: string };
@@ -325,6 +329,18 @@ describe('Organization merge — the organizations host', () => {
         `insert into "organization_sales_rep_assignments" ("id","organization_id","admin_user_id","created_at") values (?, ?, ?, now())`,
         [randomUUID(), loser.id, TEST_ADMIN_ID],
       );
+      // `specs/228-bulk-owner-reassignment/` T052 — places in the order: the survivor's own one is
+      // the latest of the three, and the loser's two are ordered against their ids.
+      for (const [organizationId, adminUserId, orderedAt] of [
+        [survivor.id, REP_KEPT, '2026-03-01T00:00:00Z'],
+        [loser.id, REP_LATE, '2026-02-01T00:00:00Z'],
+        [loser.id, REP_EARLY, '2026-01-01T00:00:00Z'],
+      ] as const) {
+        await sql(
+          `insert into "organization_sales_rep_assignments" ("id","organization_id","admin_user_id","created_at","ordered_at") values (?, ?, ?, now(), ?)`,
+          [randomUUID(), organizationId, adminUserId, orderedAt],
+        );
+      }
       await sql(`delete from "sales_channel_organizations" where "organization_id" in (?, ?)`, [survivor.id, loser.id]);
       await sql(`insert into "sales_channel_organizations" ("sales_channel_id","organization_id") values (?, ?)`, [channelId, loser.id]);
       h.eventBus.on('organization.merged.v1' as never, (payload: unknown) => {
@@ -415,6 +431,15 @@ describe('Organization merge — the organizations host', () => {
         [survivor.id, channelId],
       );
       expect(channels).toHaveLength(1);
+    });
+
+    it('puts the loser’s representatives after the survivor’s, in the loser’s own order (228 T052, R-9)', async () => {
+      const order = await sql<Array<{ admin_user_id: string }>>(
+        `select "admin_user_id" from "organization_sales_rep_assignments"
+          where "organization_id" = ? and "admin_user_id" in (?, ?, ?) order by "ordered_at", "admin_user_id"`,
+        [survivor.id, REP_KEPT, REP_LATE, REP_EARLY],
+      );
+      expect(order.map((row) => row.admin_user_id)).toEqual([REP_KEPT, REP_EARLY, REP_LATE]);
     });
 
     it('takes the schedule of an unanswered lookup over with the tax ID and its outcome (#1878)', async () => {

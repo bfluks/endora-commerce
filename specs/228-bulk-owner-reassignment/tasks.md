@@ -213,25 +213,25 @@ FR-011, FR-012, FR-013, FR-029, FR-033.
 
 ### Phase B: endpoints and history
 
-- [ ] T046 [US4] Failing `BT/contract/organizations/sales-reps-bulk.contract.test.ts`: `403` for a narrowed actor, also
+- [x] T046 [US4] Failing `BT/contract/organizations/sales-reps-bulk.contract.test.ts`: `403` for a narrowed actor, also
   for `holders`; ticked A and D are replaced and others stay; none of the ticked is `no_longer_held`; nobody gets B; an
   inactive, a removed and an unknown B are `422 ORGANIZATION_SALES_REP_NOT_ELIGIBLE` and nothing is written; an unknown,
   a deleted and a merged-away organisation are equally `not_available`; the holders' counts cover visible records only.
-- [ ] T047 [US4] The two routes in `ORG/src/backend/routes.sales-reps.ts` and
+- [x] T047 [US4] The two routes in `ORG/src/backend/routes.sales-reps.ts` and
   `ORG/src/backend/services/sales-rep-bulk-service.ts`. The new code `ORGANIZATION_SALES_REP_NOT_ELIGIBLE` in
   `CON/errors.ts`, in `errorCodes` of `ORG/src/manifest.ts` and in both bundles (`check:error-translations`).
-- [ ] T048 [US5] Failing case first in `sales-rep-replace.test.ts`: one entry per person. Then the digest entries.
-- [ ] T049 [US4] Failing case in `BT/contract/organizations/organization-history.contract.test.ts`: replacement,
+- [x] T048 [US5] Failing case first in `sales-rep-replace.test.ts`: one entry per person. Then the digest entries.
+- [x] T049 [US4] Failing case in `BT/contract/organizations/organization-history.contract.test.ts`: replacement,
   assignment and removal show the people by name; other keys of an entry are still not served.
-- [ ] T050 [US4] Serve the ids of these three actions in `ORG/src/backend/services/organization-history.ts`, resolve the
+- [x] T050 [US4] Serve the ids of these three actions in `ORG/src/backend/services/organization-history.ts`, resolve the
   names, add the action to `ORG/src/admin/lib/organization-history-labels.ts`.
-- [ ] T051 [P] Audit keys, sentinel test and `ORG/src/backend/forms/organization-writer-completeness.test.ts`.
-- [ ] T052 [P] Failing case in `BT/integration/organizations/organization-merge.test.ts`: the loser's representatives go
+- [x] T051 [P] Audit keys, sentinel test and `ORG/src/backend/forms/organization-writer-completeness.test.ts`.
+- [x] T052 [P] Failing case in `BT/integration/organizations/organization-merge.test.ts`: the loser's representatives go
   last, by `ordered_at`.
-- [ ] T053 [P] `GET …/organizations/:organizationId/sales-reps` answers in the order of `orderedAt`, then administrator
+- [x] T053 [P] `GET …/organizations/:organizationId/sales-reps` answers in the order of `orderedAt`, then administrator
   id, which the tab `OrganizationSalesRepsTab.tsx` shows as it is; "Assigned at" keeps the true date. Failing case first
   in the contract test of the route.
-- [ ] T054 Close (contracts, organizations, crm).
+- [x] T054 Close (contracts, organizations, crm).
 
 **Verification**: permissions, answers and history, contract layer. FR-002, FR-004, FR-005, FR-008, FR-028, FR-029.
 

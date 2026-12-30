@@ -6001,6 +6001,24 @@
         }
       }
     },
+    "/api/v1/admin/organizations/bulk/sales-reps/holders": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/organizations/bulk/sales-reps/replace": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/organizations/custom-field-filters": {
       "get": {
         "responses": {

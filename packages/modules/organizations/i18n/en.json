@@ -381,6 +381,7 @@
   "history.empty": "Nothing has been recorded yet.",
   "history.end": "This is the whole history of the organization.",
   "history.truncated": "Earlier changes exist but are not shown here.",
+  "history.bulkChange": "Part of a bulk change",
   "history.value.shortened": "{value}… (shortened)",
   "history.value.person": "Private person",
   "history.value.company": "Company",
@@ -388,6 +389,8 @@
   "history.value.unnamedWarehouse": "a warehouse whose name cannot be shown",
   "history.value.creditInheritanceMode.shared_pool": "Shares the parent's limit",
   "history.value.creditInheritanceMode.independent_default": "Own limit",
+  "history.value.salesRepsReplaced": "{from} replaced by {to}",
+  "history.value.removedPerson": "a removed user",
   "history.action.other": "Other change",
   "history.action.redacted": "Personal data erased from the history",
   "history.action.mergeReassign": "Records moved in a merge",
@@ -414,6 +417,7 @@
   "history.field.currency": "Currency",
   "history.field.changedFields": "Changed, value not kept",
   "history.field.changedCustomFields": "Custom fields changed, value not kept",
+  "history.field.salesReps": "Sales representatives",
   "auditLog.organization.admin_patch": "Organization edited",
   "auditLog.organization.allow_list_patch": "Payment, delivery or warehouse restrictions changed",
   "auditLog.organization.allow_lists_replace": "Payment, delivery and warehouse restrictions changed",
@@ -437,6 +441,7 @@
   "auditLog.organization.rejected": "Organization rejected",
   "auditLog.organization.sales_channels.set": "Sales channels changed",
   "auditLog.organization.sales_rep_assign": "Sales representative assigned",
+  "auditLog.organization.sales_rep_replace": "Sales representative replaced",
   "auditLog.organization.sales_rep_unassign": "Sales representative removed",
   "auditLog.organization.set_credit_mode": "Credit inheritance changed",
   "auditLog.organization.set_custom_field_values": "Custom fields changed",
@@ -869,5 +874,9 @@
   "forms.section.fulfilment": "Fulfilment strategy",
   "forms.section.identity": "Identity",
   "forms.section.notifications": "Contact & notifications",
-  "forms.section.parent": "Parent"
+  "forms.section.parent": "Parent",
+  "notifications.bulk_sales_reps_replaced.recipient.title": "You became a sales representative of organizations",
+  "notifications.bulk_sales_reps_replaced.recipient.body": "Organizations: {organizations}",
+  "notifications.bulk_sales_reps_replaced.replaced.title": "You were replaced as a sales representative",
+  "notifications.bulk_sales_reps_replaced.replaced.body": "Organizations: {organizations}, now represented by {recipient}"
 }

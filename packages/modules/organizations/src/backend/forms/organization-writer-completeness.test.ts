@@ -399,6 +399,7 @@ const NOT_A_WRITE: Readonly<Record<string, string>> = {
   'organization.allow_list_patch': 'The product and category allow-list rows, not a field of the set.',
   'organization.sales_rep_assign': 'A sales-representative assignment row, another entity.',
   'organization.sales_rep_unassign': 'A sales-representative assignment row, another entity.',
+  'organization.sales_rep_replace': 'Sales-representative assignment rows, another entity (spec 228).',
   'organization.tax_id_scope.set': 'The platform’s tax-ID scope policy row, not an Organization.',
   'organization.merge.cancel': 'The merge record’s state; nothing on either Organization changes (192 FR-011).',
   // `specs/191-membership-join-requests/` — a join request is its own record; the approval's move

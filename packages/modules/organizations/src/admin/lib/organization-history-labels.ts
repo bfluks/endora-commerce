@@ -30,6 +30,7 @@ const OWN_ACTIONS = [
   'organization.rejected',
   'organization.sales_channels.set',
   'organization.sales_rep_assign',
+  'organization.sales_rep_replace',
   'organization.sales_rep_unassign',
   'organization.set_credit_mode',
   'organization.set_custom_field_values',
@@ -89,10 +90,15 @@ const HISTORY_FIELDS: ReadonlySet<string> = new Set([
   'isPersonal',
   'changedFields',
   'changedCustomFields',
+  // `specs/228-bulk-owner-reassignment/` — the people of a sales representative entry, by name.
+  'salesReps',
   // The two fields of `cart.approval_limit_set`.
   'amount',
   'currency',
 ]);
+
+/** The words of a sales representative entry (`specs/228-bulk-owner-reassignment/` FR-029). */
+export const SALES_REP_HISTORY_KEYS = ['history.value.salesRepsReplaced', 'history.value.removedPerson', 'history.bulkChange'] as const;
 
 /** The translation key of a field's label, or `null` for one the history does not show. */
 export function historyFieldKey(field: string): string | null {
@@ -101,5 +107,12 @@ export function historyFieldKey(field: string): string | null {
 
 /** Every key the history can ask the module's bundle for; the bundle test holds EN and PL to it. */
 export function historyLabelKeys(): string[] {
-  return [...new Set([...ACTION_KEYS.values(), OTHER_ACTION_KEY, ...[...HISTORY_FIELDS].map((field) => `history.field.${field}`)])];
+  return [
+    ...new Set([
+      ...ACTION_KEYS.values(),
+      OTHER_ACTION_KEY,
+      ...[...HISTORY_FIELDS].map((field) => `history.field.${field}`),
+      ...SALES_REP_HISTORY_KEYS,
+    ]),
+  ];
 }

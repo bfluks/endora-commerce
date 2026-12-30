@@ -381,6 +381,7 @@
   "history.empty": "Nic jeszcze nie odnotowano.",
   "history.end": "To cała historia organizacji.",
   "history.truncated": "Istnieją wcześniejsze zmiany, których tu nie pokazano.",
+  "history.bulkChange": "Część zmiany zbiorczej",
   "history.value.shortened": "{value}… (skrócone)",
   "history.value.person": "Osoba prywatna",
   "history.value.company": "Firma",
@@ -388,6 +389,8 @@
   "history.value.unnamedWarehouse": "magazyn, którego nazwy nie można pokazać",
   "history.value.creditInheritanceMode.shared_pool": "Wspólny limit z organizacją nadrzędną",
   "history.value.creditInheritanceMode.independent_default": "Własny limit",
+  "history.value.salesRepsReplaced": "{from} – zastąpiono przez: {to}",
+  "history.value.removedPerson": "usunięty użytkownik",
   "history.action.other": "Inna zmiana",
   "history.action.redacted": "Usunięto dane osobowe z historii",
   "history.action.mergeReassign": "Przeniesiono rekordy przy scaleniu",
@@ -414,6 +417,7 @@
   "history.field.currency": "Waluta",
   "history.field.changedFields": "Zmienione, bez zapisanej wartości",
   "history.field.changedCustomFields": "Zmienione pola niestandardowe, bez zapisanej wartości",
+  "history.field.salesReps": "Przedstawiciele handlowi",
   "auditLog.organization.admin_patch": "Zmieniono dane organizacji",
   "auditLog.organization.allow_list_patch": "Zmieniono ograniczenia płatności, dostawy lub magazynów",
   "auditLog.organization.allow_lists_replace": "Zmieniono ograniczenia płatności, dostawy i magazynów",
@@ -437,6 +441,7 @@
   "auditLog.organization.rejected": "Odrzucono organizację",
   "auditLog.organization.sales_channels.set": "Zmieniono kanały sprzedaży",
   "auditLog.organization.sales_rep_assign": "Przypisano przedstawiciela handlowego",
+  "auditLog.organization.sales_rep_replace": "Zastąpiono przedstawiciela handlowego",
   "auditLog.organization.sales_rep_unassign": "Odłączono przedstawiciela handlowego",
   "auditLog.organization.set_credit_mode": "Zmieniono dziedziczenie limitu kredytowego",
   "auditLog.organization.set_custom_field_values": "Zmieniono pola niestandardowe",
@@ -869,5 +874,9 @@
   "forms.section.fulfilment": "Strategia realizacji",
   "forms.section.identity": "Tożsamość",
   "forms.section.notifications": "Kontakt i powiadomienia",
-  "forms.section.parent": "Nadrzędna"
+  "forms.section.parent": "Nadrzędna",
+  "notifications.bulk_sales_reps_replaced.recipient.title": "Zostałeś przedstawicielem handlowym organizacji",
+  "notifications.bulk_sales_reps_replaced.recipient.body": "Organizacje: {organizations}",
+  "notifications.bulk_sales_reps_replaced.replaced.title": "Zastąpiono Cię jako przedstawiciela handlowego",
+  "notifications.bulk_sales_reps_replaced.replaced.body": "Organizacje: {organizations}, teraz ich przedstawicielem jest {recipient}"
 }

@@ -428,7 +428,9 @@ export async function assignCrmSalesRep(
   adminUserId: string,
   assignedAt: Date = new Date(),
 ): Promise<void> {
-  em.create(OrganizationSalesRepAssignment, { organizationId, adminUserId, createdAt: assignedAt });
+  // An assignment made at `assignedAt` takes its place in the order then, as the writers do
+  // (`specs/228-bulk-owner-reassignment/` R-9).
+  em.create(OrganizationSalesRepAssignment, { organizationId, adminUserId, createdAt: assignedAt, orderedAt: assignedAt });
   await em.flush();
 }
 

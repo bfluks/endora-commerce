@@ -78,6 +78,10 @@ export const ORGANIZATION_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'salesChannelIds',
   'approvedByAdminUserId',
   'adminUserId',
+  // `specs/228-bulk-owner-reassignment/` data-model §6 — `organization.sales_rep_replace`: the people
+  // replaced and the one who took over, and the operation id the whole action shares.
+  'adminUserIds',
+  'operationId',
   'customerAccountId',
   'organizationRoleId',
   'invitationId',

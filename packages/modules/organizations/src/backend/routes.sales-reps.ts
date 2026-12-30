@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import {
   ERROR_CODES,
   assignSalesRepRequestSchema,
+  recordSelectionHoldersRequestSchema,
+  recordSelectionReplaceRequestSchema,
   type AdminUserReadPort,
 } from '@endora-commerce/contracts';
 import type { EntityManager } from '@mikro-orm/postgresql';
@@ -9,7 +11,8 @@ import { HttpError } from '@endora-commerce/platform/http';
 import { getTenantContext } from '@endora-commerce/platform/tenancy';
 import type { CommandBus } from '@endora-commerce/platform/commands';
 import { makeAssignSalesRepCommand, makeUnassignSalesRepCommand } from './commands/sales-rep-assignment.commands.js';
-import { organizationInReach } from './organization-reach.js';
+import { adminActorOf, organizationInReach } from './organization-reach.js';
+import type { SalesRepBulkService } from './services/sales-rep-bulk-service.js';
 import type { SalesRepAssignmentPort } from './services/sales-rep-assignment-service.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 
@@ -57,6 +60,8 @@ export interface SalesRepRoutesDeps {
    * R-16.7) — the factories `organizationCommandPort` runs too.
    */
   commandBus: Pick<CommandBus, 'run'>;
+  /** `specs/228-bulk-owner-reassignment/` — the selection action on the organisation list. */
+  bulk: Pick<SalesRepBulkService, 'replace' | 'holders'>;
 }
 
 /**
@@ -99,7 +104,7 @@ export async function registerOrganizationsSalesRepRoutes(
   app: FastifyInstance,
   deps: SalesRepRoutesDeps,
 ): Promise<void> {
-  const { emFactory, requireAdmin, salesRepAssignment, adminUsers, commandBus } = deps;
+  const { emFactory, requireAdmin, salesRepAssignment, adminUsers, commandBus, bulk } = deps;
   const guard = requireAdmin('organizations:assign-sales-rep');
   /**
    * Issue #856 — the reach every `/admin/organizations/:id` route answers by
@@ -114,6 +119,34 @@ export async function registerOrganizationsSalesRepRoutes(
     salesRepScope: salesRepAssignment,
     param: 'organizationId',
   });
+
+  // `specs/228-bulk-owner-reassignment/` (FR-028, R-17) — the selection action. It needs exactly what
+  // a single change needs: the permission and an actor whose reach is not limited (D-260), on both
+  // routes, because the holders' answer names who represents what. Static paths, registered before
+  // the `/:organizationId` ones.
+  // POST /api/v1/admin/organizations/bulk/sales-reps/replace
+  app.post(
+    '/api/v1/admin/organizations/bulk/sales-reps/replace',
+    { preHandler: guard, schema: { body: recordSelectionReplaceRequestSchema } },
+    async (request) => {
+      requireUnscopedActor();
+      const actor = adminActorOf(request);
+      if (actor === null) throw new HttpError(403, ERROR_CODES.FORBIDDEN, 'Only an administrator can change sales-representative assignments.');
+      const body = recordSelectionReplaceRequestSchema.parse(request.body);
+      return { data: await bulk.replace(actor.adminUserId, body) };
+    },
+  );
+
+  // POST /api/v1/admin/organizations/bulk/sales-reps/holders
+  app.post(
+    '/api/v1/admin/organizations/bulk/sales-reps/holders',
+    { preHandler: guard, schema: { body: recordSelectionHoldersRequestSchema } },
+    async (request) => {
+      requireUnscopedActor();
+      const body = recordSelectionHoldersRequestSchema.parse(request.body);
+      return { data: await bulk.holders(body.ids) };
+    },
+  );
 
   // GET /api/v1/admin/organizations/:organizationId/sales-reps
   app.get<{ Params: { organizationId: string } }>(

@@ -640,7 +640,10 @@ chosen from the sales representatives assigned to the opportunity's
 organization:
 
 1. the person creating the opportunity, if they are one of them;
-2. otherwise the one who has been assigned to the organization the longest;
+2. otherwise the one first in the organization's order of representatives —
+   the one assigned the longest, unless representatives were replaced on the
+   organization list, where the new representative takes the place of the
+   person replaced;
 3. otherwise nobody — the opportunity is created unassigned.
 
 A sales representative who has been deactivated is passed over. A request that
@@ -1710,8 +1713,8 @@ An opportunity created this way:
 - belongs to the document's organization and, for an order, to the order's
   sales channel;
 - starts in the workflow's start status;
-- is assigned by the default rule — the organization's longest-standing active
-  sales representative, who is notified — or to nobody when the organization
+- is assigned by the default rule — the active sales representative first in
+  the organization's order, who is notified — or to nobody when the organization
   has none;
 - is titled with the document's number and the organization's name;
 - is linked to the document, and its value is **computed** from it (see *Quote

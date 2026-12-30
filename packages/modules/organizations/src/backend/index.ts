@@ -216,6 +216,7 @@ import { GUS_REQUEST_TIMEOUT_MS, GUS_TOTAL_TIMEOUT_MS } from './registry-lookup/
 import { organizationsModule, type OrganizationsModuleOptions } from './plugin.js';
 import { organizationBuyerSelfServiceGrants } from './buyer-self-service-grants.js';
 import { registerOrganizationsSalesRepRoutes } from './routes.sales-reps.js';
+import { SalesRepBulkService } from './services/sales-rep-bulk-service.js';
 import { registerRegistryLookupRoutes } from './routes.registry-lookup.js';
 import { registerAdminRegistryLookupRoutes } from './routes.admin-registry-lookup.js';
 import { registrationOptionsRevalidation } from './registry-lookup/registration-options-revalidation.js';
@@ -1844,6 +1845,14 @@ export function registerModule(ctx: ModuleContext): void {
       ),
       adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
       commandBus: cradle().commandBus,
+      bulk: new SalesRepBulkService({
+        emFactory: cradle().emFactory,
+        commandBus: cradle().commandBus,
+        adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
+        bell: () => lazyPort<AdminNotificationRecordPort>(ctx, 'adminNotificationRecordPort'),
+        isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+        log: ctx.log,
+      }),
     });
   });
 

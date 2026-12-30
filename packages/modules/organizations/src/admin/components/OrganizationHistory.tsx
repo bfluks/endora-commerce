@@ -17,6 +17,15 @@ interface KnownWarehouses {
 }
 const LOADING_WAREHOUSES: KnownWarehouses = { names: new Map(), missing: 'loading' };
 
+/** A person a sales representative entry names; `name` is `null` for a removed one. */
+interface NamedPerson {
+  readonly name: string | null;
+}
+const peopleOf = (raw: unknown): NamedPerson[] =>
+  Array.isArray(raw) ? raw.filter((person): person is NamedPerson => person !== null && typeof person === 'object' && 'name' in person) : [];
+const isBulk = (state: unknown): boolean =>
+  state !== null && typeof state === 'object' && typeof (state as { operationId?: unknown }).operationId === 'string';
+
 /** A field this module's bundle has words for. */
 const shows = (field: string): boolean => historyFieldKey(field) !== null;
 
@@ -79,7 +88,13 @@ export function OrganizationHistory({ organizationId, isPersonal, reloadKey, chr
     return own(warehouses.missing === 'gone' ? 'history.value.formerWarehouse' : 'history.value.unnamedWarehouse');
   };
 
+  const names = (raw: unknown): string =>
+    peopleOf(raw)
+      .map((person) => person.name ?? own('history.value.removedPerson'))
+      .join(', ') || NO_VALUE;
+
   const renderValue = (field: string, raw: unknown): string => {
+    if (field === 'salesReps') return names(raw);
     if (isShortenedHistoryValue(raw)) return own('history.value.shortened', { value: renderValue(field, raw.value) });
     if (raw === null || raw === undefined || raw === '' || (Array.isArray(raw) && raw.length === 0)) {
       return field === 'fulfilmentStrategy' ? t('fulfilment.inherit') : NO_VALUE;
@@ -115,7 +130,17 @@ export function OrganizationHistory({ organizationId, isPersonal, reloadKey, chr
       changes={rowsOf}
       fieldLabel={fieldLabel}
       renderValue={renderValue}
-      renderChange={(change) => (isNamesOnlyHistoryField(change.field) ? renderValue(change.field, change.after) : undefined)}
+      renderChange={(change) => {
+        // `specs/228-bulk-owner-reassignment/` FR-029 — who was replaced by whom, one sentence in
+        // normal text: neither person is a value that stopped being true.
+        if (change.field === 'salesReps' && 'before' in change) {
+          return own('history.value.salesRepsReplaced', { from: names(change.before), to: names(change.after) });
+        }
+        return isNamesOnlyHistoryField(change.field) ? renderValue(change.field, change.after) : undefined;
+      }}
+      renderLead={(entry) =>
+        isBulk(entry.after) ? <p className="text-xs text-muted-foreground">{own('history.bulkChange')}</p> : null
+      }
       {...(chrome === undefined ? {} : { chrome })}
     />
   );

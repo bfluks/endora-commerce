@@ -2006,6 +2006,7 @@ export interface SalesRepAssignmentRow {
 export interface SalesRepAssignmentPort {
   canSeeOrganization(adminUserId: string, organizationId: string): Promise<boolean>;
   listAssignedOrganizationIds(adminUserId: string): Promise<string[]>;
+  /** The organisation's representatives in their order: `orderedAt`, then the administrator's id. */
   listForOrganization(organizationId: string): Promise<SalesRepAssignmentRow[]>;
   /**
    * Issue #317 — every organization that carries at least one assignment row,

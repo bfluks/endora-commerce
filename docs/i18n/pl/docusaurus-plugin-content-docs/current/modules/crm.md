@@ -664,7 +664,9 @@ Gdy szansa jest tworzona bez wskazania, kto ją prowadzi, osoba przypisana jest
 wybierana spośród handlowców przypisanych do organizacji tej szansy:
 
 1. osoba tworząca szansę, jeśli jest jednym z nich;
-2. w przeciwnym razie handlowiec przypisany do organizacji najdłużej;
+2. w przeciwnym razie handlowiec pierwszy w kolejności przedstawicieli organizacji —
+   przypisany najdłużej, chyba że przedstawicieli zastąpiono na liście organizacji:
+   nowy przedstawiciel zajmuje wtedy miejsce osoby zastąpionej;
 3. w przeciwnym razie nikt — szansa powstaje jako nieprzypisana.
 
 Handlowiec, którego konto zostało dezaktywowane, jest pomijany. Żądanie, które
@@ -1778,8 +1780,8 @@ Szansa utworzona w ten sposób:
 - należy do organizacji dokumentu, a w przypadku zamówienia — do kanału
   sprzedaży zamówienia;
 - zaczyna w statusie początkowym przepływu;
-- jest przypisywana zgodnie z regułą domyślną — do najdłużej przypisanego,
-  aktywnego handlowca organizacji, który dostaje powiadomienie — albo do nikogo,
+- jest przypisywana zgodnie z regułą domyślną — do aktywnego handlowca
+  pierwszego w kolejności organizacji, który dostaje powiadomienie — albo do nikogo,
   gdy organizacja żadnego nie ma;
 - ma w tytule numer dokumentu i nazwę organizacji;
 - jest powiązana z dokumentem, a jej wartość jest z niego **wyliczana** (patrz

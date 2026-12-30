@@ -167,6 +167,31 @@ describe('OrganizationHistory (#1031)', () => {
     expect(getSpy.mock.calls.map(([url]) => String(url))).toEqual([`/api/v1/admin/organizations/${ORG_ID}/history?limit=20`]);
   });
 
+  // `specs/228-bulk-owner-reassignment/` T050 (FR-029) — the people of a sales representative entry, by name.
+  it('names who was replaced by whom, marks a bulk change, and shows no id', async () => {
+    const A = '00000000-0000-4000-8000-00000000a228';
+    const B = '00000000-0000-4000-8000-00000000b228';
+    const OPERATION = '00000000-0000-4000-8000-00000000c228';
+    entries = [
+      entry('organization.sales_rep_replace', { salesReps: [{ adminUserId: A, name: null }] }, { salesReps: [{ adminUserId: B, name: 'Ewa Lis' }], operationId: OPERATION }),
+      entry('organization.sales_rep_assign', null, { salesReps: [{ adminUserId: A, name: 'Jan Kos' }] }),
+    ];
+    renderHistory();
+
+    const list = await screen.findByRole('list', { name: CORE['history.title']! });
+    const [replaced, assigned] = within(list).getAllByRole('listitem');
+    expect(within(replaced!).getByRole('heading', { name: EN['auditLog.organization.sales_rep_replace']! })).toBeInTheDocument();
+    expect(replaced!).toHaveTextContent('Ewa Lis');
+    expect(replaced!).toHaveTextContent(EN['history.value.removedPerson']!);
+    expect(within(replaced!).getByText(EN['history.bulkChange']!)).toBeInTheDocument();
+    // Neither from nor to is struck through: the change is a sentence, not a before and after.
+    expect(replaced!.querySelector('.line-through')).toBeNull();
+    // A single assignment names its person and is no bulk change (positive control for the mark).
+    expect(assigned!).toHaveTextContent('Jan Kos');
+    expect(within(assigned!).queryByText(EN['history.bulkChange']!)).toBeNull();
+    for (const id of [A, B, OPERATION]) expect(list).not.toHaveTextContent(id);
+  });
+
   it('has every label in both languages', () => {
     for (const key of historyLabelKeys()) {
       expect(EN[key], `en ${key}`).toBeTruthy();

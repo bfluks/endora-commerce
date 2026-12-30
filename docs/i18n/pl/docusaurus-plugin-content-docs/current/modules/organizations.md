@@ -843,6 +843,58 @@ otwartych w każdej organizacji — a to fakt dotyczący tamtego modułu.
 Inne moduły odczytują tę relację przez `organizationSalesRepScopePort` tego modułu, nigdy przez
 bezpośrednie zapytanie do tabeli łączącej.
 
+**Kolejność przedstawicieli.** Każde przypisanie ma miejsce, `ordered_at`, od najwcześniejszego;
+przy remisie decyduje identyfikator administratora. Endpoint listy, zakładka przedstawicieli
+i `listForOrganization` odpowiadają w tej kolejności, a domyślną osobą przypisaną do nowej szansy
+sprzedażowej jest pierwszy aktywny przedstawiciel w tej kolejności (`crm`). Nowe przypisanie trafia
+na koniec. *Przypisano* w zakładce to data przypisania, której zastąpienie nie zmienia.
+
+#### Zbiorcze zastępowanie przedstawicieli {#replace-sales-reps-in-bulk}
+
+Dwa kolejne endpointy obsługują zaznaczanie na liście organizacji
+(`specs/228-bulk-owner-reassignment/`). Oba wymagają `organizations:assign-sales-rep`
+i administratora, którego zasięg nie jest ograniczony, tak jak pojedyncze przypisanie;
+przedstawiciel handlowy dostaje `403`.
+
+| Metoda i ścieżka | Cel |
+| --- | --- |
+| `POST /api/v1/admin/organizations/bulk/sales-reps/holders` | `{ ids }` (od 1 do 200): kto obecnie reprezentuje zaznaczone organizacje, `{ holders: [{ adminUserId, name, active, count }], withoutHolder }`. Nieznany, usunięty albo scalony identyfikator nie jest liczony. |
+| `POST /api/v1/admin/organizations/bulk/sales-reps/replace` | `{ toAdminUserId, replaceAdminUserIds, ids }` (od 1 do 200 organizacji): zastąp wskazane osoby osobą `toAdminUserId` w każdej organizacji. Odpowiedź jest dla każdej organizacji osobno: `moved`, `unchanged` albo `skipped` z powodem, oraz `operationId` całej czynności. |
+
+Każda organizacja to jedno polecenie `organization.sales_rep_replace` w jednej transakcji,
+z jednym wpisem w historii:
+
+- nowy przedstawiciel jest zapisywany, zanim zastępowane osoby zostaną usunięte, więc organizacja
+  w każdej chwili ma przedstawiciela, a jej zasięg w międzyczasie nie otwiera się dla wszystkich
+  przedstawicieli handlowych;
+- nowy przedstawiciel zajmuje najwcześniejsze miejsce spośród zastępowanych i swojego własnego
+  i występuje raz; pozostali przedstawiciele zachowują swój wiersz i miejsce;
+- zmieniają się tylko zaznaczone organizacje: oddział zmienia się tylko wtedy, gdy sam jest
+  zaznaczony;
+- organizacja, której nie reprezentuje żadna ze wskazanych osób, jest pomijana jako *nie należy do
+  wybranych osób* — albo pozostaje bez zmian, gdy nowa osoba już ją reprezentuje — i nic nie jest
+  zapisywane; organizacja bez przedstawiciela dostaje nową osobę;
+- nieznana, usunięta albo scalona organizacja dostaje odpowiedź *niedostępne*, osobista —
+  *organizacja osobista*, scalana właśnie — *tymczasowo zablokowane*; każdy inny błąd to *nie udało
+  się zmienić*, jest zapisywany w logu, a pozostałe organizacje i tak się zmieniają.
+
+Nowy przedstawiciel, który jest nieaktywny, usunięty albo nieznany, jest odrzucany dla całego
+żądania z `422 ORGANIZATION_SALES_REP_NOT_ELIGIBLE`, zanim cokolwiek zostanie zapisane. Pojedyncze
+przypisanie nie stosuje tej reguły.
+
+Nowy przedstawiciel i każda zastąpiona osoba dostają jeden wpis w powiadomieniach na całą
+czynność, z liczbą: żadnego nie dostaje osoba, która dokonała zmiany, osoba nieaktywna lub
+usunięta, nikt, gdy nic się nie zmieniło, i nikt, gdy `admin_notifications` jest wyłączony —
+organizacje i tak się zmieniają. Wpis nowego przedstawiciela prowadzi do listy organizacji, która
+nie ma filtra według przedstawiciela.
+
+**Co zmienia przedstawiciela bez wpisu o przedstawicielu.** Scalenie przenosi przedstawicieli
+scalanej organizacji do pozostającej, za jej własnymi, w ich kolejności; jest to zapisywane jako
+krok struktury scalenia (`organization.merge.structure`), a nie dla każdej osoby. Reset danych
+demonstracyjnych usuwa przypisania organizacji demonstracyjnych i niczego nie zapisuje. Każda inna
+zmiana przechodzi przez `organization.sales_rep_assign`, `organization.sales_rep_unassign` albo
+`organization.sales_rep_replace`.
+
 ### Walidacja numeru VAT i NIP
 
 Port `VatValidator` mają dwie produkcyjne implementacje klienta HTTP:
@@ -1466,6 +1518,11 @@ edycji.
 - `20261228T055245_organizations_value_changes.ts` — tworzy `organization_value_changes`: wartości
   przed zmianą i po niej (zob. *Historia zmian*). Żadne dane nie są migrowane: wcześniejsze zmiany
   mają nadal tylko nazwy pól.
+- `20261230T150858_organizations_sales_rep_ordered_at.ts` — dodaje
+  `organization_sales_rep_assignments.ordered_at`, miejsce przedstawiciela w kolejności organizacji
+  (zob. *Przypisanie handlowców*), wypełnia je z `created_at`, więc kolejność pozostaje
+  taka jak była, i indeksuje `(organization_id, ordered_at, id)`. Wypełnienie nie przebudowuje
+  `organization_reach_governor`, która tej kolumny nie czyta. `down()` usuwa indeks i kolumnę.
 
 ### Organizacje osobiste (B2C)
 
@@ -2139,6 +2196,11 @@ wartości, ani nazw. Wartości nigdy nie trafiają do dziennika audytu platformy
 webhooków: są wierszami `organization_value_changes`, które czyta tylko ta historia.
 
 Historia firmy przechowuje wartości jej pól własnych, więc nie wpisuj w nie danych osobowych.
+
+Przypisanie, odłączenie i zastąpienie przedstawiciela handlowego pokazują osoby z imienia
+i nazwiska, ustalane w chwili odczytu historii; osoba usunięta w międzyczasie jest pokazana jako
+usunięty użytkownik. Zastąpienie wykonane z listy organizacji jest oznaczone jako część zmiany
+zbiorczej. Przypisania i odłączenia zapisane wcześniej są pokazywane tak samo.
 
 Wiersze są przechowywane tak długo jak wpisy audytu organizacji, których platforma nie usuwa.
 **Anonimizacja organizacji klienta prywatnego usuwa jej wiersze** w tej samej transakcji. Tak samo

@@ -6,6 +6,10 @@ import { setupBackendServer, teardownBackendServer, type BackendServerHandle } f
 import { PLATFORM_ADMIN_ROLE_ID } from '../../helpers/seed-admins.js';
 import { AdminUser } from '../../helpers/package-entities.js';
 import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
+import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
+import { withModulesDeactivated } from '../../helpers/modules-deactivated.js';
+import { expectNoAuditValues } from '@endora-commerce/test-kit/audit';
+import { ORGANIZATION_AUDIT_KEYS } from '../../../../packages/modules/organizations/src/backend/services/organization-audit-state.js';
 import { mergeFreezeState } from '../../../../packages/platform/dist/tenancy/merge-freeze.js';
 import {
   makeReplaceSalesRepsCommand,
@@ -170,6 +174,21 @@ describe('228 — organization.sales_rep_replace [integration]', () => {
     expect(await governorOf(org.id)).toBe(org.id);
   });
 
+  it('records identifiers only, under classified keys (audit-state.md, T051)', async () => {
+    const org = await organization();
+    await represent(org.id, people.a, at(1));
+    await replace(org.id, [people.a]);
+    const recorded = await entries(org.id);
+    expect(recorded).toHaveLength(1);
+    expectNoAuditValues(
+      recorded.map((entry) => ({ action: entry.action, stateBefore: entry.state_before as never, stateAfter: entry.state_after as never })),
+      [`${PREFIX} ${org.id.slice(0, 6)}`, '228 a', '228 b', org.id],
+    );
+    for (const state of [recorded[0]!.state_before, recorded[0]!.state_after]) {
+      for (const key of Object.keys(state ?? {})) expect(ORGANIZATION_AUDIT_KEYS.has(key), key).toBe(true);
+    }
+  });
+
   it('gives B the earliest place of several replaced and of B\'s own, once, keeping B\'s row', async () => {
     const org = await organization();
     await represent(org.id, people.c, at(1));
@@ -288,5 +307,111 @@ describe('228 — organization.sales_rep_replace [integration]', () => {
 
     expect(await rows(org.id)).toEqual(before);
     expect(await entries(org.id)).toEqual([]);
+  });
+
+  describe('the bell (T048, FR-030, SC-003)', () => {
+    const bellOf = (adminUserId: string) =>
+      sql<{ subject_type: string | null; subject_id: string | null; title: string; body: string | null; link_path: string | null; body_message: { key: string; params?: Record<string, unknown> } | null }>(
+        `select "subject_type", "subject_id", "title", "body", "link_path", "body_message"
+           from "admin_notifications" where "target_admin_user_id" = ? and "kind" = 'organizations.bulk_sales_reps_replaced'`,
+        [adminUserId],
+      );
+    const bulk = async (toAdminUserId: string, replaceAdminUserIds: string[], ids: string[]) => {
+      const res = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/organizations/bulk/sales-reps/replace',
+        cookies: { b2b_session: 'stub-admin-session' },
+        payload: { toAdminUserId, replaceAdminUserIds, ids },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json() as { data: { counts: { moved: number } } }).data;
+    };
+    /** Fresh people per case, so counts in the bell are this case's only. */
+    async function newPeople(...labels: Array<[string, string?]>): Promise<string[]> {
+      return withSystemScope('228: people of one bell case', async () => {
+        const em = h.orm.em.fork();
+        const made = labels.map(([label, status]) =>
+          em.create(AdminUser, {
+            email: `228-bell-${label}-${randomUUID().slice(0, 8)}@bulk.local`,
+            passwordHash: 'x'.repeat(60),
+            adminRoleId: PLATFORM_ADMIN_ROLE_ID,
+            firstName: '228',
+            lastName: label,
+            status: status ?? 'active',
+          } as Partial<AdminUser> as AdminUser),
+        );
+        await em.persist(made).flush();
+        return made.map((person) => person.id);
+      });
+    }
+
+    it('gives the recipient and each person replaced one entry, naming no organisation; the actor none', async () => {
+      const [a, d, b] = await newPeople(['a'], ['d'], ['b']);
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const org = await organization();
+        await represent(org.id, a!, at(1));
+        if (i === 0) await represent(org.id, d!, at(2));
+        ids.push(org.id);
+      }
+      const actorOwn = await organization();
+      await represent(actorOwn.id, TEST_ADMIN_ID, at(1));
+
+      expect((await bulk(b!, [a!, d!, TEST_ADMIN_ID], [...ids, actorOwn.id])).counts.moved).toBe(4);
+
+      expect(await bellOf(b!)).toEqual([
+        expect.objectContaining({
+          subject_type: null,
+          subject_id: null,
+          body: 'Organizations: 4',
+          body_message: expect.objectContaining({ key: 'notifications.bulk_sales_reps_replaced.recipient.body', params: { organizations: 4 } }),
+          link_path: '/organizations',
+        }),
+      ]);
+      expect(await bellOf(a!)).toEqual([
+        expect.objectContaining({ subject_id: null, body: 'Organizations: 3, now represented by 228 b', link_path: null }),
+      ]);
+      expect(await bellOf(d!)).toEqual([expect.objectContaining({ body: 'Organizations: 1, now represented by 228 b' })]);
+      // The actor was replaced on one of them and is told nothing.
+      expect(await bellOf(TEST_ADMIN_ID)).toEqual([]);
+      for (const id of ids) expect(JSON.stringify(await bellOf(b!))).not.toContain(id);
+    });
+
+    it('tells an inactive person replaced nothing, while an active one beside them is told', async () => {
+      const [gone, active, b] = await newPeople(['gone', 'inactive'], ['active'], ['b']);
+      const org = await organization();
+      await represent(org.id, gone!, at(1));
+      await represent(org.id, active!, at(2));
+
+      await bulk(b!, [gone!, active!], [org.id]);
+
+      expect(await bellOf(gone!)).toEqual([]);
+      expect(await bellOf(active!)).toHaveLength(1);
+      expect(await bellOf(b!)).toHaveLength(1);
+    });
+
+    it('tells nobody when nothing moved', async () => {
+      const [a, c, b] = await newPeople(['a'], ['c'], ['b']);
+      const org = await organization();
+      await represent(org.id, c!, at(1));
+
+      expect((await bulk(b!, [a!], [org.id])).counts.moved).toBe(0);
+
+      expect(await bellOf(b!)).toEqual([]);
+      expect(await bellOf(a!)).toEqual([]);
+    });
+
+    it('writes no entry while admin_notifications is off, and still replaces', async () => {
+      const [a, b] = await newPeople(['a'], ['b']);
+      const org = await organization();
+      await represent(org.id, a!, at(1));
+
+      const result = await withModulesDeactivated(['admin_notifications'], () => bulk(b!, [a!], [org.id]));
+
+      expect(result.counts.moved).toBe(1);
+      expect((await rows(org.id)).map((row) => row.admin_user_id)).toEqual([b]);
+      expect(await bellOf(b!)).toEqual([]);
+      expect(await bellOf(a!)).toEqual([]);
+    });
   });
 });

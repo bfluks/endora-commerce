@@ -869,6 +869,66 @@ is that module's fact.
 Other modules read the relation through this module's
 `organizationSalesRepScopePort`, never by querying the pivot.
 
+**The order of representatives.** Each assignment has a place,
+`ordered_at`, earliest first; the administrator's id breaks a tie. The
+list endpoint, the representatives tab and `listForOrganization` answer
+in that order, and the default assignee of a new opportunity is the first
+active representative in it (`crm`). A new assignment goes last.
+*Assigned at* on the tab is the date of assignment, which a replacement
+does not change.
+
+#### Replacing representatives in bulk {#replace-sales-reps-in-bulk}
+
+Two more endpoints serve the selection on the organization list
+(`specs/228-bulk-owner-reassignment/`). Both need
+`organizations:assign-sales-rep` and an administrator whose reach is not
+limited, as a single assignment does; a sales representative is refused
+`403`.
+
+| Verb + Path | Purpose |
+| --- | --- |
+| `POST /api/v1/admin/organizations/bulk/sales-reps/holders` | `{ ids }` (1 to 200): who represents the ticked organizations now, `{ holders: [{ adminUserId, name, active, count }], withoutHolder }`. An unknown, deleted or merged-away id is in no count. |
+| `POST /api/v1/admin/organizations/bulk/sales-reps/replace` | `{ toAdminUserId, replaceAdminUserIds, ids }` (1 to 200 organizations): replace the people named with `toAdminUserId` on each organization. The answer is per organization: `moved`, `unchanged` or `skipped` with a reason, and the action's `operationId`. |
+
+Each organization is one `organization.sales_rep_replace` Command in one
+transaction, with one history entry:
+
+- the new representative is written before the people replaced are
+  removed, so the organization has a representative at every moment and
+  its reach does not open to every sales representative meanwhile;
+- the new representative takes the earliest place of those replaced and
+  of their own, and appears once; every other representative keeps their
+  row and place;
+- only the organizations ticked change: a branch moves only if it is
+  ticked itself;
+- one held by none of the people named is skipped as *not held by the
+  chosen people* — or is unchanged when the new person already represents
+  it — and nothing is written; one with no representative gets the new
+  person;
+- an unknown, deleted or merged-away organization answers *not
+  available*, a personal one *personal organization*, one being merged
+  *temporarily locked*; anything else that fails is *could not be
+  changed* and is logged, and the others still move.
+
+A new representative who is inactive, removed or unknown is refused for
+the whole request with `422 ORGANIZATION_SALES_REP_NOT_ELIGIBLE`, before
+anything is written. The single assignment does not apply this rule.
+
+The new representative and each person replaced get one bell entry for
+the whole action, with a count: none for whoever made the change, for an
+inactive or removed person, or when nothing moved, and none while
+`admin_notifications` is off — the organizations move all the same. The
+new representative's entry links to the organization list, which has no
+filter by representative.
+
+**What changes a representative without a representative entry.** A
+merge moves the merged organization's representatives to the remaining
+one, after its own, in their order; that is recorded as the merge's
+structure step (`organization.merge.structure`), not per person. The
+demo reset removes the demo organizations' assignments and records
+nothing. Every other change goes through `organization.sales_rep_assign`,
+`organization.sales_rep_unassign` or `organization.sales_rep_replace`.
+
 ### VAT-ID / NIP validation
 
 Two production HTTP clients implement the `VatValidator` port:
@@ -1521,6 +1581,11 @@ so it is a migration of `name_search`, not an edit.
 - `20261228T055245_organizations_value_changes.ts` — creates `organization_value_changes`, the
   values before and after a change (see *The change history*). No data is migrated: earlier
   changes keep their names only.
+- `20261230T150858_organizations_sales_rep_ordered_at.ts` — adds
+  `organization_sales_rep_assignments.ordered_at`, a representative's place in the organization's
+  order (see *Sales-rep ownership*), fills it from `created_at`, so the order stays as it was, and
+  indexes `(organization_id, ordered_at, id)`. The fill does not rebuild `organization_reach_governor`,
+  which does not read the column. `down()` drops the index and the column.
 
 ### Personal organizations (B2C)
 
@@ -2221,6 +2286,11 @@ their names. The values are never in the platform audit log, its export or the w
 rows of `organization_value_changes`, which only this history reads.
 
 A company's history keeps the values of its custom fields, so do not put personal data in them.
+
+Assigning, removing and replacing a sales representative show the people by name, resolved when
+the history is read; a person since removed is shown as a removed user. A replacement made from the
+organization list says that it was part of a bulk change. Assignments and removals recorded before
+this was added are shown the same way.
 
 The rows are kept as long as the organization's audit entries, which the platform does not delete.
 **Anonymising a private customer's organization deletes its rows**, in the same transaction. So

@@ -128,6 +128,32 @@ export const recordSelectionReplaceRequestSchema = z
 export type RecordSelectionReplaceRequest = z.infer<typeof recordSelectionReplaceRequestSchema>;
 
 /**
+ * The present holders of the selected records, for the dialog of a replacement on organisations,
+ * projects and tasks (`contracts/admin-api.md` §1.3): the ticked ids of one page.
+ */
+export const recordSelectionHoldersRequestSchema = z.object({
+  ids: z.array(canonicalUuidSchema).min(1).max(RECORD_SELECTION_MAX).refine(unique, { message: DUPLICATE_ID_ISSUE }),
+});
+export type RecordSelectionHoldersRequest = z.infer<typeof recordSelectionHoldersRequestSchema>;
+
+/**
+ * Who holds the selected records the actor can see, with how many each, and how many have nobody.
+ * An id that was dropped — hidden, deleted, unknown — is in no count and is not mentioned.
+ */
+export const recordSelectionHoldersSchema = z.object({
+  holders: z.array(
+    z.object({
+      adminUserId: uuidSchema,
+      name: z.string(),
+      active: z.boolean(),
+      count: z.number().int().positive(),
+    }),
+  ),
+  withoutHolder: z.number().int().nonnegative(),
+});
+export type RecordSelectionHolders = z.infer<typeof recordSelectionHoldersSchema>;
+
+/**
  * The answer of every selection action (`contracts/admin-api.md` §1.1). It is not stored. `counts`
  * includes a record the actor can no longer see once it moved (FR-027); a record carries nothing
  * but the id the request named. `reason` is set exactly on `skipped`; `follows` marks a paired

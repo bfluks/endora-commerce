@@ -420,4 +420,53 @@ describe("an Organization's change history (#1031)", () => {
     const kept = (await history(loser)).data.find((entry) => entry.action === 'organization.admin_patch');
     expect(kept).toMatchObject({ before: { name: 'H1031 Loser' }, after: { name: 'H1031 Loser renamed' } });
   });
+
+  // `specs/228-bulk-owner-reassignment/` T049 (FR-029, R-12) — the sales representative actions name the people.
+  it('names the people of a replacement, an assignment and a removal, and serves no other key of those entries', async () => {
+    const people = await withSystemScope('228: the representatives of one history', async () => {
+      const em = h.em().fork();
+      const person = (label: string, deletedAt: Date | null = null) =>
+        em.create(AdminUser, {
+          email: `h228-${label}-${stamp}@scope.local`,
+          passwordHash: 'x'.repeat(60),
+          adminRoleId: null,
+          firstName: 'H228',
+          lastName: label,
+          deletedAt,
+        } as Partial<AdminUser> as AdminUser);
+      const made = { a: person('a'), b: person('b'), c: person('c') };
+      await em.persist(Object.values(made)).flush();
+      return { a: made.a.id, b: made.b.id, c: made.c.id };
+    });
+    const id = await organization();
+    const assigned = await call('POST', `/api/v1/admin/organizations/${id}/sales-reps`, { adminUserId: people.a });
+    expect(assigned.statusCode, assigned.body).toBe(201);
+    expect((await call('POST', `/api/v1/admin/organizations/${id}/sales-reps`, { adminUserId: people.c })).statusCode).toBe(201);
+    const replaced = await call('POST', '/api/v1/admin/organizations/bulk/sales-reps/replace', {
+      toAdminUserId: people.b,
+      replaceAdminUserIds: [people.a],
+      ids: [id],
+    });
+    expect(replaced.statusCode, replaced.body).toBe(200);
+    const operationId = (replaced.json() as { data: { operationId: string } }).data.operationId;
+    const removed = await h.app.inject({ method: 'DELETE', url: `/api/v1/admin/organizations/${id}/sales-reps/${people.c}`, cookies: { b2b_session: ADMIN } });
+    expect(removed.statusCode, removed.body).toBe(204);
+    // A removed person is still an id, and is named as nobody.
+    await sql('update "admin_users" set "deleted_at" = now() where "id" = ?', [people.a]);
+
+    const shown = (await history(id)).data
+      .filter((entry) => entry.action.startsWith('organization.sales_rep'))
+      .map(({ action, before, after }) => ({ action, before, after }));
+
+    expect(shown).toEqual([
+      { action: 'organization.sales_rep_unassign', before: { salesReps: [{ adminUserId: people.c, name: 'H228 c' }] }, after: null },
+      {
+        action: 'organization.sales_rep_replace',
+        before: { salesReps: [{ adminUserId: people.a, name: null }] },
+        after: { salesReps: [{ adminUserId: people.b, name: 'H228 b' }], operationId },
+      },
+      { action: 'organization.sales_rep_assign', before: null, after: { salesReps: [{ adminUserId: people.c, name: 'H228 c' }] } },
+      { action: 'organization.sales_rep_assign', before: null, after: { salesReps: [{ adminUserId: people.a, name: null }] } },
+    ]);
+  });
 });

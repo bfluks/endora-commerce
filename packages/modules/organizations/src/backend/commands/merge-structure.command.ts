@@ -133,13 +133,18 @@ export function makeMergeStructureCommand(deps: MergeStructureDeps, input: Merge
         if (open.length > 0) await em.flush();
       }
 
-      // 3. Sales-representative assignments: the survivor's twin, then the loser's row goes.
+      // 3. Sales-representative assignments: the survivor's twin, then the loser's row goes. The
+      //    twins go after every representative the survivor has, in the loser's own order
+      //    (`specs/228-bulk-owner-reassignment/` R-9): a batch is taken in that order, and its rows
+      //    are placed one microsecond apart from the statement's clock, so a later batch follows.
+      //    A representative of both keeps the survivor's place (`on conflict do nothing`).
       if (budget > 0) {
         const moved = await em.execute<{ admin_user_id: string }[]>(
-          `with picked as (select "id", "admin_user_id", "assigned_by_admin_user_id" from "organization_sales_rep_assignments" ` +
-            `where "organization_id" = ? order by "id" limit ?), ` +
-            `added as (insert into "organization_sales_rep_assignments" ("id", "organization_id", "admin_user_id", "assigned_by_admin_user_id", "created_at") ` +
-            `select gen_random_uuid(), ?, "admin_user_id", "assigned_by_admin_user_id", now() from picked on conflict do nothing) ` +
+          `with picked as (select "id", "admin_user_id", "assigned_by_admin_user_id", ` +
+            `row_number() over (order by "ordered_at", "admin_user_id", "id") as "place" from "organization_sales_rep_assignments" ` +
+            `where "organization_id" = ? order by "ordered_at", "admin_user_id", "id" limit ?), ` +
+            `added as (insert into "organization_sales_rep_assignments" ("id", "organization_id", "admin_user_id", "assigned_by_admin_user_id", "created_at", "ordered_at") ` +
+            `select gen_random_uuid(), ?, "admin_user_id", "assigned_by_admin_user_id", now(), clock_timestamp() + "place" * interval '1 microsecond' from picked on conflict do nothing) ` +
             `delete from "organization_sales_rep_assignments" where "id" in (select "id" from picked) returning "admin_user_id"`,
           [loserId, budget, survivorId],
         );

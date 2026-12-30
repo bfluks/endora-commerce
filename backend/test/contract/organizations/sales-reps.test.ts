@@ -150,6 +150,39 @@ describe('Sales-rep assignment routes (US7)', () => {
     expect(del2.statusCode).toBe(404);
   });
 
+  // `specs/228-bulk-owner-reassignment/` T053 (R-9) — the order is the place, not the date.
+  it('lists in the order of the place, then the administrator id, and shows the true date of assignment', async () => {
+    const fresh = await seedAdHocOrganization(h.em().fork(), 'Sales-rep order fixture');
+    const [first, tieLow, tieHigh] = [
+      'f2280000-0000-4000-8000-0000000000a1',
+      '12280000-0000-4000-8000-0000000000a2',
+      '22280000-0000-4000-8000-0000000000a3',
+    ];
+    const rows: Array<[string, string, string]> = [
+      // admin, assigned at, place
+      [tieHigh, '2026-01-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'],
+      [first, '2026-04-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'],
+      [tieLow, '2026-03-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'],
+    ];
+    for (const [adminUserId, createdAt, orderedAt] of rows) {
+      await h.em().fork().getConnection().execute(
+        `insert into "organization_sales_rep_assignments" ("id","organization_id","admin_user_id","created_at","ordered_at") values (gen_random_uuid(), ?, ?, ?, ?)`,
+        [fresh.id, adminUserId, createdAt, orderedAt],
+      );
+    }
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/organizations/${fresh.id}/sales-reps`,
+      cookies: { b2b_session: 'stub-admin-session' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { data: Array<{ adminUserId: string; assignedAt: string }> }).data.map((row) => [row.adminUserId, row.assignedAt])).toEqual([
+      [first, '2026-04-01T00:00:00.000Z'],
+      [tieLow, '2026-03-01T00:00:00.000Z'],
+      [tieHigh, '2026-01-01T00:00:00.000Z'],
+    ]);
+  });
+
   it('returns 404 when assigning a non-existent admin user', async () => {
     const res = await h.app.inject({
       method: 'POST',

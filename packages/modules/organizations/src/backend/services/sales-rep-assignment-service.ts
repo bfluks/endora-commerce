@@ -274,9 +274,13 @@ export class SalesRepAssignmentService implements SalesRepAssignmentPort {
     return deleteSalesRepAssignment(this.emFactory(), input);
   }
 
+  /**
+   * The organisation's representatives in their order (`specs/228-bulk-owner-reassignment/` R-9):
+   * by place, then by the administrator's id, as the default assignee of a new opportunity picks.
+   */
   async listForOrganization(organizationId: string): Promise<OrganizationSalesRepAssignment[]> {
     const em = this.emFactory();
-    return em.find(OrganizationSalesRepAssignment, { organizationId });
+    return em.find(OrganizationSalesRepAssignment, { organizationId }, { orderBy: { orderedAt: 'asc', adminUserId: 'asc', id: 'asc' } });
   }
 
   /**
