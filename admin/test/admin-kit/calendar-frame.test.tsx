@@ -230,7 +230,7 @@ describe('CalendarFrame — moving keeps the place', () => {
 
 describe('CalendarFrame — a control that goes away leaves focus on the range title', () => {
   /** A caller whose read fails until Retry, and whose range is empty: Retry and Back to today both go away when pressed. */
-  function Recovering(props: { date: DayKey | null; focusTitle?: number }): ReactNode {
+  function Recovering(props: { date: DayKey | null; focusTitle?: number | undefined }): ReactNode {
     const [at, setAt] = useState<{ state: 'error' | 'ready'; date: DayKey | null }>({ state: 'error', date: props.date });
     return (
       <CalendarFrame

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -82,7 +82,7 @@ const onNavigate = vi.fn();
 
 type Props = Parameters<typeof TaskCalendar>[0];
 
-function calendarOf(props: Partial<Props>): ReactNode {
+function calendarOf(props: Partial<Props>): ReactElement {
   return (
     <TaskCalendar
       view="week"
