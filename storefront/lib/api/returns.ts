@@ -44,6 +44,14 @@ export interface ReturnCaseSummary {
   statusCode: string;
   statusLabel: string;
   totalRefundAmount: number;
+  /** Issue #3800 — `null` until the case is settled; `totalRefundAmount` is no amount to show before. */
+  resolutionType?: ContractReturnCaseDetail['resolutionType'];
+  /** Issue #3800 — on an open case, what it is expected to refund; absent when that is nothing. */
+  expectedRefundAmount?: number;
+  /** Issue #905 — nothing was received for the order, so nothing is due yet. */
+  nothingOwed?: true;
+  /** Issue #905 — what the settlement lowered instead of giving it back. */
+  refundLowered?: ContractReturnCaseDetail['refundLowered'];
   currency: string;
   submittedAt: string;
 }
@@ -52,6 +60,8 @@ export interface ReturnCaseItem {
   id: string;
   productId?: string | null;
   productName: string;
+  /** Issue #3800 — the chosen reason, in the language of the page. */
+  reasonLabel?: string;
   description?: string | null;
   serialNumber?: string | null;
   quantity: number;
@@ -59,6 +69,8 @@ export interface ReturnCaseItem {
   approvedRefundAmount: number;
   /** Issue #3284 — what the settlement withheld on the line, and why. */
   deduction?: { kind: 'fee' | 'damages'; amount: number; reason: string | null };
+  /** Issue #905 — earlier complaints that lowered the refund of the line. */
+  earlierComplaints?: { amount: number; references: string[] };
 }
 
 export interface ReturnCaseComment {
@@ -70,6 +82,12 @@ export interface ReturnCaseComment {
 }
 
 export interface ReturnCaseDetail extends ReturnCaseSummary {
+  /** Issue #905 — an open withdrawal from goods that never left the shop. */
+  nothingToSendBack?: true;
+  /** Issue #905 — `POST /api/v1/returns/:id/cancel` takes the case from this reader now. Absent reads as `false`. */
+  customerCancellable?: boolean;
+  /** Issue #905 — the case is a consumer's withdrawal from the contract. */
+  consumerWithdrawal?: boolean | null;
   resolutionType: 'refund' | 'credit' | 'replacement' | 'repair' | 'settled_outside' | null;
   rejectionReason: string | null;
   freeReturnEligible: boolean;
@@ -101,9 +119,16 @@ export interface ReturnCaseDetail extends ReturnCaseSummary {
   refundAccount?: ContractReturnCaseDetail['refundAccount'];
 }
 
-/** `GET /api/v1/orders/:orderId/withdrawal` — `404` for anyone but the account that placed the order. */
-export async function getWithdrawalAvailability(sessionCookie: string, orderId: string): Promise<WithdrawalAvailability> {
-  return apiGetAuthed<WithdrawalAvailability>({ path: `/api/v1/orders/${orderId}/withdrawal`, sessionCookie });
+/**
+ * `GET /api/v1/orders/:orderId/withdrawal` — `404` for anyone but the account that placed the order.
+ * Asked in the page's language: the answer names each sent case's status in words (issue #905).
+ */
+export async function getWithdrawalAvailability(
+  sessionCookie: string,
+  orderId: string,
+  ctx?: RequestContext,
+): Promise<WithdrawalAvailability> {
+  return apiGetAuthed<WithdrawalAvailability>({ path: `/api/v1/orders/${orderId}/withdrawal`, sessionCookie, ...(ctx ? { ctx } : {}) });
 }
 
 /** `POST /api/v1/orders/:orderId/withdrawal` — the confirmed statement; a repeat answers the one received. */
@@ -154,6 +179,18 @@ export async function listMyReturns(sessionCookie: string, ctx?: RequestContext)
 
 export async function getMyReturn(sessionCookie: string, id: string, ctx?: RequestContext): Promise<ReturnCaseDetail> {
   return apiGetAuthed<ReturnCaseDetail>({ path: `/api/v1/returns/${id}`, sessionCookie, ...(ctx ? { ctx } : {}) });
+}
+
+/** `POST /api/v1/returns/:id/cancel` (issue #905) — the filer takes their case back; the API decides whether it may. */
+export async function cancelMyReturn(sessionCookie: string, id: string, ctx?: RequestContext): Promise<ReturnCaseDetail> {
+  const result = await apiMutate<ReturnCaseDetail>({
+    method: 'POST',
+    path: `/api/v1/returns/${id}/cancel`,
+    body: {},
+    sessionCookie,
+    ...(ctx ? { ctx } : {}),
+  });
+  return result.data!;
 }
 
 export async function getReturnable(sessionCookie: string, orderId: string): Promise<ReturnableResponse> {

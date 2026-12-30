@@ -15,6 +15,7 @@ import {
   RETURN_STATUS_RESOLVED,
   type ReturnStatusGraph,
 } from '../domain/return-status-graph.js';
+import { nothingComesBack } from '../domain/reimbursement-deadline.js';
 import { hasUnfinishedSettlement, settlementUnfinished } from '../domain/settlement-decision.js';
 import { customerOutsideOrganization } from './return-case-scope.js';
 import type { ReturnStatusGraphService } from './return-status-graph-service.js';
@@ -167,6 +168,17 @@ export class ReturnTransitionService {
   }
 
   /**
+   * Issue #905 — whether {@link apply} would take the case to `to` now, judged by the same rule:
+   * no settlement under way and an edge in the status graph. A case already in `to` is not: there
+   * is nothing left to do. The before-guards are not asked — none is registered by the platform,
+   * and asking one is the announcement of a transition, not a question about it.
+   */
+  async permits(rc: ReturnCase, to: string): Promise<boolean> {
+    if (rc.statusCode === to) return false;
+    return refusalOf(rc, to, await this.graphService.loadGraph()) === null;
+  }
+
+  /**
    * Judge the transition and announce it — the graph check, the before-guards and
    * the `.before` events, as {@link apply} does first — and hand back the write as
    * a Command that has not run. A case already in `to` is `unchanged`: there is
@@ -186,15 +198,9 @@ export class ReturnTransitionService {
     const from = rc.statusCode;
     if (from === to) return { kind: 'unchanged', returnCase: rc };
 
-    // Issue #2903 — its money may have moved, so the case can only be finished.
-    if (opts?.finishesSettlement !== true && hasUnfinishedSettlement(rc)) throw settlementUnfinished(rc);
-
     const graph = await this.graphService.loadGraph();
-    if (!graph.has(to)) {
-      throw new HttpError(422, ERROR_CODES.VALIDATION_FAILED, `Unknown return status "${to}".`);
-    }
-    const outside = opts?.viaOutsideSettlement === true && to === RETURN_STATUS_RESOLVED && !graph.isTerminal(from);
-    if (!outside && !graph.canTransition(from, to)) throw cannotTransition(from, to);
+    const refusal = refusalOf(rc, to, graph, opts);
+    if (refusal) throw refusal;
 
     const reason = opts?.reason ?? null;
     const event: ReturnStatusEvent = {
@@ -277,6 +283,8 @@ export class ReturnTransitionService {
     } else if (actor.source === 'settlement') {
       // Issue #3284 — how the case was settled, instead of the status it entered.
       await this.entryEffects.enqueueNotification?.({ kind: 'case_settled', returnCaseId: rc.id });
+    } else if (to === RETURN_STATUS_RECEIVED && nothingComesBack(rc)) {
+      // Issue #905 — nothing ever left the shop, so the consumer is not told that it arrived.
     } else if (graph.get(to)?.notifyCustomerOnEntry && actor.kind !== 'customer') {
       // FR-A31 — the status e-mail, for an entry an operator or the platform made;
       // never for the customer's own transition (D-13). Filing creates a case in the
@@ -309,7 +317,8 @@ export class ReturnTransitionService {
     reason: string | null,
   ): Promise<void> {
     // Issue #905 — the goods came back; the trader may no longer withhold a withdrawal's refund for them.
-    if (to === RETURN_STATUS_RECEIVED) rc.goodsReceivedAt ??= new Date();
+    // Of goods that never left, the status is only the way to the settlement: nothing was received.
+    if (to === RETURN_STATUS_RECEIVED && !nothingComesBack(rc)) rc.goodsReceivedAt ??= new Date();
     if (to === RETURN_STATUS_AUTHORIZED) {
       if (!rc.rmaNumber && this.entryEffects.rmaGenerator) {
         rc.rmaNumber = await this.entryEffects.rmaGenerator.generate(em, rc.salesChannelId);
@@ -365,6 +374,16 @@ export class ReturnTransitionService {
       }
     }
   }
+}
+
+/** Why `rc` cannot go to `to`, or `null` when it can — the judgement {@link ReturnTransitionService.prepare} and `permits` share. */
+function refusalOf(rc: ReturnCase, to: string, graph: ReturnStatusGraph, opts?: ReturnTransitionOptions): HttpError | null {
+  // Issue #2903 — its money may have moved, so the case can only be finished.
+  if (opts?.finishesSettlement !== true && hasUnfinishedSettlement(rc)) return settlementUnfinished(rc);
+  if (!graph.has(to)) return new HttpError(422, ERROR_CODES.VALIDATION_FAILED, `Unknown return status "${to}".`);
+  const from = rc.statusCode;
+  const outside = opts?.viaOutsideSettlement === true && to === RETURN_STATUS_RESOLVED && !graph.isTerminal(from);
+  return !outside && !graph.canTransition(from, to) ? cannotTransition(from, to) : null;
 }
 
 function caseNotFound(): HttpError {
