@@ -8,6 +8,7 @@ import {
 import { expectNoAuditValues } from '@endora-commerce/test-kit/audit';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
 import { removeCrmAssets, seedCrmAsset, seedCrmOrganization } from '../../helpers/seed-crm.js';
+import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
 import { PROJECTS_AUDIT_KEYS } from '../../../../packages/modules/projects/src/backend/services/project-audit-state.js';
 import {
   callProjects,
@@ -194,6 +195,14 @@ describe('projects — the audit log carries no free text (D-288, #1226)', () =>
       await refresh();
       await ok(await callProjects(h, 'POST', `/${project.id}/reopen`, { payload: { version: project.version } }));
       await refresh();
+
+      // `specs/228-bulk-owner-reassignment/` — a bulk change of members, carrying its operation id.
+      await ok(
+        await callProjects(h, 'POST', '/bulk/members/replace', {
+          payload: { toAdminUserId: TEST_ADMIN_ID, replaceAdminUserIds: [], ids: [project.id] },
+        }),
+      );
+      await refresh();
     });
   });
 
@@ -223,6 +232,7 @@ describe('projects — the audit log carries no free text (D-288, #1226)', () =>
       'projects.project.attachment_remove',
       'projects.project.close',
       'projects.project.reopen',
+      'projects.project.member_set',
     ]) {
       expect(actions.has(action), action).toBe(true);
     }

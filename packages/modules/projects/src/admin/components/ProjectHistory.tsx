@@ -561,7 +561,21 @@ export function ProjectHistory(props: { project: ProjectDetail; reloadKey?: numb
     return undefined;
   };
 
+  // `specs/228-bulk-owner-reassignment/` (FR-029) — an entry written by a bulk change carries the
+  // action's `operationId`: said once under the heading, muted, while the change itself stays in
+  // normal text. The id names nothing a reader could use and is never shown.
   const renderLead = (entry: RecordHistoryEntry): ReactNode => {
+    const lead = renderOwnLead(entry);
+    if (typeof asState(entry.after)?.operationId !== 'string') return lead;
+    return (
+      <>
+        {lead}
+        <p className="text-sm text-muted-foreground">{t('history.bulkChange')}</p>
+      </>
+    );
+  };
+
+  const renderOwnLead = (entry: RecordHistoryEntry): ReactNode => {
     // A change of one Organization's role names that Organization once — or, out of the reader's reach, nobody.
     const roleChange = asState(entry.after);
     if (roleChange && ORGANIZATION_ROLE in roleChange) {

@@ -48,6 +48,8 @@ export const PROJECTS_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'organizationRoles',
   'members',
   'viewerIds',
+  // `specs/228-bulk-owner-reassignment/` (R-12) — the id a bulk change of members shares across its Projects.
+  'operationId',
   // What changed, by name, and where the values are.
   'changedFields',
   'changedCustomFields',

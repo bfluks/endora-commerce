@@ -96,6 +96,9 @@ describe('projects off-state (Constitution XVII)', () => {
         write('DELETE', `${API}/${ID}`, undefined),
         write('PUT', `${API}/${ID}/organizations`, { organizationIds: [] }),
         write('PUT', `${API}/${ID}/members`, { members: [] }),
+        // `specs/228-bulk-owner-reassignment/` — the selection action and its holders; bodies the schema refuses.
+        write('POST', `${API}/bulk/members/replace`, { ids: [] }),
+        write('POST', `${API}/bulk/members/holders`, { ids: [] }),
         write('POST', `${API}/${ID}/stages`, { name: 'x', color: '#000000' }),
         write('PATCH', `${API}/${ID}/stages/${STAGE}`, { name: 'x' }),
         write('DELETE', `${API}/${ID}/stages/${STAGE}`, undefined),

@@ -448,11 +448,33 @@ describe('Project change history — names and nested changes (issue #460)', () 
       'history.value.formerStage',
       'history.value.kind.note',
       'history.value.kind.message',
+      'history.bulkChange',
     ];
     for (const key of keys) {
       expect(en(key), key).not.toBe('');
       expect(pl(key), key).not.toBe('');
     }
+  });
+});
+
+describe('a bulk change of members (spec 228, FR-029)', () => {
+  const OPERATION = '00000000-0000-4000-8000-0000000008f1';
+  const members = (adminUserId: string) => ({ members: [{ adminUserId, roleIds: [ROLE_SALES_REP] }] });
+
+  it('marks the entry of a bulk change, beside the people it changed and who did it, and an entry by hand not', async () => {
+    entries = [
+      entry(1, 'projects.project.member_set', members(GONE), { ...members(BOB), operationId: OPERATION }),
+      entry(2, 'projects.project.member_set', members(ADMIN_ID), members(GONE)),
+    ];
+    renderProjects(<ProjectHistory project={project()} />, { language: 'en' });
+    const [bulk, byHand] = (await screen.findAllByRole('heading', { name: en('auditLog.projects.project.member_set') })).map(
+      (heading) => heading.closest('li') as HTMLElement,
+    );
+    expect(await within(bulk!).findByText(en('history.members.added', { name: 'Bob Kowalski', roles: 'Sales Rep' }))).toBeInTheDocument();
+    expect(within(bulk!).getByText(en('history.bulkChange'))).toBeInTheDocument();
+    expect(within(bulk!).getByText('Anna Nowak')).toBeInTheDocument();
+    expect(bulk).not.toHaveTextContent(OPERATION);
+    expect(within(byHand!).queryByText(en('history.bulkChange'))).toBeNull();
   });
 });
 
