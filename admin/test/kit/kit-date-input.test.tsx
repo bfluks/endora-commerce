@@ -44,6 +44,7 @@ function Controlled(props: {
   min?: string;
   max?: string;
   onValue?: (value: string) => void;
+  today?: string;
   label?: string;
 }): ReactNode {
   const [value, setValue] = useState(props.initial ?? '');
@@ -51,6 +52,7 @@ function Controlled(props: {
     <FormField label={props.label ?? 'Valid from'}>
       <DateInput
         value={value}
+        {...(props.today === undefined ? {} : { today: props.today })}
         {...(props.min === undefined ? {} : { min: props.min })}
         {...(props.max === undefined ? {} : { max: props.max })}
         onChange={(next): void => {
@@ -298,6 +300,15 @@ describe('DateInput (#1881)', () => {
       inLanguage(<Controlled onValue={onValue} />, 'pl');
       fireEvent.keyDown(field(), { key: 'ArrowUp' });
       expect(onValue).toHaveBeenLastCalledWith('2026-07-04');
+    });
+
+    it('starts an empty field at the today it is given, not the browser’s', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 6, 4, 12, 0, 0));
+      const onValue = vi.fn();
+      inLanguage(<Controlled onValue={onValue} today="2027-03-15" />, 'pl');
+      fireEvent.keyDown(field(), { key: 'ArrowUp' });
+      expect(onValue).toHaveBeenLastCalledWith('2027-03-15');
     });
 
     it('is a plain text field reachable by Tab, with a numeric keypad on touch', () => {

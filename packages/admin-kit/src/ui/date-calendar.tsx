@@ -226,6 +226,8 @@ export interface DateCalendarProps {
   id: string;
   language: string;
   selected: CalendarDate | null;
+  /** The day marked as today and opened on when nothing is chosen; the browser's day when `null`. */
+  today: CalendarDate | null;
   min: CalendarDate | null;
   max: CalendarDate | null;
   /** The button that opened the calendar: where focus goes back, and not an "outside" press. */
@@ -251,7 +253,7 @@ export function DateCalendar(props: DateCalendarProps): ReactNode {
   const t = useTranslation('core');
   const names = calendarNames(language);
   const firstDay = firstDayOfWeek(language);
-  const now = today();
+  const now = props.today ?? today();
   const [focused, setFocused] = useState<CalendarDate>(() =>
     clamp(selected && !outside(selected, min, max) ? selected : now, min, max),
   );
