@@ -3,6 +3,7 @@ import {
   RECORD_SELECTION_MAX,
   planReassignmentDigest,
   recordSelectionAssignRequestSchema,
+  recordSelectionHoldersRequestSchema,
   recordSelectionReplaceRequestSchema,
 } from './record-handovers.js';
 
@@ -142,6 +143,7 @@ describe('selection requests (FR-035)', () => {
         ids: records(n).map((record) => record.id),
       }).success,
     ).toBe(accepted);
+    expect(recordSelectionHoldersRequestSchema.safeParse({ ids: records(n).map((record) => record.id) }).success).toBe(accepted);
   });
 
   it('refuses a record named twice', () => {
@@ -154,6 +156,7 @@ describe('selection requests (FR-035)', () => {
       recordSelectionReplaceRequestSchema.safeParse({ toAdminUserId: B, replaceAdminUserIds: [A], ids: [id(1), id(1)] })
         .success,
     ).toBe(false);
+    expect(recordSelectionHoldersRequestSchema.safeParse({ ids: [id(1), id(1).toUpperCase()] }).success).toBe(false);
   });
 
   it('reads every id lower-case, so one record or person in two cases is still one (spec 202 canonical ids)', () => {

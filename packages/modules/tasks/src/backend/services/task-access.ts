@@ -120,6 +120,13 @@ export const TASK_ACCESS_READERS: Readonly<Record<string, string>> = {
     'and is deleting its own record — and hands each to the delete Command. `createMany` looks up which of the ' +
     'source keys it was handed that one context already holds, for the same owner, and answers their ids in their ' +
     'place: ids of Tasks that owner created in its own record (R-19).',
+  'services/task-bulk-service.ts':
+    'The selection action on Tasks (`specs/228-bulk-owner-reassignment/`): each Task is read through ' +
+    '`findVisible` before its Command runs, and the holders question reads assignees only for the ids ' +
+    '`visibleIds` handed out, so nobody is named for a Task the caller may not see.',
+  'services/task-reassign-command.ts':
+    'The Command of one Task the caller read through `findVisible`: it locks that one id and reads its ' +
+    'assignees by it, as `task-commands.ts` does.',
   'services/task-history-service.ts':
     'The Task\'s own value store (`task_value_changes`, issue #470) is read only after `findVisibleRow` handed ' +
     'out the Task, keyed by that Task\'s id and the row ids its audit entries point at — a pointer to another ' +

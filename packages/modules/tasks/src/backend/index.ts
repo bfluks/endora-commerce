@@ -59,6 +59,7 @@ import { TaskStatusTransition } from './entities/task-status-transition.entity.j
 import { TaskTag } from './entities/task-tag.entity.js';
 import { TaskTagAssignment } from './entities/task-tag-assignment.entity.js';
 import { registerTaskBoardRoutes } from './routes/routes.board.js';
+import { registerTaskBulkRoutes } from './routes/routes.bulk.js';
 import { registerTaskCollaborationRoutes } from './routes/routes.collaboration.js';
 import { registerTaskPriorityRoutes } from './routes/routes.priorities.js';
 import { registerTaskReminderRoutes } from './routes/routes.reminders.js';
@@ -99,6 +100,7 @@ import { TaskHistoryService } from './services/task-history-service.js';
 import { TaskMaintenanceService } from './services/maintenance-service.js';
 import { TaskTimeZoneRederiveService } from './services/time-zone-rederive-service.js';
 import { createTaskNotifier, type TaskNotifier } from './services/task-notifier.js';
+import { TaskBulkService } from './services/task-bulk-service.js';
 import { TaskReadPortService } from './services/task-read-port.js';
 import { TaskCommandService } from './services/task-command-port.js';
 import { TaskService } from './services/task-service.js';
@@ -144,6 +146,7 @@ interface TasksCradle {
   readonly tasksTaskService: TaskService;
   readonly tasksCommandService: TaskCommandService;
   readonly tasksHistoryService: TaskHistoryService;
+  readonly tasksBulkService: TaskBulkService;
   readonly tasksOwnerReadChecks: OwnerReadChecks;
   readonly tasksRecordOwners: TaskRecordOwners;
   readonly tasksAudience: TaskAudience;
@@ -474,6 +477,35 @@ export function registerModule(ctx: ModuleContext): void {
       recordLinkService: cradle.tasksRecordLinkService,
       requireAdmin: cradle.requireAdmin,
     });
+  });
+
+  // --- Replacing assignees in bulk (`specs/228-bulk-owner-reassignment/`, slice 4a) ----------
+  // The selection action on Tasks: one `tasks.task.assignees_change` Command per Task, and one
+  // bell entry per person for the whole action. The bell degrades as the notifier's does: its
+  // presence is decided before the port is resolved.
+  ctx.di.register({
+    tasksBulkService: ctx
+      .asFunction(
+        ({ emFactory, commandBus, tasksAccess, taskContextRegistry }: TasksCradle) =>
+          new TaskBulkService({
+            emFactory,
+            commandBus,
+            access: tasksAccess,
+            contexts: taskContextRegistry,
+            adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
+            permissions: lazyPort<PermissionReadPort>(ctx, 'permissionService'),
+            bell: lazyPort<AdminNotificationRecordPort<EntityManager>>(ctx, 'adminNotificationRecordPort'),
+            isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+            translate: (key, language) =>
+              lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService').translate('tasks', key, language),
+            log: ctx.log,
+          }),
+      )
+      .singleton(),
+  });
+  ctx.routes(async (app) => {
+    const cradle = ctx.cradle<TasksCradle>();
+    await registerTaskBulkRoutes(app, { bulkService: cradle.tasksBulkService, requireAdmin: cradle.requireAdmin });
   });
   /**
    * The audit-reference resolver — a **contribution** hook. It pushes an inert

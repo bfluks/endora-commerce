@@ -226,8 +226,12 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/tag-service.ts': 3,
   'services/task-access.ts': 3,
   'services/task-asset-references.ts': 5,
+  // 228 — the holders of the Tasks `visibleIds` handed out: who, and how many have anyone.
+  'services/task-bulk-service.ts': 2,
   'services/task-commands.ts': 10,
   'services/task-history-service.ts': 1,
+  // 228 — the assignees of the Task it locked, read and the replaced ones deleted, by that id.
+  'services/task-reassign-command.ts': 2,
   'services/task-service.ts': 22,
   'services/task-visibility.ts': 0,
   'services/task-reassignment.ts': 1,
