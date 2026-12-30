@@ -17,6 +17,7 @@ import { EmailDefaultsRegistry } from '../../../../packages/modules/transactiona
 import { registerCmsAssetReferences } from '../../../../packages/modules/cms/src/backend/services/asset-references.js';
 import { registerCatalogAssetReferences } from '../../../../packages/modules/catalog/src/backend/services/asset-references.js';
 import { registerBlogAssetReferences } from '../../../../packages/modules/blog/src/backend/services/blog-asset-references.js';
+import { registerLandingPageAssetReferences } from '../../../../packages/modules/filter_landing_pages/src/backend/services/landing-page-asset-references.js';
 import { registerMegamenuAssetReferences } from '../../../../packages/modules/megamenu/src/backend/services/asset-references.js';
 import { registerMegamenuCmsReferences } from '../../../../packages/modules/megamenu/src/backend/services/cms-references.js';
 import type { MegamenuReferenceRegistry } from '../../../../packages/modules/megamenu/src/backend/services/megamenu-reference-registry.js';
@@ -425,12 +426,13 @@ describe('EmailDefaultsRegistry — owner recorded, entries honoured', () => {
 });
 
 describe('AssetReferenceRegistry — owner recorded, entries honoured', () => {
-  it('records the contributing module of all nine descriptors', () => {
+  it('records the contributing module of all ten descriptors', () => {
     const registry = new AssetReferenceRegistry();
     registerCatalogAssetReferences(registry, noEm);
     registerCmsAssetReferences(registry, noEm);
     registerBlogAssetReferences(registry, noEm);
     registerMegamenuAssetReferences(registry, noEm);
+    registerLandingPageAssetReferences(registry, noEm);
 
     expect(registry.owners()).toEqual([
       'catalog',
@@ -439,10 +441,13 @@ describe('AssetReferenceRegistry — owner recorded, entries honoured', () => {
       'catalog',
       // Category page content embeds library assets through the Page Builder.
       'catalog',
+      // Product content attributes do too (feature 172, research R-17).
+      'catalog',
       'cms',
       'blog',
       'blog',
       'megamenu',
+      'filter_landing_pages',
     ]);
   });
 
@@ -476,7 +481,7 @@ describe('CmsReferenceRegistry — owner recorded, external scanners honoured', 
     // Same reason as the asset registry: the menu items still hold the
     // reference, so a page deleted while `megamenu` is off comes back pointing
     // at nothing. A confusing 409 beats a broken link.
-    const registry = new CmsReferenceRegistry(noEm);
+    const registry = new CmsReferenceRegistry(() => ({ execute: async () => [] }) as never);
     registry.register({
       ownerModuleId: 'megamenu',
       findPageReferences: async () => [

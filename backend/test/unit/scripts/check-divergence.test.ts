@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   claimFileOnce,
   divergenceBoundary,
+  divergenceExitCode,
+  divergenceFindingCounts,
   divergenceRefusal,
   moduleContextSeams,
   routeIdentities,
   selfContradictingSubjects,
   SEAM_CLASSIFICATION,
+  type DivergenceFinding,
   type DivergenceRefusalInput,
   type DivergenceRefusalKind,
   type DivergenceResult,
@@ -47,13 +50,15 @@ describe('the derivation covers every seam a deployment can use (SC-008)', () =>
     // the fixture and must contribute nothing: they are a module acting on its
     // own surface, which is not a divergence from core.
     expect([...byKind.keys()].sort()).toEqual([...divergenceBoundary().recorded].sort());
-    expect(derived.report.entries).toHaveLength(9);
+    expect(derived.report.entries).toHaveLength(16);
   });
 
   it('stamps the rung the ladder gives each seam', () => {
     const rungOf = new Map(derived.report.entries.map((e) => [e.kind, e.rung] as const));
     expect(rungOf.get('subscription')).toBe(1);
     expect(rungOf.get('interceptor')).toBe(2);
+    // 176 — a command hook is rung 2's second mechanism.
+    expect(rungOf.get('command-hook')).toBe(2);
     expect(rungOf.get('port-provided')).toBe(3);
     expect(rungOf.get('port-consumed')).toBe(3);
     expect(rungOf.get('decoration')).toBe(4);
@@ -212,6 +217,92 @@ describe('the findings — one red proof per shape it refuses', () => {
         ],
       }),
     ).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * 189 T072, flipped by T080 (FR-051, FR-052, FR-053;
+ * `specs/189-command-middleware/contracts/guard-seam-narrowing.md` §3, §4).
+ *
+ * D-296 narrows D-156.4 for the four guard seams only. An overlay's decoration of one is a
+ * `deprecated-decoration` finding: severity `warning` in 0.113.0, `error` since 0.114.0, when
+ * composition refuses it with `GuardSeamDecorationError`. A decoration of any other root-supplied
+ * name raises nothing. A finding with no severity is an error, so every other kind keeps failing
+ * the check, and the warning path stays for a later kind that needs one.
+ */
+describe('deprecated-decoration — an error, and only over a guard seam (189 T080)', () => {
+  function decorating(name: string): ReturnType<typeof fixtureDivergence> {
+    return fixtureDivergence({
+      rootSupplied: new Set(['commandBus', 'auditLogService', 'eventBus', 'emFactory', 'redis']),
+      reasons: { [`decoration:acme_overlay:${name}`]: 'We wrap the root registration on purpose.' },
+      omittedModules: [],
+      sources: [
+        {
+          moduleId: 'acme_overlay',
+          file: 'backend/src/apps/acme/modules/acme_overlay/backend.ts',
+          text: `
+            import type { ModuleContext } from '../../../../kernel/index.js';
+            export function registerModule(ctx: ModuleContext): void {
+              ctx.di.decorate<Wrapped>('${name}', (inner) => inner);
+            }
+          `,
+        },
+      ],
+    });
+  }
+
+  it.each(['commandBus', 'auditLogService', 'eventBus', 'emFactory'])(
+    'raises an error for an overlay decorating %s',
+    (name) => {
+      const { findings } = decorating(name);
+      expect(findings).toEqual([
+        expect.objectContaining({
+          kind: 'deprecated-decoration',
+          severity: 'error',
+          where: 'backend/src/apps/acme/modules/acme_overlay/backend.ts',
+        }),
+      ]);
+      expect(findings[0]?.detail).toContain(name);
+    },
+  );
+
+  it('raises nothing for an overlay decorating `redis`', () => {
+    expect(decorating('redis').findings).toEqual([]);
+  });
+
+  it('leaves every existing finding without a severity, which reads as an error', () => {
+    const { findings } = fixtureDivergence({ reasons: {} });
+    expect(findings.length).toBeGreaterThan(0);
+    for (const finding of findings) expect(finding.severity).toBeUndefined();
+  });
+
+  it('fails the check over a guard-seam decoration', () => {
+    expect(divergenceExitCode(decorating('commandBus').findings)).toBe(1);
+    expect(divergenceFindingCounts(decorating('commandBus').findings)).toEqual({ errors: 1, warnings: 0 });
+  });
+
+  it('exits 0 over warnings alone and 1 over any error, counting each apart', () => {
+    // No kind raises a warning since 0.114.0; the severity path is held on a stated one.
+    const warning: DivergenceFinding[] = [
+      {
+        kind: 'deprecated-decoration',
+        deployment: 'acme',
+        where: 'backend/src/apps/acme/modules/acme_overlay/backend.ts',
+        detail: 'a warning',
+        severity: 'warning',
+      },
+    ];
+    const error: DivergenceFinding = {
+      kind: 'undeclared-divergence',
+      deployment: 'acme',
+      where: 'backend/src/apps/acme/divergence.ts',
+      detail: 'no sentence',
+    };
+    expect(divergenceExitCode([])).toBe(0);
+    expect(divergenceExitCode(warning)).toBe(0);
+    expect(divergenceExitCode([...warning, error])).toBe(1);
+    expect(divergenceExitCode([error])).toBe(1);
+    expect(divergenceFindingCounts([...warning, error, error])).toEqual({ errors: 2, warnings: 1 });
   });
 });
 

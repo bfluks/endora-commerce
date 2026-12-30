@@ -1,22 +1,19 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type {
   CatalogCategoryReadPort,
   CatalogCategoryRecord,
   CatalogProductReadPort,
   CatalogProductRecord,
-  ChannelMemberEntityType,
   CmsPageReadPort,
   CmsPageRecord,
 } from '@endora-commerce/contracts';
-import type { SalesChannelMembershipPort } from '@endora-commerce/platform/kernel';
 import { MetaTagResolverService } from '../../../../packages/modules/seo/src/backend/services/meta-tag-resolver.service.js';
-import { SitemapGeneratorService } from '../../../../packages/modules/seo/src/backend/services/sitemap-generator.service.js';
-import { StorefrontAddressService } from '../../../../packages/modules/seo/src/backend/services/storefront-address.service.js';
 
 /**
- * Feature 075, Phase C — `seo` asks `catalog` and `cms` for their rows, and
- * the sales-channel bridge for its memberships (FR-012, Constitution XII).
+ * Feature 075, Phase C — `seo` asks `catalog` and `cms` for their rows (FR-012). The sitemap's half
+ * of this left with spec 217: its entries come from the sources those modules contribute
+ * (`backend/test/integration/seo/sitemap-sources.test.ts`).
  *
  * Six edges were `em.find(<their entity>, …)` written from inside this module,
  * which is the shape Principle XVII cannot gate: deactivation drops no tables,
@@ -32,15 +29,6 @@ import { StorefrontAddressService } from '../../../../packages/modules/seo/src/b
  * the test able to fail.
  */
 
-const CHANNEL = {
-  id: 'chan-1',
-  code: 'web',
-  name: { 'en-US': 'Web' },
-  defaultLanguage: 'en-US',
-  active: true,
-  systemDefault: true,
-};
-
 function productRecord(
   id: string,
   overrides: Partial<CatalogProductRecord> = {},
@@ -51,8 +39,8 @@ function productRecord(
     slug: `slug-${id}`,
     type: 'simple',
     status: 'active',
-    name: { 'en-US': `Product ${id}` },
-    description: { 'en-US': `About ${id}` },
+    name: `Product ${id}`,
+    description: `About ${id}`,
     stockMode: null,
     visibility: 'public',
     attributeValues: {},
@@ -70,6 +58,8 @@ function productRecord(
     lowStockThresholdMode: 'cumulative',
     fulfilmentStrategy: null,
     fulfilmentStrategyWarehouseOrder: null,
+    minOrderQuantity: null,
+    returnable: false,
     ...overrides,
   };
 }
@@ -115,6 +105,8 @@ function pageRecord(id: string, overrides: Partial<CmsPageRecord> = {}): CmsPage
     archivedAt: null,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    // Feature 163 (T080): the record carries the breadcrumb parent.
+    parentPageId: null,
     ...overrides,
   };
 }
@@ -136,8 +128,7 @@ function fakeEm(handlers: Record<string, unknown>): () => EntityManager {
     findOne: async (entity: { name?: string }) => dispatch(entity, null),
     find: async (entity: { name?: string }) => dispatch(entity, []),
     create: (_entity: unknown, data: Record<string, unknown>) => ({ id: 'row-1', ...data }),
-    persist: () => undefined,
-    persistAndFlush: async () => undefined,
+    persist: () => ({ flush: async () => undefined }),
     flush: async () => undefined,
     getConnection: () => ({
       execute: async (sql: string) => {
@@ -170,16 +161,19 @@ describe('seo — the meta-tag rule sources arrive over published read ports', (
 
     const service = new MetaTagResolverService(
       fakeEm({ SeoMetaOverride: null }),
-      undefined,
+      // A read: the bus (feature 163 — writes are Commands) and the membership are never reached.
+      refusing('command bus'),
       catalogProducts,
       refusing('catalog categories'),
       refusing('cms'),
+      refusing('sales channel membership'),
+      refusing('catalog product texts'),
     );
 
+    // Feature 174 (FR-010) — a product has no language-only scope; naming neither half is Global.
     const meta = await service.resolve({
       entityType: 'product',
       entityId: 'prod-1',
-      locale: 'en-US',
     });
 
     expect(asked).toEqual(['prod-1']);
@@ -198,10 +192,13 @@ describe('seo — the meta-tag rule sources arrive over published read ports', (
 
     const service = new MetaTagResolverService(
       fakeEm({ SeoMetaOverride: null }),
-      undefined,
+      // A read: the bus (feature 163 — writes are Commands) and the membership are never reached.
+      refusing('command bus'),
       refusing('catalog products'),
       catalogCategories,
       refusing('cms'),
+      refusing('sales channel membership'),
+      refusing('catalog product texts'),
     );
 
     await expect(
@@ -217,10 +214,13 @@ describe('seo — the meta-tag rule sources arrive over published read ports', (
 
     const service = new MetaTagResolverService(
       fakeEm({ SeoMetaOverride: null }),
-      undefined,
+      // A read: the bus (feature 163 — writes are Commands) and the membership are never reached.
+      refusing('command bus'),
       refusing('catalog products'),
       refusing('catalog categories'),
       cmsPages,
+      refusing('sales channel membership'),
+      refusing('catalog product texts'),
     );
 
     const meta = await service.resolve({
@@ -232,132 +232,5 @@ describe('seo — the meta-tag rule sources arrive over published read ports', (
     // Not the entity's `@deprecated` `title` map, which is what the record
     // carried before this cut and would have silently become the answer.
     expect(meta.title).toBe('About us');
-  });
-});
-
-describe('seo — the sitemap reads memberships through the sanctioned bridge accessor', () => {
-  // `SitemapGeneratorService` resolves its base URL setting -> env -> fallback, and the
-  // `baseUrl` option feeds only the last of the three. `backend/.env` sets
-  // `STOREFRONT_BASE_URL`, so under the complete config the env step outranks the option
-  // these cases inject and every asserted URL comes back on `localhost:3000` instead.
-  // The cases passed under `test:unit:fast` alone, which loads no `.env` — a green that
-  // meant "this variable happens to be unset here" rather than "the option is honoured".
-  // Emptying it is what makes these unit cases answer about the option they set.
-  beforeEach(() => {
-    vi.stubEnv('STOREFRONT_BASE_URL', '');
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  function membershipStub(
-    members: Partial<Record<ChannelMemberEntityType, string[]>>,
-    seen: ChannelMemberEntityType[],
-  ): SalesChannelMembershipPort {
-    return {
-      listEntityIdsForChannel: async (
-        _channelId: string,
-        entityType: ChannelMemberEntityType,
-        page = 0,
-        pageSize = 100,
-      ) => {
-        seen.push(entityType);
-        const all = members[entityType] ?? [];
-        return { entityIds: all.slice(page * pageSize, (page + 1) * pageSize), total: all.length };
-      },
-    } as unknown as SalesChannelMembershipPort;
-  }
-
-  it('builds URLs from the ports, filtering exactly what the SQL filtered', async () => {
-    const seen: ChannelMemberEntityType[] = [];
-    const membership = membershipStub(
-      {
-        product: ['p-live', 'p-private'],
-        category: ['c-live', 'c-off'],
-        'cms-page': ['pg-live', 'pg-off'],
-      },
-      seen,
-    );
-
-    const catalogProducts = {
-      findByIds: async (ids: readonly string[], opts?: Record<string, boolean>) => {
-        expect(opts).toEqual({ liveOnly: true, activeOnly: true });
-        return ids.map((id) =>
-          id === 'p-private'
-            ? productRecord(id, { visibility: 'logged_in_only' })
-            : productRecord(id, { slug: 'live-product' }),
-        );
-      },
-    } as unknown as CatalogProductReadPort;
-
-    const catalogCategories = {
-      findByIds: async (ids: readonly string[], opts?: Record<string, boolean>) => {
-        expect(opts).toEqual({ liveOnly: true });
-        return ids.map((id) =>
-          id === 'c-off'
-            ? categoryRecord(id, { isActive: false })
-            : categoryRecord(id, { slug: 'live-category' }),
-        );
-      },
-    } as unknown as CatalogCategoryReadPort;
-
-    const cmsPages = {
-      findByIds: async (ids: readonly string[]) =>
-        ids.map((id) =>
-          id === 'pg-off' ? pageRecord(id, { active: false }) : pageRecord(id, { slug: 'live-page' }),
-        ),
-    } as unknown as CmsPageReadPort;
-
-    const service = new SitemapGeneratorService(
-      fakeEm({ SalesChannel: CHANNEL, SitemapCache: null }),
-      new StorefrontAddressService(null, { fallbackUrl: 'https://shop.test' }),
-      membership,
-      catalogProducts,
-      catalogCategories,
-      cmsPages,
-      { baseUrl: 'https://shop.test', staleAfterMs: 0 },
-    );
-
-    const { payload } = await service.regenerateForChannel('web');
-
-    expect(seen.sort()).toEqual(['category', 'cms-page', 'product']);
-    expect(payload).toContain('https://shop.test/p/live-product');
-    expect(payload).toContain('https://shop.test/c/live-category');
-    // The CMS URL comes from `slug`, not from the entity's deprecated `path`.
-    expect(payload).toContain('https://shop.test/live-page');
-    expect(payload).not.toContain('legacy-');
-    // The three excluded rows produce no URL at all.
-    expect(payload).not.toContain('slug-p-private');
-    expect(payload).not.toContain('cat-c-off');
-    expect(payload).not.toContain('page-pg-off');
-  });
-
-  it('walks every page of members, not only the first', async () => {
-    const ids = Array.from({ length: 1200 }, (_, i) => `p-${i}`);
-    const seen: ChannelMemberEntityType[] = [];
-    const membership = membershipStub({ product: ids }, seen);
-
-    let received = 0;
-    const catalogProducts = {
-      findByIds: async (given: readonly string[]) => {
-        received = given.length;
-        return [];
-      },
-    } as unknown as CatalogProductReadPort;
-
-    const service = new SitemapGeneratorService(
-      fakeEm({ SalesChannel: CHANNEL, SitemapCache: null }),
-      new StorefrontAddressService(null, { fallbackUrl: 'https://shop.test' }),
-      membership,
-      catalogProducts,
-      { findByIds: async () => [] } as unknown as CatalogCategoryReadPort,
-      { findByIds: async () => [] } as unknown as CmsPageReadPort,
-      { baseUrl: 'https://shop.test', staleAfterMs: 0 },
-    );
-
-    await service.regenerateForChannel('web');
-
-    expect(received).toBe(1200);
   });
 });

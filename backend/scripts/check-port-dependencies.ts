@@ -113,6 +113,7 @@ import {
   type OwnerClaim,
 } from './lib/registration-owners.js';
 import { reportReadSize, type ReadCoverage } from './lib/read-size.js';
+import { parseSource, withSharedParses } from '@endora-commerce/cli/lib/parsed-source.js';
 import {
   calleeTail,
   moduleOf,
@@ -189,6 +190,27 @@ export const PLATFORM_OWNED_NAMES: ReadonlySet<string> = new Set([
   'eventBus',
   'commandBus',
   'apiInterceptors',
+  // `specs/176-command-hooks-outbox/` P2 — the command-hook registry the root
+  // builds beside `commandBus` and hands to it and to `composeModules`, which
+  // seals it. Platform infrastructure as `apiInterceptors` is: `_lifecycle`
+  // reads it for the execution plan, and no module owns it.
+  'commandHookRegistry',
+  // `specs/193-admin-form-extensions/` WP-B — the form registry both roots build
+  // and hand to `composeModules`, which seals it and attaches it to the hook
+  // registry. Platform infrastructure as `commandHookRegistry` is: `_lifecycle`
+  // reads it for the effective forms, and no module owns it.
+  'formRegistry',
+  // `specs/188-policy-points/` WP-A — the policy registry both roots build and
+  // hand to `composeModules`, which seals it. Platform infrastructure as
+  // `formRegistry` is: `_lifecycle` reads it for the policy-point plan, and no
+  // module owns it.
+  'policyRegistry',
+  // `specs/192-organization-merge/` — the record merge's service a host's
+  // Commands call, and the runtime `_lifecycle` starts the runner from. Built by
+  // both roots around the merge registry they hand `composeModules`; no module
+  // owns either name.
+  'recordMergeService',
+  'recordMergeRuntime',
   'settingsReadPort',
   // The same kernel object as `settingsReadPort`, seen from the writing side:
   // `composeSettingsKernel` builds one `SettingsCache` and a root contributes
@@ -200,6 +222,19 @@ export const PLATFORM_OWNED_NAMES: ReadonlySet<string> = new Set([
   // modules a deployment ships is not something a module may decide.
   'resolvedModuleRegistry',
   'auditLogService',
+  // Issue #844 — the redaction port beside the writer: the kernel writes its
+  // own table, so no module owns the name and there is no owner to switch off.
+  // The customers retention sweep reads it.
+  'auditRedactionService',
+  // `specs/178-extensible-columns/` FR-051 — the reader of declared extension
+  // columns an extensible host's admin reads attach. Built by both roots over
+  // the ORM's declarations and the effective state; no module owns the name.
+  'schemaExtensionReads',
+  // `specs/187-side-table-extensions/` FR-054 — its side-table twin: the reads
+  // service an extensible host's read ports hand their records to, built by both
+  // roots over the composition's loader registry and the effective state; no
+  // module owns the name.
+  'entityExtensionReads',
   'commandBus',
   // Who an admin actor is, resolved differently by production and the harness
   // — which is exactly the difference a composition root exists to hold.
@@ -220,6 +255,11 @@ export const PLATFORM_OWNED_NAMES: ReadonlySet<string> = new Set([
   // `newsletter` would take it out of the judged population and leave the
   // declaration reading as an `unread-input`.
   'newsletterTokenSecret',
+  // What a listing seals a cursor with when its next position may name a row
+  // the client must not learn about (issue #497). The platform's, for the same
+  // reason as the key above: it is derived from `SESSION_COOKIE_SECRET`, an
+  // input the platform declares, and its value expression names no module.
+  'cursorSeal',
   // `configurationTypeRegistry` left this list in T143a. It read "the root
   // creates and populates it", and the second half stopped being true: each
   // configuration type is declared by the module that owns it, from that
@@ -232,6 +272,19 @@ export const PLATFORM_OWNED_NAMES: ReadonlySet<string> = new Set([
   'settingsChannelResolver',
   'salesChannelResolutionPort',
   'salesChannelMembershipPort',
+  // Spec 202 (R-10, TM-10) — the membership-governor contribution point, composed off
+  // `composeSalesChannelsKernel` and sealed after boot. `product_visibility_rules` registers its
+  // website-rule governor into it from a boot hook; no module owns the name.
+  'salesChannelMembershipGovernors',
+  // Issue #3268 — the membership admission-check contribution point, composed the same way.
+  // `catalog` registers its URL-key check into it from a boot hook.
+  'salesChannelMembershipAdmissionChecks',
+  // Feature 154 — the sales-channel access rule (`SalesChannelAccessPort`) and
+  // the invalidating half of its per-Organization cache, both composed off
+  // `composeSalesChannelsKernel` and contributed by both roots. The rule is a
+  // property of channel resolution, which no module owns.
+  'salesChannelAccessPort',
+  'salesChannelAccessCache',
   // The channel cache the kernel resolver reads through. Composed by the root
   // via `composeSalesChannelsKernel` (T110), because channel resolution backs
   // every channel-scoped read and must not be gated on any one module.
@@ -288,9 +341,6 @@ export const PLATFORM_OWNED_NAMES: ReadonlySet<string> = new Set([
   // pattern D16 §6 records as not feature 134's to move.
   'productFeedsPublicBaseUrl',
   'productFeedsTokenEncryptionKey',
-  // Same shape for `inventory` (T129): how this deployment names a non-admin
-  // caller on an audit record.
-  'inventoryAdminAuditContext',
   // Same shape for `catalog` (T142): whether this process runs the
   // bulk-operation consumer (Principle X), and how it names an acting admin on
   // an audit record.
@@ -544,6 +594,9 @@ export const CAPTURABLE_NAMES: ReadonlySet<string> = new Set([
   'eventBus',
   'commandBus',
   'auditLogService',
+  // Issue #844 — built and registered beside `auditLogService`, before the
+  // modules compose, and with no owner to switch off: the same two facts.
+  'auditRedactionService',
   'resolvedModuleRegistry',
   'apiInterceptors',
   // Plain deployment values rather than gates: a string read from the
@@ -587,6 +640,9 @@ export const CAPTURABLE_NAMES: ReadonlySet<string> = new Set([
   // read from the environment, not a gate, so capturing one cannot outlive a
   // module being switched off.
   'newsletterTokenSecret',
+  // The cursor seal (issue #497): a plain object built from the session key,
+  // not a gate, so capturing it cannot outlive a module being switched off.
+  'cursorSeal',
 ]);
 
 /**
@@ -730,6 +786,45 @@ export function nonBindingPortEdges(
       `${edge.moduleId}:${edge.name}`,
       edge.reason,
     ]),
+  );
+}
+
+/**
+ * `specs/188-policy-points/` FR-004 — a `policyContributions` entry whose
+ * point no manifest in the tree declares in `policyPoints`.
+ *
+ * At run time such a participation is dropped silently, because an instance
+ * may simply not compose the owner; in the tree it is a typo or a stale entry,
+ * so the merge request hears about it here. The contribution adds no ledger
+ * edge: it is non-binding (research R-2), so this is its only rule.
+ */
+export interface UnownedPolicyPoint {
+  readonly kind: 'unowned-policy-point';
+  readonly moduleId: string;
+  readonly point: string;
+  readonly participantId: string;
+}
+
+export function findUnownedPolicyPoints(manifests: readonly ModuleManifest[]): UnownedPolicyPoint[] {
+  const declared = new Set(manifests.flatMap((manifest) => (manifest.policyPoints ?? []).map((point) => point.id)));
+  return manifests
+    .flatMap((manifest) =>
+      (manifest.policyContributions ?? [])
+        .filter((contribution) => !declared.has(contribution.point))
+        .map((contribution) => ({
+          kind: 'unowned-policy-point' as const,
+          moduleId: manifest.id,
+          point: contribution.point,
+          participantId: contribution.id,
+        })),
+    )
+    .sort((a, b) => (a.moduleId + a.point + a.participantId < b.moduleId + b.point + b.participantId ? -1 : 1));
+}
+
+export function describeUnownedPolicyPoint(finding: UnownedPolicyPoint): string {
+  return (
+    `  - ${finding.moduleId}: contributes '${finding.participantId}' to policy point '${finding.point}', which no ` +
+    `manifest in the tree declares in \`policyPoints\`. Correct the point id, or drop the contribution.`
   );
 }
 
@@ -983,12 +1078,22 @@ export const CONTRIBUTION_POLICY_STATED: Readonly<Record<string, 'skip' | 'honou
   // whose recorded owner is not effectively present, and `PlanExecutorService`
   // re-checks at execution.
   'prompt_actions:promptActionToolRegistry': 'skip',
+  // Skipped: a surface. `CmsReservedSegmentRegistry.claimedIn` drops every contributor
+  // whose recorded module is not effectively present — a switched-off blog serves no
+  // address, so a page may take it (feature 171, research R5).
+  'cms:cmsReservedSegmentRegistry': 'skip',
   // Skipped: a surface. `AdminSearchProviderRegistry.listPresent` /
   // `listVisible` drop every provider whose recorded module is not effectively
   // present, so a switched-off owner's record type is neither searched nor
   // offered on the configuration screen; `all()` stays presence-blind for
   // diagnostics (`specs/150-admin-global-search/`).
   'admin_search:adminSearchProviderRegistry': 'skip',
+  // Skipped: `SettingWriteValidatorRegistry.forCode` enumerates only validators
+  // whose recorded contributor is effectively present, as the class states.
+  // Listed for `assets_library`'s retention validator (issue #332), the first
+  // contributor reaching the registry through `acknowledgedDependencies`
+  // rather than `dependencies`: `settings` declares `assets_library`.
+  'settings:settingWriteValidatorRegistry': 'skip',
   // Skipped: a surface. `DocumentTypeRegistry.get` / `list` / `blocks` answer a
   // document type — and each contributed block — only while its recorded module
   // is effectively present, so a switched-off host's type, blocks and templates
@@ -1002,6 +1107,20 @@ export const CONTRIBUTION_POLICY_STATED: Readonly<Record<string, 'skip' | 'honou
   // the assistant's TTL), there is no obligation to record and no money on the
   // other side. `contributors()` stays presence-blind for diagnostics.
   'prompt_actions:promptActionBulkProgressRegistry': 'skip',
+  // Skipped: `UrlAddressSourceRegistry.lookup` / `list` answer a source only while
+  // its recorded contributor is effectively present, as the class states, so a
+  // switched-off owner's entity type is unknown to the compile, the validator and
+  // the lazy resolve — never missing: nothing is purged while it is off
+  // (`specs/213-url-redirects/` research R-8, R-19).
+  'url_redirects:urlAddressSourceRegistry': 'skip',
+  // Skipped: a build enumerates only the sources whose contributor is effectively present, and
+  // serving withholds a switched-off contributor's files. Their rows are kept, never dropped, and
+  // answer again when it returns (`specs/217-sitemap-index/research.md` R-11).
+  'seo:seoSitemapSourceRegistry': 'skip',
+  // Skipped: `ListingRatingSourceRegistry` asks for the contributor's presence at every read, so a
+  // switched-off source offers no rating order and the listing answers in its default order
+  // (issue #2678). Nothing is stored, so nothing is dropped.
+  'catalog:catalogListingRatingSourceRegistry': 'skip',
   // Skipped: a surface, and the worked example of the split the class writes
   // down — `get`, `resolve` and `list` answer as if an absent owner's adapter
   // were not registered, while `entry`, `ownerOf` and `listAll` stay
@@ -1063,6 +1182,12 @@ export const CONTRIBUTION_POLICY_STATED: Readonly<Record<string, 'skip' | 'honou
   // when the owner is back. `owners()` stays presence-blind
   // (`specs/143-crm-sales-opportunities/`, research R-27).
   'webhooks:webhookEventRegistry': 'skip',
+  // Skipped, and fail-closed: `TaskContextRegistry.present` / `presentFor`
+  // leave out a descriptor whose owner is not effectively present, asked on
+  // every read, so the Tasks of that context are hidden from every list, count
+  // and read by id — and return unchanged, without a restart, when the owner is
+  // back. Nothing is deleted (`specs/163-projects-and-tasks/`, research R-9).
+  'tasks:taskContextRegistry': 'skip',
 };
 
 /**
@@ -1253,7 +1378,7 @@ export function importedContributionSeams(
 ): ImportedContributionSeam[] {
   const moduleId = moduleOf(file, hostResident);
   if (moduleId === null) return [];
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
 
   /** Imported binding → the module whose sources it comes from. */
   const imported = new Map<string, string>();
@@ -1563,7 +1688,7 @@ export const ROOT_DIVERGENCE_ALLOWED: Readonly<Record<string, string>> = {};
  * name this check can reason about.
  */
 export function rootRegisteredNames(source: string, file: string): string[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
   const names: string[] = [];
   const collect = (literal: ts.ObjectLiteralExpression): void => {
     for (const property of literal.properties) {
@@ -1832,7 +1957,7 @@ function isRead(input: RootCheckInput, name: string): boolean {
  * access on a cradle.
  */
 export function platformReadNames(source: string, file: string): string[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
   const strip = (node: ts.Expression): ts.Expression => {
     let current = node;
     while (
@@ -2259,14 +2384,16 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   const kernelNames = new Set<string>();
-  for (const file of kernelFiles) {
-    const source = readFileSync(file, 'utf8');
-    // Both shapes, because the kernel writes both: `container.register({ … })`
-    // in `registerOrm` (which `rootRegisteredNames` reads) and the module-facing
-    // `di.register` / `di.providePort` spellings.
-    for (const name of rootRegisteredNames(source, file)) kernelNames.add(name);
-    for (const name of registeredNames(source, file)) kernelNames.add(name);
-  }
+  withSharedParses(() => {
+    for (const file of kernelFiles) {
+      const source = readFileSync(file, 'utf8');
+      // Both shapes, because the kernel writes both: `container.register({ … })`
+      // in `registerOrm` (which `rootRegisteredNames` reads) and the module-facing
+      // `di.register` / `di.providePort` spellings.
+      for (const name of rootRegisteredNames(source, file)) kernelNames.add(name);
+      for (const name of registeredNames(source, file)) kernelNames.add(name);
+    }
+  });
 
   // The names the installed extension packages register (feature 080, T034).
   //
@@ -2330,20 +2457,22 @@ async function main(): Promise<void> {
    * refused with a better message.
    */
   const moduleEntryPoints = new Map<string, string>();
-  for (const file of files) {
-    const source = readFileSync(file, 'utf8');
-    const moduleId = moduleOf(file, layout.hostResidentModules);
-    if (moduleId === null) continue;
-    if (
-      !moduleEntryPoints.has(moduleId) &&
-      declaresRegisterModule(source)
-    ) {
-      moduleEntryPoints.set(moduleId, file);
+  withSharedParses(() => {
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8');
+      const moduleId = moduleOf(file, layout.hostResidentModules);
+      if (moduleId === null) continue;
+      if (
+        !moduleEntryPoints.has(moduleId) &&
+        declaresRegisterModule(source)
+      ) {
+        moduleEntryPoints.set(moduleId, file);
+      }
+      for (const name of registeredNames(source, file)) treeClaims.push({ name, moduleId });
+      resolutions.push(...resolvedNames(source, file, layout.hostResidentModules));
+      seams.push(...importedContributionSeams(source, file, layout.hostResidentModules));
     }
-    for (const name of registeredNames(source, file)) treeClaims.push({ name, moduleId });
-    resolutions.push(...resolvedNames(source, file, layout.hostResidentModules));
-    seams.push(...importedContributionSeams(source, file, layout.hostResidentModules));
-  }
+  });
   // The tree wins a collision, as it does in `check-module-boundary`'s table
   // map: two registrations of one name is a `DuplicateRegistrationError` the
   // container raises for itself, and until it does, a stranger must not take a
@@ -2396,6 +2525,8 @@ async function main(): Promise<void> {
     ...nonBindingPortEdges(manifests),
   };
   const nonBindingEdges = nonBindingPortEdgesFrom(manifests);
+  // `specs/188-policy-points/` FR-004 — a contribution to a point nobody declares.
+  const unownedPolicyPoints = findUnownedPolicyPoints(manifests);
 
   // A host entry whose owner now registers the port itself is dead weight, and
   // dead weight in a bridging table is how the bridge outlives the gap.
@@ -2417,15 +2548,17 @@ async function main(): Promise<void> {
   // platform sweep asks is "does a module own this name at all", and a
   // `ctx.di.register` default is enough to answer yes (D-73).
   const moduleOwnedNames = new Map<string, string>();
-  for (const [moduleId, file] of moduleEntryPoints) {
-    const source = readFileSync(file, 'utf8');
-    for (const name of providedPortNames(source, file)) {
-      moduleRegistered.set(name, moduleId);
+  withSharedParses(() => {
+    for (const [moduleId, file] of moduleEntryPoints) {
+      const source = readFileSync(file, 'utf8');
+      for (const name of providedPortNames(source, file)) {
+        moduleRegistered.set(name, moduleId);
+      }
+      for (const name of registeredNames(source, file)) {
+        moduleOwnedNames.set(name, moduleId);
+      }
     }
-    for (const name of registeredNames(source, file)) {
-      moduleOwnedNames.set(name, moduleId);
-    }
-  }
+  });
   // A package's names belong in both, for the reason the tree's do: a gated
   // port of a package is a gate like any other, and a `PLATFORM_OWNED_NAMES`
   // entry a package owns is a module-owned name laundering a cross-module edge
@@ -2732,6 +2865,7 @@ async function main(): Promise<void> {
       `wiring-debt=${WIRING_RESOLUTIONS_TO_DRAIN.size - drained.length} ` +
       `alias-debt=${Object.keys(ALIAS_HIDDEN_RESOLUTIONS).length - aliasDrained.length} ` +
       `non-binding=${nonBindingEdges.length} non-binding-issues=${nonBindingIssues.length} ` +
+      `unowned-policy-points=${unownedPolicyPoints.length} ` +
       `import-seams=${seams.length} ` +
       `ledger=${ledger.entries.length} ledger-excluded=${ledger.excluded} ` +
       `policy-debt=${Object.keys(REGISTRY_POLICIES_UNSTATED).length - policyDrained.length} ` +
@@ -2788,6 +2922,14 @@ async function main(): Promise<void> {
     for (const issue of nonBindingIssues) console.error(describeNonBindingIssue(issue));
   }
 
+  if (unownedPolicyPoints.length > 0) {
+    console.error(
+      `\nunowned-policy-point — a policy contribution names a point no manifest declares. At run ` +
+        `time it would be dropped without a word, so a typo would read as a rule that never runs:`,
+    );
+    for (const finding of unownedPolicyPoints) console.error(describeUnownedPolicyPoint(finding));
+  }
+
   if (violations.length > 0) {
     console.error(
       `\nA module resolves a port it does not declare. The declaration is what makes the ` +
@@ -2839,6 +2981,7 @@ async function main(): Promise<void> {
       drained.length === 0 &&
       aliasDrained.length === 0 &&
       nonBindingIssues.length === 0 &&
+      unownedPolicyPoints.length === 0 &&
       policyDrained.length === 0 &&
       defaultActivated.length === 0 &&
       unassigned.length === 0

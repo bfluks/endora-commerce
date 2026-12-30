@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import type { Data } from '@puckeditor/core';
 import { slugify, type CmsBlockDetail } from '@endora-commerce/contracts';
-import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle, Input, Label, PageHeader, SaveButtonGroup, Textarea } from '@endora-commerce/admin-kit/ui';
+import { Alert, AlertDescription, EditorSection, FormField, Input, PageHeader, SaveButtonGroup, Textarea } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
-import { ContentLanguageTabs, ScopePicker, type ScopePickerValue } from '@endora-commerce/admin-kit/components';
+import { ContentLanguageTabs, ScopePicker, UnsavedChangesHint, type ScopePickerValue } from '@endora-commerce/admin-kit/components';
+import { isDraftEqual, useAuth, useEditorRead } from '@endora-commerce/admin-kit/lib';
 import { PageBuilderEditor } from '../components/PageBuilderEditor.js';
+import { CanvasLanguagePanel } from '../components/CanvasLanguagePanel.js';
 import {
+  CanvasPlaceholder,
   emptyPageBuilderData,
   PageBuilderEditorLayout,
   usePageBuilderEditorSettingsPanel,
@@ -16,8 +19,11 @@ import {
   loadCmsTemplateCanvas,
   saveCanvasAsCmsTemplate,
 } from '../components/cms-template-layout.js';
-import { resolveScopedContentLanguage } from '../components/scope-utils.js';
+import { isSameScope, resolveScopedContentLanguage } from '../components/scope-utils.js';
+import { useLanguageDrafts } from '../components/use-language-drafts.js';
 import { cmsClient } from '../api/cms-client.js';
+import { useDuplicatedLanding } from '../components/duplicate-record.js';
+import { ignoreLoadCompletion } from './ignore-load-completion.js';
 
 interface FormState {
   name: string;
@@ -44,6 +50,15 @@ function codeFromName(input: string): string {
   return slugify(input, { maxLength: 180 });
 }
 
+function formFor(block: CmsBlockDetail | null): FormState {
+  if (!block) return blankForm;
+  return { name: block.name, code: block.code, active: block.active, description: block.description ?? '' };
+}
+
+function scopeFor(block: CmsBlockDetail | null): ScopePickerValue {
+  return block ? { salesChannelIds: block.salesChannelIds, languages: block.languages } : { salesChannelIds: [], languages: [] };
+}
+
 function dataFor(block: CmsBlockDetail | null, language: string | null): Data | null {
   if (!block || !language) return null;
   const data = block.content.languages[language];
@@ -51,41 +66,50 @@ function dataFor(block: CmsBlockDetail | null, language: string | null): Data | 
   return { root: { props: {} }, content: [] };
 }
 
+/** The content-language strip's ids: its tabs name the canvas (`CanvasLanguagePanel`). */
+const LANGUAGE_TABS_ID = 'cms-block-content-language';
+
 export function BlockEditor(): ReactNode {
   const t = useTranslation('cms');
+  // Issue #3201 — as the page editor (#3134): without `cms.write` the editor is read-only.
+  const canWrite = useAuth().hasPermission('cms.write');
   const { id } = useParams();
   const isNew = !id || id === 'new';
   const navigate = useNavigate();
   const settingsPanel = usePageBuilderEditorSettingsPanel(isNew);
-  const [block, setBlock] = useState<CmsBlockDetail | null>(null);
+  const [held, setBlock] = useState<CmsBlockDetail | null>(null);
+  // Issue #3829 — the record of this address, never the one shown before it.
+  const block = !isNew && held?.id === id ? held : null;
+  // Issue #1495 (DEC-17) — opened on a fresh copy: the notice, and focus on its name.
+  const nameRef = useRef<HTMLInputElement>(null);
+  const landedOnCopy = useDuplicatedLanding({
+    ready: block !== null,
+    reveal: settingsPanel.reveal,
+    open: settingsPanel.open,
+    nameRef,
+  });
   const [form, setForm] = useState<FormState>(blankForm);
   // For a new block the code auto-derives from the name until the editor types
   // into the code field, at which point it stops auto-syncing.
   const [codeEdited, setCodeEdited] = useState(false);
   const [scope, setScope] = useState<ScopePickerValue>({ salesChannelIds: [], languages: [] });
-  const [activeLanguage, setActiveLanguage] = useState<string | null>(null);
-  const [draftData, setDraftData] = useState<Data | null>(null);
-  const [languageContentOverrides, setLanguageContentOverrides] = useState<Record<string, Data>>({});
+  const drafts = useLanguageDrafts(scope.languages, (language) => dataFor(block, language));
+  const { activeLanguage, setActiveLanguage, clear: clearDrafts } = drafts;
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    if (isNew || !id) return;
-    const loaded = await cmsClient.getBlock(id);
-    setBlock(loaded);
-    setForm({
-      name: loaded.name,
-      code: loaded.code,
-      active: loaded.active,
-      description: loaded.description ?? '',
-    });
-    setScope({ salesChannelIds: loaded.salesChannelIds, languages: loaded.languages });
-    setActiveLanguage(loaded.languages[0] ?? null);
-  }, [id, isNew]);
-
-  useEffect(() => {
-    void load().catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-  }, [load]);
+  const read = useEditorRead(
+    isNew || !id || block ? null : id,
+    () => cmsClient.getBlock(id!),
+    (loaded) => {
+      setBlock(loaded);
+      setForm(formFor(loaded));
+      setScope(scopeFor(loaded));
+      setActiveLanguage(loaded.languages[0] ?? null);
+      clearDrafts();
+    },
+  );
+  const ready = read.state === 'ready';
 
   useEffect(() => {
     if (!isNew) return;
@@ -93,50 +117,32 @@ export function BlockEditor(): ReactNode {
     setForm(blankForm);
     setScope({ salesChannelIds: [], languages: [] });
     setActiveLanguage(null);
-    setDraftData(null);
-    setLanguageContentOverrides({});
+    clearDrafts();
     setCodeEdited(false);
     setError(null);
-  }, [isNew, id]);
+  }, [isNew, id, setActiveLanguage, clearDrafts]);
 
-  // React Router reuses this component instance across `/cms/blocks/:id`
-  // navigations, so local state survives an id change. Drop any unsaved draft
-  // when the edited block changes, otherwise the previous block's edits would
-  // mask the newly-loaded content.
-  useEffect(() => {
-    setDraftData(null);
-    setLanguageContentOverrides({});
-  }, [id]);
+  // Issue #1461 (CONTENT-02) — the draft against the last saved version.
+  const dirty =
+    ready &&
+    (!isDraftEqual(form, formFor(block)) ||
+      !isSameScope(scope, scopeFor(block)) ||
+      drafts.dirty);
 
-  useEffect(() => {
-    if (!activeLanguage && scope.languages.length > 0) setActiveLanguage(scope.languages[0] ?? null);
-    if (activeLanguage && !scope.languages.includes(activeLanguage)) {
-      setActiveLanguage(scope.languages[0] ?? null);
-    }
-  }, [activeLanguage, scope.languages]);
-
-  const currentData = useMemo(() => {
-    if (draftData) return draftData;
-    if (activeLanguage && languageContentOverrides[activeLanguage]) {
-      return languageContentOverrides[activeLanguage] ?? null;
-    }
-    return dataFor(block, activeLanguage);
-  }, [activeLanguage, block, draftData, languageContentOverrides]);
+  const discard = (): void => {
+    setForm(formFor(block));
+    setScope(scopeFor(block));
+    clearDrafts();
+  };
 
   const save = async (): Promise<boolean> => {
+    if (!canWrite || !ready) return false;
     if (scope.salesChannelIds.length === 0) {
       setError(t('blockEditor.errors.selectChannel'));
       settingsPanel.reveal();
       return false;
     }
     if (scope.languages.length === 0) {
-      setError(t('blockEditor.errors.selectLanguage'));
-      settingsPanel.reveal();
-      return false;
-    }
-
-    const contentLanguage = resolveScopedContentLanguage(scope, activeLanguage);
-    if (!contentLanguage) {
       setError(t('blockEditor.errors.selectLanguage'));
       settingsPanel.reveal();
       return false;
@@ -163,22 +169,12 @@ export function BlockEditor(): ReactNode {
             languages: scope.languages,
             version: block!.version,
           });
-      if (currentData) {
-        saved = await cmsClient.putBlockContent(saved.id, contentLanguage, {
-          data: currentData,
-          version: saved.version,
-        });
-      }
-      for (const [lang, data] of Object.entries(languageContentOverrides)) {
-        if (lang === contentLanguage) continue;
-        saved = await cmsClient.putBlockContent(saved.id, lang, {
-          data,
-          version: saved.version,
-        });
+      const bodies = drafts.toSave();
+      for (const { language, data } of bodies) {
+        saved = await cmsClient.putBlockContent(saved.id, language, { data, version: saved.version });
       }
       setBlock(saved);
-      setDraftData(null);
-      setLanguageContentOverrides({});
+      drafts.dropSaved(bodies);
       if (isNew) navigate(`/cms/blocks/${saved.id}`, { replace: true });
       return true;
     } catch (err) {
@@ -196,139 +192,147 @@ export function BlockEditor(): ReactNode {
     if (await save()) navigate('/cms/blocks');
   };
 
+  // The tab the strip shows selected — the active language, else the scope's first.
+  const canvasLanguage = resolveScopedContentLanguage(scope, activeLanguage);
+
   return (
     <PageBuilderEditorLayout
       settingsPanel={settingsPanel}
+      dirty={canWrite && dirty}
+      onSave={canWrite ? save : undefined}
+      onDiscard={discard}
       header={
         <>
           <PageHeader
-            title={isNew ? t('blockEditor.title.new') : form.name || t('blockEditor.title.edit')}
-            description={t('blockEditor.description')}
+            back={{ label: t('blocksList.title'), to: '/cms/blocks' }}
+            title={isNew ? t('blockEditor.title.new') : (ready && form.name) || t('blockEditor.title.edit')}
             actions={
-              <div className="flex gap-2">
-                <Button asChild variant="outline">
-                  <Link to="/cms/blocks">{t('common.back')}</Link>
-                </Button>
-                <SaveButtonGroup
-                  onSave={() => void save()}
-                  onSaveAndExit={() => void saveAndExit()}
-                  saving={saving}
-                  saveLabel={t('common.save')}
-                  savingLabel={t('common.saving')}
-                  saveAndExitLabel={t('common.saveAndExit')}
-                />
+              <div className="flex items-center gap-2">
+                {canWrite ? <UnsavedChangesHint dirty={dirty} /> : null}
+                {canWrite ? (
+                  <SaveButtonGroup
+                    onSave={() => void save()}
+                    onSaveAndExit={() => void saveAndExit()}
+                    saving={saving}
+                    disabled={!ready}
+                    saveLabel={t('common.save')}
+                    savingLabel={t('common.saving')}
+                    saveAndExitLabel={t('common.saveAndExit')}
+                  />
+                ) : null}
               </div>
             }
           />
-          {error ? (
+          {canWrite ? null : (
+            <Alert>
+              <AlertDescription>{t('blockEditor.readOnly')}</AlertDescription>
+            </Alert>
+          )}
+          {error ?? read.error ? (
             <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
+              <AlertDescription>{error ?? read.error}</AlertDescription>
+            </Alert>
+          ) : null}
+          {landedOnCopy ? (
+            <Alert live="polite">
+              <AlertDescription>{t('duplicate.created')}</AlertDescription>
             </Alert>
           ) : null}
         </>
       }
       settings={
-        <>
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">{t('blockEditor.metadata')}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="space-y-1">
-                <Label>{t('fields.name')}</Label>
-                <Input
-                  value={form.name}
-                  onChange={(event) => {
-                    const name = event.target.value;
-                    setForm((f) => ({
-                      ...f,
-                      name,
-                      ...(isNew && !codeEdited ? { code: codeFromName(name) } : {}),
-                    }));
-                  }}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>{t('fields.code')}</Label>
-                <Input
-                  value={form.code}
-                  className="font-mono"
-                  onChange={(event) => {
-                    setCodeEdited(true);
-                    setForm((f) => ({ ...f, code: event.target.value.toLowerCase() }));
-                  }}
-                />
-              </div>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.active}
-                  onChange={(event) => setForm({ ...form, active: event.target.checked })}
-                />
-                {t('fields.active')}
-              </label>
-              <div className="space-y-1">
-                <Label>{t('fields.description')}</Label>
-                <Textarea
-                  value={form.description}
-                  onChange={(event) => setForm({ ...form, description: event.target.value })}
-                />
-              </div>
-            </CardContent>
-          </Card>
-          <ScopePicker value={scope} onChange={setScope} />
-        </>
+        // A disabled fieldset locks every control inside it, the pickers' own buttons included.
+        <fieldset disabled={!canWrite || !ready} className="contents">
+          <EditorSection as="h3" title={t('blockEditor.metadata')}>
+            <FormField label={t('fields.name')}>
+              <Input
+                ref={nameRef}
+                value={form.name}
+                onChange={(event) => {
+                  const name = event.target.value;
+                  setForm((f) => ({
+                    ...f,
+                    name,
+                    ...(isNew && !codeEdited ? { code: codeFromName(name) } : {}),
+                  }));
+                }}
+              />
+            </FormField>
+            <FormField label={t('fields.code')}>
+              <Input
+                value={form.code}
+                className="font-mono"
+                onChange={(event) => {
+                  setCodeEdited(true);
+                  setForm((f) => ({ ...f, code: event.target.value.toLowerCase() }));
+                }}
+              />
+            </FormField>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.active}
+                onChange={(event) => setForm({ ...form, active: event.target.checked })}
+              />
+              {t('fields.active')}
+            </label>
+            <FormField label={t('fields.description')}>
+              <Textarea
+                value={form.description}
+                onChange={(event) => setForm({ ...form, description: event.target.value })}
+              />
+            </FormField>
+          </EditorSection>
+          <ScopePicker value={scope} onChange={setScope} titleAs="h3" />
+        </fieldset>
       }
       canvasBar={
-        <ContentLanguageTabs
-          languages={scope.languages}
-          activeLanguage={activeLanguage}
-          onChange={(language) => {
-            if (activeLanguage && draftData) {
-              setLanguageContentOverrides((prev) => ({
-                ...prev,
-                [activeLanguage]: draftData,
-              }));
-            }
-            setDraftData(null);
-            setActiveLanguage(language);
-          }}
-        />
+        ready ? (
+          <ContentLanguageTabs
+            languages={scope.languages}
+            activeLanguage={activeLanguage}
+            idBase={canvasLanguage === null ? undefined : LANGUAGE_TABS_ID}
+            onChange={setActiveLanguage}
+          />
+        ) : null
       }
       builder={
-        <PageBuilderEditor
-          data={currentData}
-          onChange={setDraftData}
-          contentKey={`${id ?? 'new'}:${activeLanguage ?? ''}`}
-          // Feature 151 — the translation's audit subject, and the version whose
-          // change (a save) retires its *Restore previous content*.
-          resource={{ type: 'cms_block', id: block?.id ?? null }}
-          savedVersion={block?.version ?? null}
-          languages={scope.languages}
-          activeLanguage={activeLanguage}
-          onResolveLanguageContent={(language) => {
-            if (language === activeLanguage && draftData) {
-              return structuredClone(draftData);
-            }
-            if (languageContentOverrides[language]) {
-              return structuredClone(languageContentOverrides[language]!);
-            }
-            return structuredClone(dataFor(block, language) ?? emptyPageBuilderData());
-          }}
-          onSaveAsTemplate={async (meta, canvasData) => {
-            await saveCanvasAsCmsTemplate({
-              ...meta,
-              data: canvasData,
-              salesChannelIds: scope.salesChannelIds,
-              languages: scope.languages,
-              activeLanguage,
-            });
-          }}
-          onListTemplatesForApply={listCmsTemplatesForApply}
-          onResolveTemplateLayout={(templateId) =>
-            loadCmsTemplateCanvas(templateId, activeLanguage)
-          }
-        />
+        <CanvasLanguagePanel idBase={LANGUAGE_TABS_ID} language={canvasLanguage}>
+          {ready ? (
+            <PageBuilderEditor
+              data={drafts.dataIn(activeLanguage)}
+              onChange={drafts.onChange}
+              readOnly={!canWrite}
+              // Issue #2961 — what the canvas completes while it loads is no draft: the first edit carries it.
+              onLoadNormalized={ignoreLoadCompletion}
+              contentKey={`${block?.id ?? 'new'}:${activeLanguage ?? ''}`}
+              // Feature 151 — the translation's audit subject, and the version whose
+              // change (a save) retires its *Restore previous content*.
+              resource={{ type: 'cms_block', id: block?.id ?? null }}
+              savedVersion={block?.version ?? null}
+              languages={scope.languages}
+              activeLanguage={activeLanguage}
+              onResolveLanguageContent={(language) =>
+                structuredClone(drafts.dataIn(language) ?? emptyPageBuilderData())
+              }
+              onSaveAsTemplate={async (meta, canvasData) => {
+                await saveCanvasAsCmsTemplate({
+                  ...meta,
+                  data: canvasData,
+                  salesChannelIds: scope.salesChannelIds,
+                  languages: scope.languages,
+                  activeLanguage,
+                });
+              }}
+              onListTemplatesForApply={listCmsTemplatesForApply}
+              onResolveTemplateLayout={(templateId) =>
+                loadCmsTemplateCanvas(templateId, activeLanguage)
+              }
+            />
+          ) : (
+            <CanvasPlaceholder read={read} />
+          )}
+        </CanvasLanguagePanel>
       }
     />
   );

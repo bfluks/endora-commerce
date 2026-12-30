@@ -1,8 +1,10 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
+import type { Command, CommandBus } from '@endora-commerce/platform/commands';
 import type { OrderItemRecord, OrderReadPort, OrderRecord } from '@endora-commerce/contracts';
 import { describe, expect, it } from 'vitest';
 import { ModuleDisabledError } from '../../../src/kernel/lifecycle/plugin-helpers.js';
 import { Invoice } from '../../../../packages/modules/invoices/src/backend/entities/invoice.entity.js';
+import { InvoiceDeferredIssue } from '../../../../packages/modules/invoices/src/backend/entities/invoice-deferred-issue.entity.js';
 import { InvoiceLine } from '../../../../packages/modules/invoices/src/backend/entities/invoice-line.entity.js';
 import { InvoiceService } from '../../../../packages/modules/invoices/src/backend/services/invoice-service.js';
 import {
@@ -21,13 +23,13 @@ import {
  *
  * The `EntityManager` below throws on any entity this module does not own, so
  * the red reads "`invoices` queried someone else's table directly" rather than
- * as a silent pass. `Invoice` and `InvoiceLine` are the only two it admits.
+ * as a silent pass. `Invoice`, `InvoiceLine` and `InvoiceDeferredIssue` are the only ones it admits.
  */
 
-const OWN_ENTITIES: readonly unknown[] = [Invoice, InvoiceLine];
+const OWN_ENTITIES: readonly unknown[] = [Invoice, InvoiceLine, InvoiceDeferredIssue];
 
 /**
- * An in-memory store over this module's **own** two entities, and nothing else.
+ * An in-memory store over this module's **own** entities, and nothing else.
  * Anything asked about another module's entity throws, which is the assertion:
  * after the cut there is no such question to ask.
  */
@@ -46,7 +48,7 @@ function ownEntitiesOnly(): () => EntityManager {
   const create = (entity: unknown, data: Record<string, unknown>): Record<string, unknown> => {
     guard(entity);
     if (entity === Invoice) {
-      invoice = { id: 'inv-1', ...data };
+      invoice = { id: '00000000-0000-4000-8000-781000000108', ...data };
       return invoice;
     }
     const line = { id: `line-${lines.length + 1}`, ...data };
@@ -55,9 +57,13 @@ function ownEntitiesOnly(): () => EntityManager {
   };
   const tx = {
     create,
-    persistAndFlush: async () => {},
+    persist: () => ({ flush: async () => {} }),
     flush: async () => {},
-    getKnex: () => {
+    nativeDelete: async () => 0,
+    getConnection: () => {
+      throw new Error('invoices reached for raw SQL in a unit test');
+    },
+    execute: async () => {
       throw new Error('invoices reached for raw SQL in a unit test');
     },
   };
@@ -79,9 +85,26 @@ function ownEntitiesOnly(): () => EntityManager {
   return () => em;
 }
 
+/**
+ * Runs the `invoice.issued` Command on the fake entity manager's transaction,
+ * as the Command Bus does since issue #2474, with no operator in scope.
+ */
+function transactionalRunner(emFactory: () => EntityManager): Pick<CommandBus, 'run'> {
+  return {
+    run: <T>(command: Command<T>): Promise<T> =>
+      emFactory().transactional(async (em) => {
+        const outcome = await command.run({
+          em,
+          actor: { actorAdminUserId: null, impersonatedCustomerAccountId: null, kind: 'system' },
+        });
+        return outcome.result;
+      }),
+  };
+}
+
 function orderRecord(over: Partial<OrderRecord> = {}): OrderRecord {
   return {
-    id: 'ord-1',
+    id: '00000000-0000-4000-8000-781000000109',
     businessId: 'ORD-1',
     organizationId: 'org-1',
     placedByCustomerAccountId: 'cust-1',
@@ -123,7 +146,7 @@ function orderRecord(over: Partial<OrderRecord> = {}): OrderRecord {
 function orderItem(over: Partial<OrderItemRecord> = {}): OrderItemRecord {
   return {
     id: 'oi-1',
-    orderId: 'ord-1',
+    orderId: '00000000-0000-4000-8000-781000000109',
     productId: 'p-1',
     productSnapshot: { sku: 'SKU-1', name: 'Widget' },
     variantId: null,
@@ -149,6 +172,10 @@ function readPort(
       calls.push(`findById:${id}`);
       return order;
     },
+    findByIdForCustomer: async (id, customer) => {
+      calls.push(`findByIdForCustomer:${id}:${customer.customerAccountId}`);
+      return order;
+    },
     findByIds: async (ids) => {
       calls.push(`findByIds:${ids.join(',')}`);
       return order ? [order] : [];
@@ -157,6 +184,11 @@ function readPort(
     listItems: async (orderId) => {
       calls.push(`listItems:${orderId}`);
       return items;
+    },
+    listItemsForOrders: async () => items,
+    findIdsByBusinessId: async (businessId) => {
+      calls.push(`findIdsByBusinessId:${businessId}`);
+      return order ? [order.id] : [];
     },
     findIdsByBusinessIdLike: async (fragment, limit) => {
       calls.push(`findIdsByBusinessIdLike:${fragment}:${limit}`);
@@ -170,6 +202,15 @@ function readPort(
       calls.push(`findStatusDefinition:${code}`);
       return null;
     },
+    isTerminal: async () => false,
+    listPurchasesOfProductForCustomer: async (customer, productId) => {
+      calls.push(`listPurchasesOfProductForCustomer:${customer.customerAccountId}:${productId}`);
+      return [];
+    },
+    listSentLines: async () => {
+      calls.push('listSentLines');
+      return [];
+    },
   };
   return { port, calls: () => calls };
 }
@@ -177,8 +218,9 @@ function readPort(
 describe('invoices — the order and its lines come from orders, over its port', () => {
   it('issues from OrderReadPort alone, touching no table it does not own', async () => {
     const { port, calls } = readPort(orderRecord(), [orderItem()]);
+    const emFactory = ownEntitiesOnly();
     const service = new InvoiceService(
-      ownEntitiesOnly(),
+      emFactory,
       port,
       { next: async () => 'FV 1/2026' } as unknown as ConstructorParameters<
         typeof InvoiceService
@@ -194,14 +236,15 @@ describe('invoices — the order and its lines come from orders, over its port',
           country: 'PL',
         }),
       } as unknown as ConstructorParameters<typeof InvoiceService>[3],
+      transactionalRunner(emFactory),
     );
 
-    const detail = await service.issue('ord-1', 'invoice');
+    const detail = await service.issue('00000000-0000-4000-8000-781000000109', 'invoice');
 
     // Three reads, every one of them over the port: the order, its lines, and
     // the order again for the transitive tenant scope `buildDetail` re-checks
     // before it hands the detail back.
-    expect(calls()).toEqual(['findById:ord-1', 'listItems:ord-1', 'findById:ord-1']);
+    expect(calls()).toEqual(['findById:00000000-0000-4000-8000-781000000109', 'listItems:00000000-0000-4000-8000-781000000109', 'findById:00000000-0000-4000-8000-781000000109']);
     expect(detail.number).toBe('FV 1/2026');
     expect(detail.currency).toBe('PLN');
   });
@@ -214,8 +257,9 @@ describe('invoices — the order and its lines come from orders, over its port',
     const { port } = readPort(orderRecord(), [
       orderItem({ taxRate: '0.08', packagingUnitSnapshot: { name: 'paleta', baseQuantity: 48 } }),
     ]);
+    const emFactory = ownEntitiesOnly();
     const service = new InvoiceService(
-      ownEntitiesOnly(),
+      emFactory,
       port,
       { next: async () => 'FV 2/2026' } as unknown as ConstructorParameters<
         typeof InvoiceService
@@ -231,22 +275,25 @@ describe('invoices — the order and its lines come from orders, over its port',
           country: 'PL',
         }),
       } as unknown as ConstructorParameters<typeof InvoiceService>[3],
+      transactionalRunner(emFactory),
     );
 
-    const detail = await service.issue('ord-1', 'invoice');
+    const detail = await service.issue('00000000-0000-4000-8000-781000000109', 'invoice');
     expect(detail.lines[0]?.taxRate).toBe(0.08);
     expect(detail.lines[0]?.unit).toBe('paleta');
   });
 
   it('refuses to issue when the port answers no order', async () => {
     const { port } = readPort(null);
+    const emFactory = ownEntitiesOnly();
     const service = new InvoiceService(
-      ownEntitiesOnly(),
+      emFactory,
       port,
       {} as unknown as ConstructorParameters<typeof InvoiceService>[2],
       {} as unknown as ConstructorParameters<typeof InvoiceService>[3],
+      transactionalRunner(emFactory),
     );
-    await expect(service.issue('ord-1', 'invoice')).rejects.toMatchObject({
+    await expect(service.issue('00000000-0000-4000-8000-781000000109', 'invoice')).rejects.toMatchObject({
       code: 'ORDER_NOT_FOUND',
     });
   });
@@ -265,8 +312,8 @@ describe('invoices — the order and its lines come from orders, over its port',
       } as unknown as InvoiceEmailDispatchDeps['orderReadPort'],
       invoiceService: {
         buildDetail: async () => ({
-          id: 'inv-1',
-          orderId: 'ord-1',
+          id: '00000000-0000-4000-8000-781000000108',
+          orderId: '00000000-0000-4000-8000-781000000109',
           number: 'FV 1/2026',
           grossTotal: 123,
           currency: 'PLN',
@@ -274,6 +321,7 @@ describe('invoices — the order and its lines come from orders, over its port',
         }),
       } as unknown as InvoiceEmailDispatchDeps['invoiceService'],
       documents: {} as InvoiceEmailDispatchDeps['documents'],
+      renderDebitNote: async () => Buffer.alloc(0),
       settingsService: {
         get: async () => true,
       } as unknown as InvoiceEmailDispatchDeps['settingsService'],
@@ -283,7 +331,7 @@ describe('invoices — the order and its lines come from orders, over its port',
       log: () => {},
     };
 
-    await expect(new InvoiceEmailDispatcher(deps).dispatch('inv-1')).rejects.toBeInstanceOf(
+    await expect(new InvoiceEmailDispatcher(deps).dispatch('00000000-0000-4000-8000-781000000108')).rejects.toBeInstanceOf(
       ModuleDisabledError,
     );
   });
@@ -296,8 +344,8 @@ describe('invoices — the order and its lines come from orders, over its port',
       } as unknown as InvoiceEmailDispatchDeps['orderReadPort'],
       invoiceService: {
         buildDetail: async () => ({
-          id: 'inv-1',
-          orderId: 'ord-1',
+          id: '00000000-0000-4000-8000-781000000108',
+          orderId: '00000000-0000-4000-8000-781000000109',
           number: 'FV 1/2026',
           grossTotal: 123,
           currency: 'PLN',
@@ -305,6 +353,7 @@ describe('invoices — the order and its lines come from orders, over its port',
         }),
       } as unknown as InvoiceEmailDispatchDeps['invoiceService'],
       documents: {} as InvoiceEmailDispatchDeps['documents'],
+      renderDebitNote: async () => Buffer.alloc(0),
       settingsService: {
         get: async () => 'link',
       } as unknown as InvoiceEmailDispatchDeps['settingsService'],
@@ -318,7 +367,7 @@ describe('invoices — the order and its lines come from orders, over its port',
       log: (_message, context) => logged.push({ reason: context['reason'] }),
     };
 
-    await expect(new InvoiceEmailDispatcher(deps).dispatch('inv-1')).resolves.toEqual({
+    await expect(new InvoiceEmailDispatcher(deps).dispatch('00000000-0000-4000-8000-781000000108')).resolves.toEqual({
       sent: false,
       reason: 'failed',
     });
