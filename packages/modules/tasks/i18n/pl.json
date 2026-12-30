@@ -312,6 +312,7 @@
   "links.removed": "Powiązanie usunięto.",
   "links.remove": "Usuń powiązanie z {label}",
   "links.removeUnavailable": "Usuń powiązanie z niedostępnym rekordem",
+  "merge.participation.organization-task-links": "powiązania",
   "detail.reminders": "Przypomnienia",
   "reminders.empty": "Brak Twoich przypomnień dla tego zadania.",
   "reminders.add": "Dodaj przypomnienie",

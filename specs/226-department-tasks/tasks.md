@@ -130,8 +130,8 @@ Q1 ──> 6
   tasks may now use Organizations; Polish page; pin.
 - [x] T025 [US1] Type-check the packages that use `TaskLinkKind` (`tasks`, `projects`, `crm`, `orders`, `quote_requests`).
 - [x] T026 [US1] Run `check:module-docs`, `check:docs-translations`, `check:error-translations`, `check:release-intent`.
-- [ ] T027 [US1] Run the named integration and contract tests of this PR locally; paste the result into the pull request.
-- [ ] T028 [US1] Walk `quickstart.md` § PR 1 in English, Polish and at 390 px.
+- [x] T027 [US1] Run the named integration and contract tests of this PR locally; paste the result into the pull request.
+- [x] T028 [US1] Walk `quickstart.md` § PR 1 in English, Polish and at 390 px.
 
 **Verification**: T021 (off-state), T027, T028.
 

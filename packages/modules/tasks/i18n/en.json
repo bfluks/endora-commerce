@@ -312,6 +312,7 @@
   "links.removed": "The link was removed.",
   "links.remove": "Remove the link to {label}",
   "links.removeUnavailable": "Remove the link to an unavailable record",
+  "merge.participation.organization-task-links": "links",
   "detail.reminders": "Reminders",
   "reminders.empty": "No reminders for you on this task.",
   "reminders.add": "Add reminder",
