@@ -26,7 +26,7 @@ code. `[instance]` is done in a deployment's own module, never in core (Constitu
   (`specs/222-quote-request-visibility/`), organization reach, or no permission to read quotes.
 - **Source quote**: the quote an order was placed from.
 
-## What exists today *(measured on `master`, 8dbd3374ed; checked again on 2026-12-30, a339cef074)*
+## What exists today *(measured on `master`, 8dbd3374ed; checked again on 2026-12-30, 182ca08d91)*
 
 | List | Has | Lacks |
 | --- | --- | --- |
@@ -42,6 +42,8 @@ code. `[instance]` is done in a deployment's own module, never in core (Constitu
 - **Quotes.** A line stores the product id, variant id and a snapshot of the name, **no code**. The
   catalogue answers other modules by whole code only, optionally ignoring letter case, never by a
   fragment. An operator who approves, revises or cancels a quote becomes its assignee.
+  A quote the customer submits again keeps its assignee, unless the organization has an eligible account
+  manager of its own.
 - **Orders.** An order stores at most one source quote, as an id. It stores no salesperson, only who
   placed it on the customer's behalf. It stores its goods' net value before the discount; the net
   discount is stored per line. Status counts honour the search; the CSV export uses the list's own query.
