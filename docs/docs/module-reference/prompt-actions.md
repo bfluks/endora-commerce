@@ -16,7 +16,7 @@ Rendered from the module's own manifest, and from nothing written by hand. What 
 | | |
 | --- | --- |
 | Module id | `prompt_actions` |
-| Name | Prompt Actions |
+| Name | Prompt actions |
 | Version | `1.0.0` |
 | Ships from | `@endora-commerce/mod-prompt-actions` |
 | Licence | `MIT` |
@@ -40,6 +40,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 
 | Code | Label | Also needs |
 | --- | --- | --- |
+| `prompt_actions:configure` | Configure the prompt assistant | `settings:read`, `settings:write` |
 | `prompt_actions:use` | Use the prompt assistant | — |
 
 ## Command palette

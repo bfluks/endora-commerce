@@ -1,0 +1,223 @@
+/**
+ * The language of a storefront page is the first segment of its path
+ * (`specs/167-storefront-locale-path/`, issue #396): `/pl/p/wiertarka`, `/en/p/drill`.
+ *
+ * This is the pure core of it, shared by the middleware (which parses a request and
+ * answers the redirects of `contracts/url-shape.md` §3) and by every link the
+ * storefront renders (`localizePath`, through the adapters in `localized-link.tsx`
+ * and `navigation.ts`). The prefixes are **never derived here**: the backend answers
+ * them on the public channel read (`urlLanguages`, `urlLanguageAliases`), so this
+ * file only matches against them.
+ *
+ * Middleware-safe: no `next/*` import, no validation library. The barrel import from
+ * the contracts is type-only and erased; the value imports are the `accept-language` and
+ * `storefront-locale-path` subpaths, dependency-free modules, so the edge bundle never
+ * reaches the Zod schemas. The second holds the parse of a path's language, which the
+ * backend's redirect checks share (issue #2707).
+ */
+
+import type { ChannelUrlLanguage, ChannelUrlLanguageAlias } from '@endora-commerce/contracts';
+import { parseAcceptLanguage } from '@endora-commerce/contracts/accept-language';
+import {
+  isStorefrontLanguageNeutral as isLanguageNeutral,
+  matchChannelUrlLanguage,
+  parseStorefrontPathLanguage,
+  splitFirstPathSegment,
+  storefrontQueryWithoutLang as withoutLang,
+  underUrlPrefix,
+} from '@endora-commerce/contracts/storefront-locale-path';
+
+export { isLanguageNeutral, withoutLang };
+
+/** The channel's URL languages and the language of the current URL. */
+export interface UrlLanguageState {
+  /** The channel's URL languages as `GET /api/v1/storefront/sales-channel` answered them. */
+  readonly languages: readonly ChannelUrlLanguage[];
+  readonly aliases: readonly ChannelUrlLanguageAlias[];
+  /** The language of the current URL. */
+  readonly current: string;
+}
+
+export type LocaleParse =
+  | { kind: 'render'; languageCode: string; prefix: string; logicalPath: string }
+  | { kind: 'redirect'; status: 307 | 308; location: string; varyOnLanguageInputs: boolean };
+
+export interface ParseLocalePathInput {
+  readonly pathname: string;
+  /** The query string with its `?`, or `''`. */
+  readonly search: string;
+  readonly acceptLanguage: string | null;
+  /** The `lang` cookie; consulted only for the 307s (url-shape §3 rows 3–4, §5). */
+  readonly langCookie: string | null;
+  readonly languages: readonly ChannelUrlLanguage[];
+  readonly aliases: readonly ChannelUrlLanguageAlias[];
+}
+
+/** The request header carrying the page language to the render (url-shape §3). Written or deleted on every request. */
+export const LANGUAGE_REQUEST_HEADER = 'x-storefront-language';
+/** The request header carrying the prefix of the current URL — empty for the unprefixed default. */
+export const LANGUAGE_PREFIX_REQUEST_HEADER = 'x-storefront-language-prefix';
+
+/** The URL of a logical path in one URL language. */
+function urlIn(language: ChannelUrlLanguage, logicalPath: string): string {
+  return language.prefixed ? underUrlPrefix(language.prefix, logicalPath) : logicalPath;
+}
+
+/**
+ * `Accept-Language` tags by descending q-weight, through the shared parse
+ * (`parseAcceptLanguage`, `@endora-commerce/contracts`, issue #1011) — so the bounds
+ * (512 characters, ten tags after weighting), a malformed `q` dropping its tag, `q`
+ * read case-insensitively and a tag at `q=0` or below dropped as "not acceptable"
+ * (RFC 9110, issue #1315) are the backend's. What stays the redirect's own: `*` names
+ * no language, so it is never a redirect target.
+ */
+export function acceptLanguageTags(header: string | null | undefined): string[] {
+  return parseAcceptLanguage(header ?? undefined).filter((tag) => tag !== '*');
+}
+
+function matchAcceptLanguage(
+  header: string | null,
+  among: readonly ChannelUrlLanguage[],
+): ChannelUrlLanguage | undefined {
+  for (const tag of acceptLanguageTags(header)) {
+    const hit = matchChannelUrlLanguage(tag, among);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+const redirect = (status: 307 | 308, location: string): LocaleParse => ({
+  kind: 'redirect',
+  status,
+  location,
+  varyOnLanguageInputs: status === 307,
+});
+
+/**
+ * What a document request for `pathname` is answered with
+ * (`contracts/url-shape.md` §3 and §5): render a language at a logical path, or
+ * redirect. The caller has already set aside language-neutral paths (§4).
+ */
+export function parseLocalePath(input: ParseLocalePathInput): LocaleParse {
+  const { languages } = input;
+  const parsed = parseStorefrontPathLanguage(input.pathname, input.search, input);
+  switch (parsed.kind) {
+    case 'none':
+      return { kind: 'render', languageCode: '', prefix: '', logicalPath: input.pathname };
+
+    // Row 1 / row 2: a channel prefix.
+    case 'prefix': {
+      const { language, segment, rest } = parsed;
+      if (segment !== language.prefix) return redirect(308, `${underUrlPrefix(language.prefix, rest)}${input.search}`);
+      if (!language.prefixed) return redirect(308, `${rest}${input.search}`);
+      return { kind: 'render', languageCode: language.languageCode, prefix: language.prefix, logicalPath: rest };
+    }
+
+    // Row 3: a split alias.
+    case 'alias': {
+      const { variants, rest } = parsed;
+      const chosen =
+        matchChannelUrlLanguage(input.langCookie, variants) ??
+        matchAcceptLanguage(input.acceptLanguage, variants) ??
+        variants[0]!;
+      return redirect(307, `${urlIn({ ...chosen, prefixed: true }, rest)}${input.search}`);
+    }
+
+    // Row 4: no prefix — the whole pathname is the logical path. An explicit ?lang= naming a
+    // channel language moves in both setting states (OR-2, OR-3).
+    case 'query': {
+      const defaultPrefixed = (languages.find((l) => l.isDefault) ?? languages[0])?.prefixed;
+      return redirect(defaultPrefixed ? 307 : 308, `${urlIn(parsed.language, parsed.logicalPath)}${parsed.query}`);
+    }
+
+    case 'unnamed': {
+      const { defaultLanguage, logicalPath, query } = parsed;
+      if (!defaultLanguage.prefixed) {
+        return { kind: 'render', languageCode: defaultLanguage.languageCode, prefix: '', logicalPath };
+      }
+      // Setting on (OR-2, OR-11): cookie → Accept-Language → default.
+      const chosen =
+        matchChannelUrlLanguage(input.langCookie, languages) ??
+        matchAcceptLanguage(input.acceptLanguage, languages) ??
+        defaultLanguage;
+      return redirect(307, `${urlIn(chosen, logicalPath)}${query}`);
+    }
+  }
+}
+
+/** Whether the first segment of `path` is a channel prefix or a split alias. */
+function hasChannelPrefix(path: string, state: Pick<UrlLanguageState, 'languages' | 'aliases'>): boolean {
+  const end = path.slice(1).search(/[/?#]/);
+  const first = (end === -1 ? path.slice(1) : path.slice(1, end + 1)).toLowerCase();
+  if (first === '') return false;
+  return state.languages.some((l) => l.prefix === first) || state.aliases.some((a) => a.alias === first);
+}
+
+/**
+ * The path of `path` in a language (`contracts/storefront-navigation.md` §2): a
+ * logical path gets the language's prefix, or stays as it is for the unprefixed
+ * default. Idempotent; anything that is not a root-relative page path — `''`, `#…`,
+ * `?…`, `mailto:`, `tel:`, absolute and protocol-relative URLs, language-neutral
+ * paths — is returned unchanged, query and fragment verbatim.
+ */
+export function localizePath(path: string, state: UrlLanguageState, languageCode?: string): string {
+  if (!path.startsWith('/') || path.startsWith('//')) return path;
+  if (state.languages.length === 0) return path;
+  if (hasChannelPrefix(path, state) || isLanguageNeutral(path)) return path;
+  const wanted = (languageCode ?? state.current).toLowerCase();
+  const language = state.languages.find((l) => l.languageCode.toLowerCase() === wanted);
+  if (language === undefined) return path;
+  return urlIn(language, path);
+}
+
+/** The language a browser path is in, or `undefined` when the path does not tell. */
+export function languageOfPath(pathname: string, state: Pick<UrlLanguageState, 'languages' | 'aliases'>): string | undefined {
+  const { first } = splitFirstPathSegment(pathname);
+  const prefixed = state.languages.find((l) => l.prefix === first.toLowerCase());
+  if (prefixed) return prefixed.languageCode;
+  if (hasChannelPrefix(pathname, state) || isLanguageNeutral(pathname)) return undefined;
+  return state.languages.find((l) => l.isDefault && !l.prefixed)?.languageCode;
+}
+
+/** Whether `pathname` is in another language than the one the document was rendered in. */
+export function leavesLanguage(pathname: string, state: UrlLanguageState): boolean {
+  const language = languageOfPath(pathname, state);
+  return language !== undefined && language !== state.current;
+}
+
+/** The logical path of a browser path: the prefix removed when it is a channel prefix. */
+export function stripLocalePrefix(pathname: string, state: Pick<UrlLanguageState, 'languages' | 'aliases'>): string {
+  if (!hasChannelPrefix(pathname, state)) return pathname;
+  const { rest } = splitFirstPathSegment(pathname);
+  return rest;
+}
+
+/**
+ * Canonical, `hreflang` alternates and `x-default` for a page whose logical path is
+ * the same in every language (url-shape §8): home, catalogue, category, search, CMS,
+ * contact. `x-default` is the unprefixed URL in both setting states.
+ */
+export function pageAlternates(
+  logicalPath: string,
+  state: UrlLanguageState,
+): { canonical: string; languages: Record<string, string> } {
+  return { canonical: localizePath(logicalPath, state), languages: languageAlternates(() => logicalPath, state) };
+}
+
+/**
+ * The `hreflang` alternates of a page whose logical path differs per language (the blog's
+ * index and tags, under the operator's prefix for each): every language under its own
+ * path, and `x-default` → the channel default's path, unprefixed.
+ */
+export function languageAlternates(
+  logicalPathIn: (languageCode: string) => string,
+  state: UrlLanguageState,
+): Record<string, string> {
+  const languages: Record<string, string> = {};
+  for (const language of state.languages) {
+    languages[language.languageCode] = urlIn(language, logicalPathIn(language.languageCode));
+  }
+  const defaultLanguage = state.languages.find((l) => l.isDefault) ?? state.languages[0];
+  languages['x-default'] = logicalPathIn(defaultLanguage?.languageCode ?? state.current);
+  return languages;
+}

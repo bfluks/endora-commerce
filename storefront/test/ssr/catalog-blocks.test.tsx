@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { CatalogPreviewProvider } from '@endora-commerce/cms-components/components/catalog-preview-context';
-import type { CatalogBlockData as ResolvedCatalogBlockData } from '@endora-commerce/cms-components/utils/catalog-block-data';
+import type { BlockData as ResolvedBlockData } from '@endora-commerce/cms-components/utils/block-data';
 import { BlockRenderScope } from '../../components/BlockRenderScope';
-import { CatalogBlockData } from '../../components/CatalogBlockData';
+import { BlockData } from '../../components/BlockData';
 import { PageBuilderRender } from '../../components/PageBuilderRender';
 import type { RequestContext } from '../../lib/api/client';
-import { resolveCatalogBlockDataFor } from '../../lib/page-builder/catalog-block-data';
+import { getProductBySlug } from '../../lib/api/catalog';
+import { resolveBlockDataFor } from '../../lib/page-builder/block-data';
 
 /**
  * Catalogue blocks on a CMS page are part of the server-rendered HTML.
@@ -138,11 +139,11 @@ function inScope(children: ReactElement): string {
 
 /** The page as the storefront renders it: resolved on the server, then handed to the blocks. */
 async function renderResolved(document: Record<string, unknown>, ctx: RequestContext = CTX): Promise<string> {
-  const data = await resolveCatalogBlockDataFor([document], ctx);
+  const data = await resolveBlockDataFor([document], ctx);
   return renderWith(document, data);
 }
 
-function renderWith(document: Record<string, unknown>, data: ResolvedCatalogBlockData): string {
+function renderWith(document: Record<string, unknown>, data: ResolvedBlockData): string {
   return inScope(
     <CatalogPreviewProvider data={data}>
       <PageBuilderRender data={document} />
@@ -164,6 +165,16 @@ describe('a catalogue block given its data', () => {
     expect(html).toContain('Claw Hammer 450g');
     expect(html).toContain('href="/p/cordless-drill"');
     expect(html).not.toContain('cmsc-pb-skel-');
+  });
+
+  it('asks for a stored product by the key it has or had before (issue #3088)', async () => {
+    stubBackend();
+    await resolveBlockDataFor([documentOf(BLOCKS.card)], CTX);
+    const asked = calls.map(({ url }) => new URL(url)).filter(({ pathname }) => pathname === '/api/v1/catalog/products/cordless-drill');
+    expect(asked.map(({ searchParams }) => searchParams.get('formerSlug'))).toEqual(['accept']);
+    calls = [];
+    await getProductBySlug('cordless-drill', CTX);
+    expect(new URL(calls[0]!.url).searchParams.has('formerSlug')).toBe(false);
   });
 
   it('server-renders the products of a product slider', async () => {
@@ -205,7 +216,7 @@ describe('a catalogue block given its data', () => {
   it('resolves a whole page through the server component the page renderer mounts', async () => {
     stubBackend();
     const document = documentOf(BLOCKS.heading, BLOCKS.grid, BLOCKS.categoryList);
-    const element = await CatalogBlockData({
+    const element = await BlockData({
       documents: [document],
       ctx: CTX,
       children: <PageBuilderRender data={document} />,
@@ -230,16 +241,20 @@ describe('a catalogue block given no data', () => {
     expect(renderWithoutData(documentOf(BLOCKS.card))).toContain('Loading product');
   });
 
-  it('renders its empty state, not a skeleton, when the server resolved nothing for it', () => {
+  it('renders nothing for an empty listing, not a skeleton, when the server resolved nothing for it', () => {
     const html = renderWith(
       documentOf(BLOCKS.heading, BLOCKS.grid, BLOCKS.slider, BLOCKS.card, BLOCKS.categoryList, BLOCKS.categoryGrid),
       {},
     );
 
     expect(html).toContain('Everything for the workshop.');
-    expect(html).toContain('No products found');
+    // Feature 169 (FR-003, T008): an empty listing contributes no element — no box, no English sentence.
+    expect(html).not.toContain('No products found');
+    expect(html).not.toContain('No categories found');
+    expect(html).not.toContain('cmsc-pb-product-grid');
+    expect(html).not.toContain('aria-roledescription="carousel"');
+    expect(html).not.toContain('cmsc-pb-category-');
     expect(html).toContain('Product unavailable');
-    expect(html).toContain('No categories found');
     expect(html).not.toContain('cmsc-pb-skel-');
     expect(html).not.toContain('Loading product');
   });
@@ -250,7 +265,7 @@ describe('the reads behind a page of catalogue blocks', () => {
 
   it('carries the sales channel, the language and the currency of the request on every read', async () => {
     stubBackend();
-    await resolveCatalogBlockDataFor([page], CTX);
+    await resolveBlockDataFor([page], CTX);
 
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) {
@@ -259,7 +274,8 @@ describe('the reads behind a page of catalogue blocks', () => {
       expect(headerOf(call, 'Accept-Language')).toBe('en-US');
     }
     // Issue #249 — every priced read carries the shopper's currency; the
-    // category tree carries no price and stays one shared entry.
+    // category tree carries no price, and its URL names only the channel
+    // (issue #2680), so it is one shared entry per channel.
     for (const call of calls.filter((c) => c.url.includes('/catalog/products'))) {
       expect(new URL(call.url).searchParams.get('currency')).toBe('EUR');
     }
@@ -267,20 +283,20 @@ describe('the reads behind a page of catalogue blocks', () => {
 
   it('asks for each product once, for the category tree once, and for a listing with its own filter', async () => {
     stubBackend();
-    await resolveCatalogBlockDataFor([page], CTX);
+    await resolveBlockDataFor([page], CTX);
 
     const paths = calls.map((call) => call.url.replace('http://api.test', '')).sort();
     expect(paths).toEqual([
-      '/api/v1/catalog/categories',
-      '/api/v1/catalog/products/claw-hammer?currency=EUR',
-      '/api/v1/catalog/products/cordless-drill?currency=EUR',
-      '/api/v1/catalog/products?limit=8&filter%5Bcategory%5D=power-tools&currency=EUR',
+      '/api/v1/catalog/categories?channel=b2b-eu',
+      '/api/v1/catalog/products/claw-hammer?currency=EUR&formerSlug=accept',
+      '/api/v1/catalog/products/cordless-drill?currency=EUR&formerSlug=accept',
+      '/api/v1/catalog/products?limit=8&filter%5Bcategory%5D=power-tools&priceBasis=displayed&currency=EUR',
     ]);
   });
 
   it('reads anonymously, and from the shared cache, for a visitor with no session', async () => {
     stubBackend();
-    await resolveCatalogBlockDataFor([page], CTX);
+    await resolveBlockDataFor([page], CTX);
 
     for (const call of calls) {
       expect(headerOf(call, 'Cookie')).toBeUndefined();
@@ -290,7 +306,7 @@ describe('the reads behind a page of catalogue blocks', () => {
 
   it('reads the priced products as the signed-in buyer, and stores none of those answers', async () => {
     stubBackend();
-    await resolveCatalogBlockDataFor([page], { ...CTX, viewerSession: 'buyer-session' });
+    await resolveBlockDataFor([page], { ...CTX, viewerSession: 'buyer-session' });
 
     const priced = calls.filter((call) => call.url.includes('/catalog/products'));
     expect(priced).toHaveLength(3);
@@ -303,7 +319,7 @@ describe('the reads behind a page of catalogue blocks', () => {
 
   it('hands the page only the fields a block renders', async () => {
     stubBackend();
-    const data = await resolveCatalogBlockDataFor([documentOf(BLOCKS.card)], CTX);
+    const data = await resolveBlockDataFor([documentOf(BLOCKS.card)], CTX);
 
     const serialised = JSON.stringify(data);
     expect(serialised).toContain('Cordless Drill 18V');
@@ -313,7 +329,7 @@ describe('the reads behind a page of catalogue blocks', () => {
 
   it('makes no request at all for a page with no catalogue block', async () => {
     stubBackend();
-    const data = await resolveCatalogBlockDataFor([documentOf(BLOCKS.heading)], CTX);
+    const data = await resolveBlockDataFor([documentOf(BLOCKS.heading)], CTX);
 
     expect(data).toEqual({});
     expect(calls).toEqual([]);
@@ -329,8 +345,12 @@ describe('a catalogue read that fails', () => {
 
     expect(html).toContain('Everything for the workshop.');
     expect(html).toContain('Cordless Drill 18V');
-    expect(html).toContain('No products found');
-    expect(html).toContain('No categories found');
+    // Feature 169 (FR-003, T008): the failed slider and category list contribute no element.
+    expect(html).not.toContain('No products found');
+    expect(html).not.toContain('No categories found');
+    expect(html).not.toContain('cmsc-pb-product-grid__empty');
+    expect(html).not.toContain('aria-roledescription="carousel"');
+    expect(html).not.toContain('cmsc-pb-category-list');
     expect(html).not.toContain('cmsc-pb-skel-');
   });
 

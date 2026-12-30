@@ -27,6 +27,17 @@ number", never pick a number, never edit an execution list.
    `Migration…Core…`) — that is what makes a class name unique across every module the
    platform can compose, including one installed from a package. `orderMigrations` refuses a
    violation as `unscoped-name` and `check:naming` refuses one in the core tree.
+   **An overlay module's form** (`specs/190-overlay-full-modules/` FR-056, FR-057): here,
+   `--module <overlay-id>` writes into `backend/src/apps/<deployment>/modules/<id>/migrations/`
+   — `DEPLOYMENT`, when set, is the only deployment looked in, and an id two deployments hold
+   is refused without it; in an instance, `endora new migration <id> --name <slug>` writes into
+   `apps/<deployment>/modules/<id>/migrations/` of the deployment `.env` selects and refuses an
+   id that is not an overlay module of it, since an installed package's migrations are its
+   author's. Both name the file with one implementation,
+   `@endora-commerce/cli/lib/migration-naming.js`, clamped above `BASELINE_THROUGH`, and
+   `endora new module --entities` names an overlay's first migration with it too. There is no
+   step 2 for either: an overlay's `migrations/` is read file by file at runtime and never
+   emitted into the registry (D-104) — `composer:generate` validates it and emits nothing.
 2. **Register it** — run `pnpm --filter backend run composer:generate` and commit
    **`backend/src/db/migrations-registry.generated.ts`** alongside the migration. The
    registry is generated from a filesystem walk (feature 071, F2) and replaced the
@@ -64,7 +75,9 @@ number", never pick a number, never edit an execution list.
    accesses stood in 28 migration files, 4 of them undeclared and 37 of them writes.
    `check:module-boundary` now judges them, under two rules with two ledgers:
    **R1** is item 4 with its predicate widened from `references` to every statement
-   `sqlTableAccesses` recognises, and **R2** is that a migration owned by `A` may not
+   `sqlTableAccesses` recognises — DML, knex builders and, since issue #108, DDL against an
+   existing table (`create index … on`, `alter table`, `drop table`, `drop index`,
+   `comment on`, triggers), which counts as a write — and **R2** is that a migration owned by `A` may not
    **write** a table owned by `B` *whether or not R1 holds* — a declaration is an
    ordering-and-presence fact and a write is an ownership fact, so seeding, reseeding and
    correcting a module's rows is that module's own migration's job. Kernel-owned tables are
@@ -80,6 +93,154 @@ number", never pick a number, never edit an execution list.
    switchable: that makes the owner's activation control a dead switch (`module-composition.md`
    item 4a), and it is the case that produced the feature.
    `specs/097-migration-sql-boundary/contracts/migration-cross-module-sql.md` is normative.
+
+   **R2's one exception is column-granular** (`specs/178-extensible-columns/`, Constitution I as
+   amended to 4.2.0): an installed package that declares extension columns on an extensible host
+   owns its `x_<moduleId>_*` columns, so its own migration may `update "<host>" set` them — every
+   set column its own, and nothing else in the statement a write. The columns themselves are never
+   created by a hand-written migration: the platform generates that DDL from the declaration, as a
+   step at the head of the declaring module's block, and records it in the `schema_extensions`
+   ledger. A module of this repository does not declare extensions at all (the composer refuses a
+   `schemaExtensions` export from a workspace module package); it owns its tables or uses a side
+   table. A **deployment overlay module** declares them as an installed package does, from its
+   `backend` export and nowhere else under `apps/<deployment>/` (`specs/190-overlay-full-modules/`
+   FR-065 – FR-066): V9 – V11 hold with the overlay id as the declaring module and the dependency
+   closure walked over core, the installed packages and the deployment's overlays, and the
+   generated step, the ledger rows, the verifier, `module:schema-extensions` and the `orphaned`
+   columns a hard uninstall leaves are a package's, under the overlay's id. And the owner of an extensible table owes the other side: a migration that rebuilds one
+   (`drop table`, `rename to`, a `create table … as select` copy) loses every extension's columns,
+   which `check:extensible-tables` refuses on the merge request and the preservation test in
+   `test:backend` catches after the merge. In an **instance** every module arrives as an installed
+   package or as a deployment overlay module, and there R2 is not a review finding but a refusal:
+   the platform's foreign-schema guard wraps every package migration and refuses a write to a
+   table the module does not own at `migrate`, letting through only R2's ledger entries
+   (`composer:generate` renders them into `FIRST_PARTY_FOREIGN_WRITE_EXEMPTIONS`). An overlay
+   module's migrations take the same guard with **no** exemption (`overlay-modules.md`, OR-4), in
+   an instance and in this repository's `backend/src/apps/` alike — so R2 reads them, and no R2
+   entry excuses one. So a new R2 write in this tree is also a broken `migrate` for every client
+   until it is ledgered or repaired.
+4b. **A side table on an extensible host is declared, and the platform verifies it**
+   (`specs/187-side-table-extensions/`, D-294; rung D1 of the data ladder). A *side table* is a
+   table of your module whose primary key is exactly one column, and that column is a foreign key
+   to an extensible host's primary key. The extensible hosts are the custom-field host bindings
+   (`CUSTOM_FIELD_HOST_BINDINGS` in `@endora-commerce/contracts`; read the list there, D-100), each named
+   `<ownerModuleId>.<EntityClassName>` — `organizations.Organization`, `orders.Order`. The rules
+   are the same for a core module, an installed package and an overlay module. The origin appears
+   in messages and list rows only.
+
+   - **Declare it in the manifest**:
+     `extends: [{ entity: '<ownerModuleId>.<EntityClassName>', table: '<own table>' }]`. There are
+     at most 16 entries, and `table` is a lower-case identifier of at most 63 bytes. The host's
+     owner must be in your `dependencies` closure (item 4's edge), which also orders your
+     migration after the one that creates the host. The manifest-registry derivation refuses a
+     bad entry before anything opens (`EntityExtensionInvalidError`): `declaration-shape`,
+     `host-not-extensible` (the message lists the hosts), `host-not-a-dependency`,
+     `self-extension` (the host's own module keeps a 1:1 table as ordinary ownership and declares
+     nothing) and `duplicate-table` (the same table twice in one manifest, or declared by two
+     modules). Every `module:*` command, boot, `migrate` and `audit-packages` go through that
+     derivation.
+   - **Shape the entity as the host requires.** Every ORM initialisation checks it in
+     `discovery.afterDiscovered`, after D2's table-mapping rule. An entity of the declaring module
+     maps the table (`table-not-owned`). It has one primary-key property (`primary-key-not-single`),
+     of the host key's type, `uuid` (`primary-key-type-mismatch`). Its tenancy follows its host
+     (Principle XI), and it never carries a copy of a tenant key that could go stale when the host
+     moves (`tenancy-mismatch`, or `host-scope-not-offered`):
+
+     | Host classification | Hosts | The side entity is |
+     | --- | --- | --- |
+     | global, the tenant root | `organizations` | `@GlobalEntity()`, or `@OrgScoped()` whose tenant key is the primary-key property |
+     | global | `products`, `categories` | `@GlobalEntity()` |
+     | org | `orders`, `customer_accounts`, `quote_requests`, `crm_opportunities` | `@TransitivelyScoped('<HostClass>', '<pkProperty>')` |
+     | rule | `projects`, `tasks`, `project_comments` | `@RuleScoped()` |
+     | transitive | `crm_opportunity_comments` | none: `host-scope-not-offered`, so this host takes no side table |
+
+   - **Create it in your own migration**, with a foreign key from the primary-key column to the
+     host's `id`, `on delete cascade`. The foreign-schema guard reads `references` as no write
+     (R-15), so an installed package's or an overlay's migration passes it. One catalog query
+     then checks every declared table: the table exists (`table-missing`); a foreign key equal to
+     its primary key references the declared host's primary key (`foreign-key-missing`); and that
+     key cascades (`foreign-key-not-cascade`). `migrateUpVerified` runs the check inside the
+     migration transaction after D2's verifier, for `migrate up`, `migrate fresh` and lifecycle
+     `install`, and a finding rolls the whole run back. `composeApp` runs it read-only at boot,
+     after D2's boot check, and a finding stops the start. Every finding of a run is reported at
+     once (`EntityExtensionDriftError`). `table-missing` is waived only for a package whose
+     schema is gone by design: no registration row, and none of its migrations recorded.
+   - **An undeclared side table is reported.** The same query finds tables nobody declared: any
+     table whose whole primary key is also a foreign key into a host table, whatever its on-delete
+     action (`cascade`, `restrict`, `set null`…); the cascade is judged only once it is declared
+     (`foreign-key-not-cascade`). One
+     that a composed module's entity maps is `undeclared-entity-extension`, and it is refused at
+     `migrate` and at boot: `ENTITY_EXTENSION_UNDECLARED_POLICY`
+     (`packages/platform/src/db/entity-extension-verifier.ts`) is `'refuse'` from 0.114.0, after
+     one release at `'warn'` (OR-8). Declare the table in `extends`; there is no switch back to
+     `warn` outside a test's injected `policy`. One that no composed module maps is `unowned-entity-extension`, which is always a
+     `warn`, because no author can fix residue by declaring it. A table the host's own module
+     maps is neither. `module:schema-extensions list` prints every side table as an
+     `entity-extension` row (`verified`, `violation:<rule>`, `undeclared` or `unowned`). The rows
+     are derived on each run and never written to the `schema_extensions` ledger, and `drop`
+     does not apply to side tables.
+   - **Writes are your module's own Commands** (Principle XIII). The platform offers no write path
+     into a side table. To create the side row in the same transaction as the host row, register
+     a `beforeCommit` hook (`specs/176-command-hooks-outbox/`) on the host's hookable action,
+     for example `ORGANIZATION_HOOKABLE_ACTIONS.create`. Inside it, run your own Command with
+     `ctx.run(…)`, which runs on the host Command's transaction, and report the field **names**
+     with `ctx.noteAuditChanges([...])`, never their values (`audit-state.md`). A refusal from
+     the hook rolls the host write back.
+   - **Reads go through the host's read port.** A declaring module may register one loader per
+     host with `ctx.entityExtensionLoaders([{ host, schema, load }])`. The registry refuses a loader
+     on an undeclared host (`loader-without-extension`), a second loader for the same host
+     (`duplicate-loader`) and a registration after the composition is sealed
+     (`registration-after-seal`). A consumer passes `include: ['extensions.<moduleId>']` to the
+     host's read port. The loader runs once per read, with the ids of the records the port already
+     authorised, on the port's entity manager, in the caller's tenant context, and it must not
+     widen scope (`withSystemScope`). Every value is parsed with `schema`, and a refused value is
+     `EntityExtensionLoaderOutputError`, a 500. A key that no composed module registered a loader
+     for is `422 ENTITY_EXTENSION_UNCLAIMED`. That depends on the build, never on presence. Serving
+     the key on the host's admin read as well (`adminReads: true`) is
+     `specs/193-admin-form-extensions/` FR-015's opt-in.
+   - **A side table of an `org` host is read and written only through the host's scope** (issue
+     #1980). `@TransitivelyScoped` registers the chain that discovery verifies and attaches **no**
+     query filter, and the org-write guard (`tenancy/org-write-guard.ts`) judges `@OrgScoped`
+     classes only. So the side table has no tenant guard of its own: a bare `em.find` of the side
+     entity returns every organization's rows in any tenant context, and a flush writes any of
+     them. D-294 (OR-9, research R-6) put the guard in the host's scope instead, so a side row is
+     reached only for a host row the caller's scope has already answered:
+     - **read** it through your loader, which receives only the ids the host's port authorised,
+       or in your own code by loading the host row under its `@OrgScoped` filter first and the
+       side row by primary key only for a host that answered (the `QuoteRequestAccountPolicy`
+       precedent, whose entity comment records the discipline);
+     - **write** it from your own Command, after loading the host row the same way, or from a
+       `beforeCommit` hook on the host's action, which runs for a host row the host's Command
+       has already authorised;
+     - a read by primary key under a named `withSystemScope` is admissible only for a host row
+       the caller has already been authorised for (enforcement reads, feature 146 R11), never to
+       find which host rows have a side row.
+
+     **`organizations` is the exception, because its scope is global.** `Organization` is a
+     `@GlobalEntity()`, and `organizationDetailsPort` answers any organization to any in-process
+     caller and hands its id to the loader. On that host the side entity's own decorator is the
+     only guard: `@OrgScoped()` keyed by its primary key answers nothing across tenants, and a
+     `@GlobalEntity()` side row is readable by any in-process caller, exactly as the
+     organization itself is — by design, so choose `@OrgScoped()` for anything a tenant must not
+     see of another. `backend/test/contract/quote_requests/side-table-host-scope.test.ts` pins
+     both halves; a platform filter on transitive side entities (OR-9's option B) turns its first
+     case red, and this bullet changes with it.
+   - **Off keeps the rows and withdraws everything else** (Principle XVII). While the module is
+     off, its loader is not called and the record carries no key for it (absent, not `null`),
+     its hooks do not run, and its routes and ports are gated as for any module. A host write
+     that carries `extensions.<moduleId>` input is refused `422 COMMAND_EXTENSION_UNCLAIMED`,
+     exactly as if the module were not installed. Switching it back on restores all of it. The
+     off-state test of `module-activation.md` item 6 covers the hook and the include.
+   - **Uninstall drops only your table.** `module:uninstall --hard` reverts your own migrations,
+     and your `down()` drops your own table. Nothing on the host changes, and the guard refuses
+     a `down()` that drops a table another module's entity maps. Uninstalling the host while you
+     are installed is refused with `dependents-block`. A hard delete of a host row cascades to its
+     side row, and a soft delete (`deleted_at`) leaves it.
+
+   `contracts/verification-rules.md`, `contracts/entity-extension-declaration.md` and
+   `contracts/extension-attributes-read-ports.md` of that spec are normative. The published guide
+   for instance authors is `docs/docs/architecture/side-table-extensions.md`, and
+   `backend/src/apps/example/modules/example_erp_keys/` is the reference module.
 5. **Renaming an applied migration class costs a database rebuild.** Since feature 072 there
    is no frozen name map and nothing in the repository forbids the rename — but
    `mikro_orm_migrations` stores the **class name**, so every database that already ran the
@@ -113,8 +274,13 @@ number", never pick a number, never edit an execution list.
 **Entities are registered the same way.** `backend/src/db/entities-registry.generated.ts`
 comes out of the same command and the same walk: add the `@Entity()` class under the
 module's `entities/`, run `composer:generate`, commit the artefact. An **overlay** module
-contributes to neither — it can ship no migration (D-106), so the generator refuses an entity
-or a migration under `backend/src/apps/` rather than emitting schema nothing creates.
+contributes to neither. Since D-297 (`overlay-modules.md`, #1850) it may own entities and
+migrations, and they are **discovered at runtime** from the deployment root — `backend.ts`'
+`entities` export, and the module's `migrations/` read file by file, with origin `overlay` —
+take the foreign-schema guard with no deployment exemption, and are never baked into the
+committed registries: the generator validates an entity or a migration under
+`backend/src/apps/` (classification, `/legacy` imports, filename and class agreement, the
+module-scoped name) and emits none of it.
 
 **A module that has become a workspace package contributes to all four artefacts, with a
 bare specifier** (feature 080, T041a; D-149). Until then the generator had no notion of one:
@@ -186,6 +352,24 @@ hand. **The ranges a module package peers on come from the applications, plural*
 reason — `react` and `lucide-react` are declared by `admin` and by no other member — and which
 workspace members are applications is derived from the shape of their `pnpm-workspace.yaml` entry
 (a literal names one deployable, a glob enumerates a library family), never from a list.
+
+**And `backend/package.json`'s dependency on every module package, on the same terms** (issue
+#445). The generated manifest index imports every module's manifest by bare specifier, whatever
+layers it ships, so a module package the backend does not declare is `ERR_MODULE_NOT_FOUND` at
+`overlay:check` and at every boot. Until then each new module added the line by hand. The backend
+is found as the member whose directory holds the manifest index, not by its name; the population
+is every module package this run derived, not the names the committed index registers, because
+`composer:generate` runs after this command and a module scaffolded a moment ago is in the first
+set only. `manifests:check` refuses either application manifest drifting. **Do not add the entry
+by hand** — run `manifests:generate`.
+
+**A new package needs one generator run before its build, and none between.** The first run admits
+a package it is writing a first `package.json` for (it cannot have been built — nothing builds a
+non-member) and renders its `LICENSE` and `README.md` from the manifest it is about to write. Any
+later run — `manifests:generate` or `manifests:check` — refuses a package that has a manifest and no
+`dist`, because D-181's peer/devDependency split is read off the package's emitted declarations and
+a render without them is a fail-closed guess. That refusal is intended, not a defect: `pnpm install`,
+build the package, then regenerate or check.
 
 **Run `pnpm install --lockfile-only` in the same breath and commit `pnpm-lock.yaml`.** A generated
 manifest changes what a workspace declares, so `pnpm-lock.yaml` goes stale the moment the render

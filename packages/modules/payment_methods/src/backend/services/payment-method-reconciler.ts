@@ -1,4 +1,5 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
+import { paymentMethodUpsertSchema } from '@endora-commerce/contracts';
 import type {
   PaymentMethodSeedApi,
   PaymentMethodSeedDefaults,
@@ -70,11 +71,15 @@ export class PaymentMethodReconciler implements PaymentMethodSeedApi {
       // missing adapter link (e.g. a legacy row predating this feature).
       if (!existing.adapter) {
         existing.adapter = adapterKey;
-        await em.persistAndFlush(existing);
+        await em.persist(existing).flush();
       }
       return { row: recordOf(existing), created: false };
     }
 
+    paymentMethodUpsertSchema.parse({
+      name: defaults.name, kind: defaults.type,
+      additionalPrice: Number(defaults.additionalPrice ?? '0'), currency: defaults.currency,
+    });
     const row = em.create(PaymentMethod, {
       code: defaults.code,
       name: defaults.name,
@@ -82,6 +87,7 @@ export class PaymentMethodReconciler implements PaymentMethodSeedApi {
       adapter: adapterKey,
       status: defaults.status ?? 'active',
       additionalPrice: defaults.additionalPrice ?? '0',
+      currency: defaults.currency ?? null,
       statusOnPending: defaults.statusOnPending ?? 'new',
       statusOnSuccess: defaults.statusOnSuccess ?? 'paid',
       // Feature 085 (FR-003) — see the twin default in
@@ -91,7 +97,7 @@ export class PaymentMethodReconciler implements PaymentMethodSeedApi {
       // exist to correct (`contracts/foreign-write-repair.md` §4).
       statusOnFailure: defaults.statusOnFailure ?? 'on_hold',
     });
-    await em.persistAndFlush(row);
+    await em.persist(row).flush();
     return { row: recordOf(row), created: true };
   }
 
@@ -123,6 +129,7 @@ function recordOf(row: PaymentMethod): PaymentMethodSeedRecord {
     adapter: row.adapter,
     status: row.status,
     additionalPrice: row.additionalPrice,
+    currency: row.currency,
     statusOnPending: row.statusOnPending,
     statusOnSuccess: row.statusOnSuccess,
     statusOnFailure: row.statusOnFailure,

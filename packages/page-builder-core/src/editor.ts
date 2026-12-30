@@ -14,6 +14,8 @@ export { Puck } from '@puckeditor/core';
 
 export { createPageBuilderEditorPlugin } from './editor/page-builder-plugin.js';
 export {
+  EMAIL_INITIAL_UI,
+  EMAIL_VIEWPORTS,
   PUCK_LEGACY_DND,
   PUCK_LEGACY_VIEWPORTS,
   withPuckLegacySideBar,
@@ -37,6 +39,12 @@ export {
   readPuckZoneIndexes,
   getZoneParentComponentType,
   isColumnContentZone,
+  CAROUSEL_SLIDE_TYPES,
+  ROOT_ONLY_TYPES,
+  SECTION_GROUP_TYPE,
+  SECTION_GROUP_CHILD_TYPES,
+  isRootZone,
+  isSectionGroupContentZone,
   isContentSliderSlidesZone,
   isRowContentZone,
   shouldRevertPuckAction,
@@ -47,6 +55,18 @@ export {
   resolveContentSliderSlideIndex,
 } from './editor/puck-action-guards.js';
 export { resolvePuckDndElement } from './editor/puck-dnd-element.js';
+export {
+  TABS_TYPE,
+  EditorTabsPreviewSync,
+  editorShownTab,
+  editorTabLabels,
+  tabsPreviewUiForSelection,
+  editorTabsPreviewUi,
+  getEditorTabsPreviewFromUi,
+  resolveTabsPanelForItem,
+  useEditorTabsPreview,
+  type EditorTabsPreviewUi,
+} from './editor/editor-tabs-preview.js';
 export {
   carouselEditorPageCount,
   clampEditorCarouselPage,

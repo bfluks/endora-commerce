@@ -42,7 +42,6 @@
  * variable that exists for exactly this case, a platform executed out of a
  * checkout against an instance laid out elsewhere.
  */
-import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,14 +50,14 @@ import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { migratedDatabase, type MigratedDatabase } from '../../helpers/migrated-database.js';
+
 const BACKEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const PACKAGE_ROOT = resolve(BACKEND_ROOT, '..', 'packages', 'demo-composition');
 
-/** Migrations, then five composed CLI runs. */
+/** A migrated database, then five composed CLI runs. */
 const SUITE_TIMEOUT_MS = 900_000;
 
-const RUN = randomBytes(4).toString('hex');
-const SHOP_DB = `dis_${RUN}_shop_test`;
 const INSTANCE_CLI = ['pnpm', 'exec', 'tsx', 'test/fixtures/demo/instance-shaped-cli.ts'];
 /** A default channel code an operator chose, as the paid demo's `pl_default`. */
 const CONFIGURED_CHANNEL_CODE = 'pl_default';
@@ -69,20 +68,6 @@ const DEMO_ROLE_HOLDERS: Readonly<Record<string, string>> = {
   'sales-rep@demo.local': 'sales_representative',
   'sales-rep-other@demo.local': 'sales_representative',
 };
-
-/** `DATABASE_URL`'s host, port and credentials, with the database replaced. */
-function dsnFor(database: string): string {
-  const declared = process.env['DATABASE_URL'];
-  if (declared === undefined || declared === '') {
-    throw new Error(
-      'demo instance shape: DATABASE_URL is not set. This test provisions its own throwaway ' +
-        'database from the running invocation’s DSN and cannot invent one.',
-    );
-  }
-  const url = new URL(declared);
-  url.pathname = `/${database}`;
-  return url.toString();
-}
 
 async function run(
   label: string,
@@ -143,9 +128,18 @@ interface ShopState {
   readonly defaultChannelCode: string;
   readonly demoProducts: number;
   readonly soldOnDefaultChannel: number;
+  /** Issue #2680 — demo categories assigned to the system-default channel. */
+  readonly categoriesOnDefaultChannel: number;
   readonly menus: number;
   readonly pricedDemoProducts: number;
 }
+
+/** The demo's thirteen categories: the root, four sections and eight leaves (`catalog`'s demo rows). */
+const DEMO_CATEGORY_SLUGS = [
+  'catalog',
+  'fasteners', 'tools', 'electronics', 'safety',
+  'screws', 'bolts', 'wrenches', 'drills', 'cables', 'sensors', 'gloves', 'helmets',
+];
 
 async function shopState(client: Client): Promise<ShopState> {
   const roles = await client.query<{ email: string; role_code: string | null }>(
@@ -162,6 +156,7 @@ async function shopState(client: Client): Promise<ShopState> {
     await client.query<{
       products: string;
       sold: string;
+      categories: string;
       menus: string;
       priced: string;
     }>(
@@ -171,10 +166,16 @@ async function shopState(client: Client): Promise<ShopState> {
             join products p on p.id = scp.product_id
             join sales_channels ch on ch.id = scp.sales_channel_id
            where p.slug like 'demo-%' and ch.system_default)::text as sold,
+         (select count(*) from sales_channel_categories scc
+            join categories c on c.id = scc.category_id
+            join sales_channels ch on ch.id = scc.sales_channel_id
+           where c.slug = any($1) and ch.system_default)::text as categories,
          (select count(*) from megamenus)::text as menus,
-         (select count(distinct plp.product_id) from price_list_products plp
-            join products p on p.id = plp.product_id
+         (select count(distinct e.product_id) from price_list_matrix_entries e
+            join price_lists b on b.id = e.price_list_id and b.is_system
+            join products p on p.id = e.product_id
            where p.slug like 'demo-%')::text as priced`,
+      [DEMO_CATEGORY_SLUGS],
     )
   ).rows;
   return {
@@ -182,6 +183,7 @@ async function shopState(client: Client): Promise<ShopState> {
     defaultChannelCode: channel!.code,
     demoProducts: Number(counts!.products),
     soldOnDefaultChannel: Number(counts!.sold),
+    categoriesOnDefaultChannel: Number(counts!.categories),
     menus: Number(counts!.menus),
     pricedDemoProducts: Number(counts!.priced),
   };
@@ -189,6 +191,7 @@ async function shopState(client: Client): Promise<ShopState> {
 
 describe('`demo seed` on a CLI-scaffolded instance', () => {
   const roots: string[] = [];
+  let database: MigratedDatabase | undefined;
   let shop: Client;
   let withoutReport: string;
   let without: ShopState;
@@ -198,18 +201,15 @@ describe('`demo seed` on a CLI-scaffolded instance', () => {
   let remainingDemoAdmins: number;
 
   beforeAll(async () => {
-    const admin = new Client({ connectionString: dsnFor('postgres') });
-    await admin.connect();
-    try {
-      await admin.query(`drop database if exists "${SHOP_DB}" with (force)`);
-      await admin.query(`create database "${SHOP_DB}"`);
-    } finally {
-      await admin.end();
-    }
-    const url = dsnFor(SHOP_DB);
-    await run('migration:up', ['pnpm', 'exec', 'tsx', 'src/db/migrate.ts', 'up'], {
-      DATABASE_URL: url,
+    // Exactly what `migration:up` from empty leaves — a clone of this run's
+    // template with its seeded channel withdrawn, because the first boot below
+    // is what has to create the channel, under the code the operator chose.
+    database = await migratedDatabase('dis', async (url) => {
+      await run('migration:up', ['pnpm', 'exec', 'tsx', 'src/db/migrate.ts', 'up'], {
+        DATABASE_URL: url,
+      });
     });
+    const url = database.url;
 
     const empty = emptyInstanceRoot();
     const installed = instanceRootWithComposition();
@@ -253,21 +253,16 @@ describe('`demo seed` on a CLI-scaffolded instance', () => {
   afterAll(async () => {
     if (shop !== undefined) await shop.end();
     for (const root of roots) rmSync(root, { recursive: true, force: true });
-    const admin = new Client({ connectionString: dsnFor('postgres') });
-    await admin.connect();
-    try {
-      await admin.query(`drop database if exists "${SHOP_DB}" with (force)`);
-    } finally {
-      await admin.end();
-    }
+    await database?.drop();
   }, SUITE_TIMEOUT_MS);
 
   describe('with no composition installed — the ordinary instance (D-216)', () => {
     it('seeds the modules’ own rows and leaves the shop unwired, with its administrators able to sign in', () => {
       // The defect's exact state, reproduced: this is what every CLI-scaffolded
       // instance got, because none of them had a composition.
-      expect(without.demoProducts).toBe(203);
+      expect(without.demoProducts).toBe(204);
       expect(without.soldOnDefaultChannel).toBe(0);
+      expect(without.categoriesOnDefaultChannel).toBe(0);
       // The administrators are the exception, and no longer part of that
       // state: an account is created already holding its role, by its own
       // module, because an administrator without one is refused everywhere —
@@ -289,8 +284,15 @@ describe('`demo seed` on a CLI-scaffolded instance', () => {
     });
 
     it('sells every demo product on the system-default channel', () => {
-      expect(withComposition.demoProducts).toBe(203);
-      expect(withComposition.soldOnDefaultChannel).toBe(203);
+      expect(withComposition.demoProducts).toBe(204);
+      expect(withComposition.soldOnDefaultChannel).toBe(204);
+    });
+
+    // Issue #2680 — a channel with category assignments shows only its assigned categories, so a
+    // tree that joined no channel would vanish from a default channel an operator has assigned
+    // categories to. The composition assigns the whole demo tree there, as the admin create does.
+    it('shows every demo category on the system-default channel', () => {
+      expect(withComposition.categoriesOnDefaultChannel).toBe(DEMO_CATEGORY_SLUGS.length);
     });
 
     it('keeps the default channel code the operator configured', () => {
@@ -303,7 +305,7 @@ describe('`demo seed` on a CLI-scaffolded instance', () => {
 
     it('builds the menu and prices the catalogue, as the host’s demo always did', () => {
       expect(withComposition.menus).toBe(1);
-      expect(withComposition.pricedDemoProducts).toBe(203);
+      expect(withComposition.pricedDemoProducts).toBe(204);
     });
 
     it('prints no "no composition" notice, and the buyer the composition creates', () => {
@@ -321,6 +323,7 @@ describe('`demo seed` on a CLI-scaffolded instance', () => {
     it('withdraws the products and the links the composition made', () => {
       expect(afterReset.demoProducts).toBe(0);
       expect(afterReset.soldOnDefaultChannel).toBe(0);
+      expect(afterReset.categoriesOnDefaultChannel).toBe(0);
       expect(afterReset.menus).toBe(0);
     });
   });

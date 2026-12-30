@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ApiError, apiClient, useUnsavedChangesPrompt } from '@endora-commerce/admin-kit/lib';
-import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select } from '@endora-commerce/admin-kit/ui';
-import { OrganizationPicker, CustomerGroupPicker } from '@endora-commerce/admin-kit/components';
+import { Link } from 'react-router-dom';
+import { ApiError, apiClient } from '@endora-commerce/admin-kit/lib';
+import { Alert, AlertDescription, Button, EditorSection, Label } from '@endora-commerce/admin-kit/ui';
+import { OrganizationPicker, CustomerGroupPicker, useConfirmDialog } from '@endora-commerce/admin-kit/components';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { addressKindLabels } from '../lib/labels.js';
 
 interface CommonProps {
   customerId: string;
@@ -35,115 +37,192 @@ function useAction(onChanged: () => void): {
   return { busy, error, run };
 }
 
-export function OrganizationAssignmentPanel({
+/**
+ * Issue #1517 (UX audit SALES-22) — the organization as a field of the Profile
+ * tab's account section, not a card of its own holding one picker and one
+ * button. The picker starts on the current organization; *Assign* is live
+ * once another one is picked, and applies at once, like every control in that
+ * section (its heading carries the `ImmediateBadge`). Mount it with
+ * `key={organizationId}` so a re-read after the change resets the draft.
+ */
+export function OrganizationAssignmentField({
   customerId,
+  customerName,
+  customerEmail,
   organizationId,
+  organizationName,
+  canManage,
+  onNotice,
   onChanged,
-}: CommonProps & { organizationId: string | null }): ReactNode {
+}: CommonProps & {
+  organizationId: string | null;
+  organizationName: string | null;
+  /** The customer as the detach question names them. */
+  customerName: string;
+  customerEmail: string;
+  /** `customers:manage` — without it the detach is not offered (the server refuses it). */
+  canManage: boolean;
+  /**
+   * Issue #3239 — what the last detach did, or `null` to clear it. The page keeps
+   * the status line, outside this field: the field remounts on the new
+   * organization, and a live region mounted with its text already in it is
+   * often not announced.
+   */
+  onNotice?: (message: string | null) => void;
+}): ReactNode {
   const t = useTranslation('customers');
   const { busy, error, run } = useAction(onChanged);
-  const [orgId, setOrgId] = useState<string | null>(null);
+  const { confirm, confirmDialog } = useConfirmDialog();
+  const [orgId, setOrgId] = useState<string | null>(organizationId);
+  const label = t('detail.field.organization');
+  // Issue #3239 — a customer whose organization is their own personal one has
+  // nothing to be detached from: the request succeeds and changes nothing. The
+  // customer read does not say which kind it is, so the organization is read,
+  // and the action appears once it says a company — not offered and then taken
+  // back. If the read fails, the action is offered as before.
+  const [isPersonal, setIsPersonal] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!organizationId || !canManage) return;
+    let live = true;
+    apiClient
+      .get<{ data: { isPersonal?: boolean } }>(`/api/v1/admin/organizations/${organizationId}`)
+      .then((res) => {
+        if (live) setIsPersonal(res.data.isPersonal === true);
+      })
+      .catch(() => {
+        if (live) setIsPersonal(false);
+      });
+    return (): void => {
+      live = false;
+    };
+  }, [organizationId, canManage]);
+
+  const detach = async (): Promise<void> => {
+    const organization = organizationName ?? '';
+    onNotice?.(null);
+    const ok = await confirm({
+      title: t('detail.org.detach.title', { name: customerName, organization }),
+      message: t('detail.org.detach.message', { name: customerName, email: customerEmail, organization }),
+      confirmLabel: t('detail.org.detach.action'),
+      destructive: true,
+      action: () => apiClient.delete(`/api/v1/admin/customers/${customerId}/organization`),
+      describeError: (err) => (err instanceof ApiError ? err.envelope.error.message : t('detail.actionError')),
+    });
+    if (!ok) return;
+    onNotice?.(t('detail.org.detach.done', { name: customerName, organization }));
+    onChanged();
+  };
 
   return (
-    <Card className="mb-4">
-      <CardHeader>
-        <CardTitle>{t('detail.org.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        <div className="space-y-2">
-          <Label htmlFor="assign-org">{t('detail.org.assignLabel')}</Label>
-          <div className="flex gap-2">
-            <OrganizationPicker id="assign-org" value={orgId} onChange={setOrgId} className="flex-1" />
-            <Button
-              disabled={busy || !orgId}
-              onClick={(): void => {
-                if (!orgId) return;
-                void run(() => apiClient.post(`/api/v1/admin/customers/${customerId}/organization`, { organizationId: orgId }));
-              }}
-            >
-              {t('detail.org.assign')}
-            </Button>
-          </div>
+    <div className="space-y-2">
+      <Label htmlFor="assign-org">{label}</Label>
+      <div className="flex gap-2">
+        <OrganizationPicker
+          id="assign-org"
+          value={orgId}
+          onChange={setOrgId}
+          ariaLabel={label}
+          clearable={false}
+          {...(organizationName === null ? {} : { selectedLabel: organizationName })}
+          className="min-w-0 flex-1"
+        />
+        <Button
+          variant="outline"
+          disabled={busy || orgId === null || orgId === organizationId}
+          aria-busy={busy}
+          onClick={(): void => {
+            if (!orgId) return;
+            void run(async () => {
+              await apiClient.post(`/api/v1/admin/customers/${customerId}/organization`, { organizationId: orgId });
+              // The last detach's message no longer describes where the customer is.
+              onNotice?.(null);
+            });
+          }}
+        >
+          {t('detail.org.assign')}
+        </Button>
+      </div>
+      {organizationId && canManage && isPersonal === false ? (
+        <div className="space-y-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="-ml-2"
+            disabled={busy}
+            aria-describedby="assign-org-unassign-hint"
+            onClick={(): void => void detach()}
+          >
+            {t('detail.org.unassign')}
+          </Button>
+          {/*
+            D-178 — the operation moves the customer to their own personal
+            organization rather than leaving them without one, and the button
+            said "Unassign", which described the outcome it used to have.
+          */}
+          <p id="assign-org-unassign-hint" className="text-xs text-muted-foreground">
+            {t('detail.org.unassignHint')}
+          </p>
         </div>
-        {organizationId ? (
-          <div className="space-y-1">
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={(): void => void run(() => apiClient.delete(`/api/v1/admin/customers/${customerId}/organization`))}
-            >
-              {t('detail.org.unassign')}
-            </Button>
-            {/*
-              D-178 — the operation moves the customer to their own personal
-              organization rather than leaving them without one, and the button
-              said "Unassign", which described the outcome it used to have.
-            */}
-            <p className="text-sm text-muted-foreground">{t('detail.org.unassignHint')}</p>
-          </div>
-        ) : null}
-      </CardContent>
-    </Card>
+      ) : null}
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+      {confirmDialog}
+    </div>
   );
 }
 
-export function CustomerGroupPanel({
+/**
+ * Issue #1517 — the customer group as a field beside the organization: the
+ * picker starts on the current group and clears to "no group"; *Set* applies
+ * whichever differs, at once. Mount it with `key={customerGroupId}`.
+ */
+export function CustomerGroupField({
   customerId,
   customerGroupId,
   onChanged,
 }: CommonProps & { customerGroupId: string | null }): ReactNode {
   const t = useTranslation('customers');
   const { busy, error, run } = useAction(onChanged);
-  const [groupId, setGroupId] = useState<string | null>(null);
+  const [groupId, setGroupId] = useState<string | null>(customerGroupId);
+  const label = t('detail.field.group');
 
   return (
-    <Card className="mb-4">
-      <CardHeader>
-        <CardTitle>{t('detail.group.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {error ? (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        ) : null}
-        <div className="space-y-2">
-          <Label htmlFor="set-group">{t('detail.group.setLabel')}</Label>
-          <div className="flex gap-2">
-            <CustomerGroupPicker id="set-group" value={groupId} onChange={setGroupId} className="flex-1" />
-            <Button
-              disabled={busy || !groupId}
-              onClick={(): void => {
-                if (!groupId) return;
-                void run(() => apiClient.put(`/api/v1/admin/customers/${customerId}/customer-group`, { customerGroupId: groupId }));
-              }}
-            >
-              {t('detail.group.set')}
-            </Button>
-          </div>
-        </div>
-        {customerGroupId ? (
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={(): void =>
-              void run(() => apiClient.put(`/api/v1/admin/customers/${customerId}/customer-group`, { customerGroupId: null }))
-            }
-          >
-            {t('detail.group.clear')}
-          </Button>
-        ) : null}
-      </CardContent>
-    </Card>
+    <div className="space-y-2">
+      <Label htmlFor="set-group">{label}</Label>
+      <div className="flex gap-2">
+        <CustomerGroupPicker
+          id="set-group"
+          value={groupId}
+          onChange={setGroupId}
+          ariaLabel={label}
+          placeholder={t('detail.group.none')}
+          className="min-w-0 flex-1"
+        />
+        <Button
+          variant="outline"
+          disabled={busy || groupId === customerGroupId}
+          aria-busy={busy}
+          onClick={(): void =>
+            void run(() => apiClient.put(`/api/v1/admin/customers/${customerId}/customer-group`, { customerGroupId: groupId }))
+          }
+        >
+          {t('detail.group.set')}
+        </Button>
+      </div>
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
-interface AdminCustomerAddress {
+/** One line of the addresses section — an address of the customer's Organization book. */
+interface AdminAddressLine {
   id: string;
   kind: 'delivery' | 'billing';
   recipientName: string;
@@ -154,35 +233,35 @@ interface AdminCustomerAddress {
   isDefault: boolean;
 }
 
-export function AddressesPanel({ customerId, onChanged }: CommonProps): ReactNode {
+/** `GET /api/v1/admin/customers/:id/addresses` (`customerAddressBookSchema`). */
+interface AdminCustomerAddressBook {
+  organization: AdminAddressLine[];
+}
+
+export function AddressesPanel({
+  customerId,
+  organizationId = null,
+}: CommonProps & {
+  /** The customer's Organization, whose page edits the book listed here (issue #1294). */
+  organizationId?: string | null;
+}): ReactNode {
   const t = useTranslation('customers');
-  const { busy, error, run } = useAction(onChanged);
-  const [personal, setPersonal] = useState<AdminCustomerAddress[]>([]);
-  const [form, setForm] = useState({
-    kind: 'delivery' as 'delivery' | 'billing',
-    recipientName: '',
-    street: '',
-    city: '',
-    postalCode: '',
-    country: 'PL',
-  });
+  const [book, setBook] = useState<AdminCustomerAddressBook | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  // Warn before leaving with a partially-filled new-address form.
-  useUnsavedChangesPrompt(
-    form.recipientName !== '' ||
-      form.street !== '' ||
-      form.city !== '' ||
-      form.postalCode !== '',
-  );
-
+  // `specs/173-b2c-address-book-merge/` (OD-6) — read-only. The card lists the
+  // book the customer orders from, their Organization's; the personal address
+  // book is gone since release 2. There is no form: the Organization's book is
+  // edited on its own page (issue #1294), which the card links to.
   const load = useCallback(async (): Promise<void> => {
     try {
-      const res = await apiClient.get<{ data: { personal: AdminCustomerAddress[] } }>(
+      const res = await apiClient.get<{ data: AdminCustomerAddressBook }>(
         `/api/v1/admin/customers/${customerId}/addresses`,
       );
-      setPersonal(res.data.personal);
+      setBook(res.data);
+      setFailed(false);
     } catch {
-      /* surfaced by useAction on mutations */
+      setFailed(true);
     }
   }, [customerId]);
 
@@ -190,66 +269,44 @@ export function AddressesPanel({ customerId, onChanged }: CommonProps): ReactNod
     void load();
   }, [load]);
 
-  const reload = (): void => {
-    void load();
-    onChanged();
-  };
+  const line = (a: AdminAddressLine): ReactNode => (
+    <>
+      <span className="text-muted-foreground">{addressKindLabels.label(t, a.kind)}</span> · {a.recipientName} — {a.street}, {a.postalCode}{' '}
+      {a.city}, {a.country}
+      {a.isDefault ? ` (${t('detail.addresses.default')})` : ''}
+    </>
+  );
 
   return (
-    <Card className="mb-4">
-      <CardHeader>
-        <CardTitle>{t('detail.addresses.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {error ? (
+    <EditorSection title={t('detail.addresses.title')}>
+        {failed ? (
           <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>{t('detail.panel.error')}</AlertDescription>
           </Alert>
         ) : null}
-        {personal.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t('detail.addresses.empty')}</p>
-        ) : (
-          <ul className="divide-y text-sm">
-            {personal.map((a) => (
-              <li key={a.id} className="py-2">
-                <span className="text-muted-foreground">{a.kind}</span> · {a.recipientName} — {a.street},{' '}
-                {a.postalCode} {a.city}, {a.country}
-                {a.isDefault ? ` (${t('detail.addresses.default')})` : ''}
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Select value={form.kind} onChange={(e): void => setForm({ ...form, kind: e.target.value as 'delivery' | 'billing' })}>
-            <option value="delivery">delivery</option>
-            <option value="billing">billing</option>
-          </Select>
-          <Input placeholder={t('detail.addresses.recipient')} value={form.recipientName} onChange={(e): void => setForm({ ...form, recipientName: e.target.value })} />
-          <Input placeholder={t('detail.addresses.street')} value={form.street} onChange={(e): void => setForm({ ...form, street: e.target.value })} />
-          <Input placeholder={t('detail.addresses.city')} value={form.city} onChange={(e): void => setForm({ ...form, city: e.target.value })} />
-          <Input placeholder={t('detail.addresses.postal')} value={form.postalCode} onChange={(e): void => setForm({ ...form, postalCode: e.target.value })} />
-          <Input placeholder={t('detail.addresses.country')} value={form.country} maxLength={2} onChange={(e): void => setForm({ ...form, country: e.target.value.toUpperCase() })} />
-        </div>
-        <Button
-          disabled={busy || !form.recipientName || !form.street}
-          onClick={(): void =>
-            void run(async () => {
-              await apiClient.post(`/api/v1/admin/customers/${customerId}/addresses`, form);
-              setForm({
-                kind: 'delivery',
-                recipientName: '',
-                street: '',
-                city: '',
-                postalCode: '',
-                country: 'PL',
-              });
-              reload();
-            })
-          }
-        >
-          {t('detail.addresses.add')}
-        </Button>
-      </CardContent>
-    </Card>
+        {book ? (
+          <section aria-labelledby="customer-addresses-organization" className="space-y-1">
+            <h3 id="customer-addresses-organization" className="text-sm font-medium">
+              {t('detail.addresses.organizationBook')}
+            </h3>
+            {book.organization.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t('detail.addresses.empty')}</p>
+            ) : (
+              <ul className="divide-y text-sm">
+                {book.organization.map((a) => (
+                  <li key={a.id} className="py-2">
+                    {line(a)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {organizationId ? (
+              <Button asChild variant="link" className="h-auto min-h-6 p-0">
+                <Link to={`/organizations/${organizationId}`}>{t('detail.addresses.editOnOrganization')}</Link>
+              </Button>
+            ) : null}
+          </section>
+        ) : null}
+    </EditorSection>
   );
 }

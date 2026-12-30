@@ -63,6 +63,8 @@ function feed(token: Partial<ProductFeedDto['token']> = {}): ProductFeedDto {
     selectionRule: { kind: 'all' },
     schedule: null,
     enabled: true,
+    earlyRunOnChange: false,
+    waitingChange: null,
     token: {
       prefix: 'abcdefgh',
       rotatedAt: '2026-08-01T10:00:00.000Z',
@@ -79,6 +81,7 @@ function feed(token: Partial<ProductFeedDto['token']> = {}): ProductFeedDto {
     publishedAt: '2026-08-01T10:00:00.000Z',
     isRunning: false,
     scheduleTooTightWarning: false,
+    pinnedPriceBookWarning: null,
     version: 1,
     createdAt: '2026-08-01T10:00:00.000Z',
     updatedAt: '2026-08-01T10:00:00.000Z',

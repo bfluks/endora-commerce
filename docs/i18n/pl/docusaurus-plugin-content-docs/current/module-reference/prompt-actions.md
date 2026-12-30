@@ -16,7 +16,7 @@ Strona wygenerowana z manifestu modułu, bez żadnych ręcznych zmian. Co moduł
 | | |
 | --- | --- |
 | Identyfikator modułu | `prompt_actions` |
-| Nazwa | Prompt Actions |
+| Nazwa | Prompt actions |
 | Wersja | `1.0.0` |
 | Pakiet | `@endora-commerce/mod-prompt-actions` |
 | Licencja | `MIT` |
@@ -40,6 +40,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 
 | Kod | Etykieta | Wymaga też |
 | --- | --- | --- |
+| `prompt_actions:configure` | Configure the prompt assistant | `settings:read`, `settings:write` |
 | `prompt_actions:use` | Use the prompt assistant | — |
 
 ## Paleta poleceń

@@ -1,8 +1,8 @@
 ---
-title: Composite Products
+title: Composite products
 ---
 
-# Composite Products: grouped, bundle, virtual
+# Composite products: grouped, bundle, virtual
 
 The Catalog supports three product types beyond `simple` /
 `configurable`. Each carries a type-discriminated payload on the PDP
@@ -23,6 +23,16 @@ A parent product with named slots, each with min / max quantity ranges
 and one or more option products to choose between. Use case:
 configurable workstation where the buyer picks a CPU (slot, min=1
 max=1) and add-on accessories (slot, min=0 max=3).
+
+### Members sold in variants {#members-sold-in-variants}
+
+A child of a group and an option of a slot may be `configurable`. The buyer
+chooses its variant on the page of the set, and nothing goes into the cart while
+one is missing. When such a member has no variant left, a child of a group or
+the only option of a required slot makes the set not for sale, with the reason
+on the page; any other option is not offered. Such a member carries `variants`
+in the storefront reply, and `priceVariesByVariant` when its variants have
+prices of their own.
 
 ### Virtual
 
@@ -75,7 +85,9 @@ not a bundle, 404 `PRODUCT_NOT_FOUND`) still apply.
 
 | Code | Status | When |
 | --- | --- | --- |
-| `PRODUCT_TYPE_MISMATCH` | 400 | Calling grouped/bundle endpoints against the wrong parent type |
+| `PRODUCT_TYPE_MISMATCH` | 400 | Calling grouped/bundle endpoints against the wrong parent type; adding a variant to a product that is not configurable (token `variants_need_configurable`, `details.productId`, `productType`) |
+| `SELF_LINK_NOT_ALLOWED` | 400 | A grouped product names itself as a child (token `grouped`, `details.productId`) |
+| `GROUPED_ITEM_ALREADY_EXISTS` | 409 | The child is already in the group (`details.parentProductId`, `childProductId`, `childSku`) |
 | `NESTED_COMPOSITE_NOT_ALLOWED` | 400 | Child / option product is itself grouped or bundle |
 | `INVALID_QUANTITY_RANGE` | 400 | Slot `minQuantity > maxQuantity` |
 | `OPTION_ALREADY_EXISTS` | 409 | Same option product reused in a slot |
