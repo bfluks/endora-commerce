@@ -14,6 +14,10 @@ describe('hiddenFilterCount', () => {
     expect(hiddenFilterCount(params)).toBe(7);
   });
 
+  it('counts *No due date*, which sits under *More filters* (226 FR-038)', () => {
+    expect(hiddenFilterCount(new URLSearchParams('noDueDate=true'))).toBe(1);
+  });
+
   it('counts the hierarchy once whichever parameter carries it', () => {
     expect(hiddenFilterCount(new URLSearchParams('hasSubtasks=true'))).toBe(1);
   });

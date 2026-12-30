@@ -404,6 +404,7 @@
   "common.viewMode.label": "View",
   "common.viewMode.list": "List",
   "common.viewMode.board": "Board",
+  "common.viewMode.calendar": "Calendar",
   "common.multiCombobox.added": "{label} added",
   "common.multiCombobox.noMatches": "No matching entries",
   "common.multiCombobox.remove": "Remove {label}",

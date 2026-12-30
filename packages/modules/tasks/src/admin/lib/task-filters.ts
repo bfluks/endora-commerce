@@ -33,6 +33,7 @@ export const SINGLE_FILTERS = [
   'dueFrom',
   'dueTo',
   'overdue',
+  'noDueDate',
   'linkedKind',
   'linkedId',
   'contextType',
@@ -112,6 +113,7 @@ export function hiddenFilterCount(
     present('parentId'),
     !implied.draft && present('draft'),
     present('private'),
+    present('noDueDate'),
   ].filter(Boolean).length;
   return hidden + Object.keys(readCustomFieldFilterParams(params)).length;
 }

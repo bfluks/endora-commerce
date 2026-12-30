@@ -196,22 +196,22 @@ Q1 ──> 6
 
 ### Phase 4b.2 — The calendar itself
 
-- [ ] T208 [P] [US4] Failing `AT/admin-kit/view-mode-toggle.test.tsx`: three modes when three are given; list and board when
+- [x] T208 [P] [US4] Failing `AT/admin-kit/view-mode-toggle.test.tsx`: three modes when three are given; list and board when
   none are, so CRM's screens do not offer a calendar.
-- [ ] T209 [US4] `KIT/components/view-mode-toggle/ViewModeToggle.tsx` takes `modes`; `common.viewMode.calendar` in
+- [x] T209 [US4] `KIT/components/view-mode-toggle/ViewModeToggle.tsx` takes `modes`; `common.viewMode.calendar` in
   `packages/modules/_i18n/i18n/en.json` and `pl.json`.
-- [ ] T210 [US4] Failing `TK/admin/lib/task-view-address.test.ts`: `view` in the address wins over the remembered view;
+- [x] T210 [US4] Failing `TK/admin/lib/task-view-address.test.ts`: `view` in the address wins over the remembered view;
   without it the remembered one applies; a broken date reads as none; the links of the two counts are the queries of
   `contracts/admin-api.md` §4, with and without an earlier `dueTo`; a task's link leads back to the same view, date and filters.
-- [ ] T211 [US4] Implement `TK/admin/lib/task-view-address.ts`; add `noDueDate` to `lib/task-filters.ts`.
-- [ ] T212 [US4] Failing `AT/modules/tasks/TaskCalendar.test.tsx`: rendered with props alone, outside any *Tasks* address, it asks
+- [x] T211 [US4] Implement `TK/admin/lib/task-view-address.ts`; add `noDueDate` to `lib/task-filters.ts`.
+- [x] T212 [US4] Failing `AT/modules/tasks/TaskCalendar.test.tsx`: rendered with props alone, outside any *Tasks* address, it asks
   the server for the given range, or by view alone when no date is given, and draws each task on the answered day (not the browser's); overdue, draft and private are
   said in words; no control changes a date; the cut at 500 is announced; loading, empty and error are in words.
-- [ ] T213 [US4] Implement `TaskCalendar.tsx`, `TaskWeek.tsx`, `TaskCalendarEntry.tsx` in `TK/admin/components/calendar/` on the kit's
+- [x] T213 [US4] Implement `TaskCalendar.tsx`, `TaskWeek.tsx`, `TaskCalendarEntry.tsx` in `TK/admin/components/calendar/` on the kit's
   frame and month table; read functions in `TK/admin/api.ts`.
-- [ ] T214 [US4] Failing cases in the same file at 390 px: a list of days, each a heading, for the week and the month; entries
+- [x] T214 [US4] Failing cases in the same file at 390 px: a list of days, each a heading, for the week and the month; entries
   come in the order of time in the document.
-- [ ] T215 [US4] Implement `TaskDayList.tsx`.
+- [x] T215 [US4] Implement `TaskDayList.tsx`.
 
 **Verification**: T210 (unit), T208, T212, T214 (components).
 

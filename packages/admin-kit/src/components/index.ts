@@ -342,6 +342,7 @@ export {
   daysFrom,
   isDayKey,
   localDate,
+  monthMatrix,
   rangeCovers,
   rangeTitle,
   visibleRange,
@@ -352,6 +353,7 @@ export {
   dayHeadingLabel,
   dayNumberLabel,
   fullDayLabel,
+  longWeekdayLabel,
   shortWeekdayLabel,
 } from './calendar/day-labels.js';
 export { SegmentedRadio } from './calendar/SegmentedRadio.js';

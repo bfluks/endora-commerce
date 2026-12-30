@@ -12,6 +12,7 @@ import type {
   TaskAssigneeOption,
   TaskAttachment,
   TaskBoard,
+  TaskCalendar,
   TaskBoardCardConfig,
   TaskComment,
   TaskContextOption,
@@ -116,6 +117,18 @@ export const tasksApi = {
   /** The caller's open Tasks, by due date, undated last — narrowed by the list's filters. */
   myTasks(query: URLSearchParams = new URLSearchParams()): Promise<TaskSummary[]> {
     return data(apiClient.get<{ data: TaskSummary[] }>(`${BASE}/mine${tail(query)}`));
+  },
+
+  /**
+   * `GET /tasks/calendar` (`specs/226-department-tasks/contracts/admin-api.md`
+   * §4) — a week or a month in the Tasks time zone: a range (`from`, `to`) or a
+   * view alone, plus the list's filters. `signal` aborts a read nobody waits for.
+   */
+  calendar(query: URLSearchParams, signal?: AbortSignal): Promise<TaskCalendar> {
+    const path = `${BASE}/calendar${tail(query)}`;
+    return data(
+      signal === undefined ? apiClient.get<{ data: TaskCalendar }>(path) : apiClient.get<{ data: TaskCalendar }>(path, { signal }),
+    );
   },
 
   /** One column per status, each with its count and first cards (R-11) — `tasks:read`. */

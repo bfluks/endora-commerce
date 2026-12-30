@@ -404,6 +404,7 @@
   "common.viewMode.label": "Widok",
   "common.viewMode.list": "Lista",
   "common.viewMode.board": "Tablica",
+  "common.viewMode.calendar": "Kalendarz",
   "common.multiCombobox.added": "Dodano: {label}",
   "common.multiCombobox.noMatches": "Brak pasujących pozycji",
   "common.multiCombobox.remove": "Usuń: {label}",
