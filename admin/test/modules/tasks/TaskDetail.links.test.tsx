@@ -1,7 +1,8 @@
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { TaskDetail as TaskDetailData, TaskLink } from '@endora-commerce/contracts';
 import { setMobileViewport } from '../../setup';
 import {
@@ -237,6 +238,16 @@ describe('TaskDetail — linked records (US6)', () => {
     await waitFor(() => expect(postSpy).toHaveBeenCalledWith(`${TASK_PATH}/links`, { kind: 'organization', id: ORGANIZATION_ID }));
   });
 
+  it('226 — offers an Organization to link to a writer holding customers:manage without customers:read (FR-002)', async () => {
+    await renderPage({
+      permissions: ['tasks:read', 'tasks:write', 'customers:manage'],
+      present: ['tasks', 'admin_users', 'organizations'],
+    });
+    await userEvent.click(within(linksSection()).getByRole('button', { name: en('links.add') }));
+    const kinds = within(within(linksSection()).getByLabelText(en('links.kindPicker'))).getAllByRole('option');
+    expect(kinds.map((option) => option.getAttribute('value'))).toEqual(['organization']);
+  });
+
   it('offers only the kinds whose module is on and whose read code the writer holds', async () => {
     await renderPage({ permissions: ['tasks:read', 'tasks:write', 'orders:read', 'crm:read'], present: ['tasks', 'orders', 'quote_requests'] });
     await userEvent.click(within(linksSection()).getByRole('button', { name: en('links.add') }));
@@ -426,7 +437,7 @@ describe('TaskCreate — ?link= and ?context= (US6)', () => {
       await userEvent.click(await within(linked).findByRole('button', { name: en('links.remove', { label: 'Jan Kowalski' }) }));
       expect(within(linked).queryByText(en('create.link.organization.named', { record: 'Jan Kowalski' }))).toBeNull();
       expect(within(linked).getByRole('heading', { name: en('detail.links') })).toHaveFocus();
-      expect(within(linked).getByRole('status')).toHaveTextContent(en('links.removed'));
+      expect(within(linked).getByRole('status')).toHaveTextContent(en('create.link.removed.named', { record: 'Jan Kowalski' }));
       await linkedTo();
       await waitFor(() =>
         expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment', links: [{ kind: 'order', id: ORDER_ID }] }),
@@ -482,6 +493,219 @@ describe('TaskCreate — ?link= and ?context= (US6)', () => {
       expect(within(linked).getByText(en('links.empty'))).toBeInTheDocument();
       await linkedTo();
       await waitFor(() => expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment' }));
+    });
+  });
+
+  describe('what is saved is what the form shows, whatever happens to the address or the lookup (226 FR-005)', () => {
+    const ORGANIZATION_ID = '00000000-0000-4000-8000-0000000000a9';
+    const organization = { id: ORGANIZATION_ID, label: 'Jan Kowalski', personal: true };
+    const BACK = `/orders/${ORDER_ID}`;
+
+    /** What the command palette's *New task* and a second record's *Add task* do: move the address, not the screen. */
+    function Elsewhere(): ReactNode {
+      const navigate = useNavigate();
+      return (
+        <>
+          <button type="button" onClick={(): void => void navigate('/tasks/new')}>
+            palette new task
+          </button>
+          <button type="button" onClick={(): void => void navigate(`/tasks/new?link=quote_request:${QUOTE_ID}`)}>
+            add task on a quote request
+          </button>
+          <button type="button" onClick={(): void => void navigate(`/tasks/new?parent=${TASK_ID}`)}>
+            add sub-task
+          </button>
+        </>
+      );
+    }
+    function Where(): ReactNode {
+      return <p>{`at ${useLocation().pathname}`}</p>;
+    }
+    function open(query: string): void {
+      renderTasks(
+        <Routes>
+          <Route
+            path="/tasks/new"
+            element={
+              <>
+                <TaskCreate />
+                <Elsewhere />
+              </>
+            }
+          />
+          <Route path="/tasks/:id" element={<Where />} />
+          <Route path="/orders/:id" element={<Where />} />
+        </Routes>,
+        { path: `/tasks/new?${query}` },
+      );
+    }
+    /** A lookup the test answers when it chooses to. */
+    function heldLookup(): { answer: (data: unknown[]) => void; fail: () => void } {
+      let resolve: (value: unknown) => void = () => undefined;
+      let reject: (reason: unknown) => void = () => undefined;
+      getSpy.mockImplementation((path: string) =>
+        path.startsWith(`${BASE}/lookups/records?kind=order`)
+          ? new Promise((res, rej) => {
+              resolve = res;
+              reject = rej;
+            })
+          : Promise.resolve({ data: [] }),
+      );
+      return { answer: (data) => resolve({ data }), fail: () => reject(new Error('down')) };
+    }
+    const titled = async (title: string): Promise<void> => {
+      await userEvent.type(await screen.findByLabelText(new RegExp(en('field.title'))), title);
+    };
+    const save = (): Promise<void> => userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    const linksRegion = (): HTMLElement | null => screen.queryByRole('region', { name: en('detail.links') });
+
+    beforeEach(() => {
+      postSpy.mockResolvedValue({ data: taskDetail() });
+    });
+
+    it('opened from an order, then the palette\'s New task: no section, and the Task is saved with no link', async () => {
+      getSpy.mockImplementation((path: string) =>
+        path.startsWith(`${BASE}/lookups/records?kind=order`)
+          ? Promise.resolve({ data: [{ id: ORDER_ID, label: 'ORD-0042', organization }] })
+          : Promise.resolve({ data: [] }),
+      );
+      open(`link=order:${ORDER_ID}`);
+      expect(await screen.findByText(en('create.link.organization.named', { record: 'Jan Kowalski' }))).toBeInTheDocument();
+      await titled('Chase the payment');
+      await userEvent.click(screen.getByRole('button', { name: 'palette new task' }));
+      expect(linksRegion()).toBeNull();
+      await save();
+      await waitFor(() => expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment' }));
+    });
+
+    it('opened from an order, then a quote request\'s Add task: shows and saves that record alone, the earlier removal forgotten', async () => {
+      getSpy.mockImplementation((path: string) => {
+        if (path.startsWith(`${BASE}/lookups/records?kind=order`)) {
+          return Promise.resolve({ data: [{ id: ORDER_ID, label: 'ORD-0042', organization }] });
+        }
+        if (path.startsWith(`${BASE}/lookups/records?kind=quote_request`)) {
+          return Promise.resolve({ data: [{ id: QUOTE_ID, label: 'RFQ-0007' }] });
+        }
+        return Promise.resolve({ data: [] });
+      });
+      open(`link=order:${ORDER_ID}`);
+      await userEvent.click(await screen.findByRole('button', { name: en('links.remove', { label: 'Jan Kowalski' }) }));
+      expect(within(linksRegion()!).getByRole('status')).not.toBeEmptyDOMElement();
+      await titled('Send the offer');
+      await userEvent.click(screen.getByRole('button', { name: 'add task on a quote request' }));
+      expect(await within(linksRegion()!).findByText(en('create.link.quote_request.named', { record: 'RFQ-0007' }))).toBeInTheDocument();
+      expect(within(linksRegion()!).queryByText(en('create.link.order.named', { record: 'ORD-0042' }))).toBeNull();
+      // The removal said on the order's form is not said again about the quote request.
+      expect(within(linksRegion()!).getByRole('status')).toBeEmptyDOMElement();
+      await save();
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Send the offer', links: [{ kind: 'quote_request', id: QUOTE_ID }] }),
+      );
+    });
+
+    it('opened as a sub-task, then the palette\'s New task: no longer names the parent it no longer saves under', async () => {
+      getSpy.mockImplementation((path: string) =>
+        path === TASK_PATH ? Promise.resolve({ data: taskDetail() }) : Promise.resolve({ data: [] }),
+      );
+      open(`parent=${TASK_ID}`);
+      const parentLine = en('create.parent', { number: taskDetail().number, title: taskDetail().title });
+      expect(await screen.findByText(parentLine)).toBeInTheDocument();
+      await titled('Order the bolts');
+      await userEvent.click(screen.getByRole('button', { name: 'palette new task' }));
+      expect(screen.queryByText(parentLine)).toBeNull();
+      await save();
+      await waitFor(() => expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Order the bolts' }));
+    });
+
+    it('adds no Organization once the record it was started from is removed before the lookup answers', async () => {
+      const lookup = heldLookup();
+      open(`link=order:${ORDER_ID}`);
+      await userEvent.click(await screen.findByRole('button', { name: en('create.link.order.remove') }));
+      lookup.answer([{ id: ORDER_ID, label: 'ORD-0042', organization }]);
+      await titled('Chase the payment');
+      expect(within(linksRegion()!).getByText(en('links.empty'))).toBeInTheDocument();
+      await save();
+      await waitFor(() => expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment' }));
+    });
+
+    it('saved before the lookup answers, waits for it — busy, sent once — and saves the Organization it announces', async () => {
+      const lookup = heldLookup();
+      // The create stays unanswered, so the form is still there to be read.
+      postSpy.mockReturnValue(new Promise(() => undefined));
+      open(`link=order:${ORDER_ID}`);
+      await titled('Chase the payment');
+      await save();
+      const submit = screen.getByRole('button', { name: en('create.submitting') });
+      expect(submit).toHaveAttribute('aria-busy', 'true');
+      await userEvent.click(submit);
+      expect(postSpy).not.toHaveBeenCalled();
+      lookup.answer([{ id: ORDER_ID, label: 'ORD-0042', organization }]);
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith(BASE, {
+          title: 'Chase the payment',
+          links: [
+            { kind: 'order', id: ORDER_ID },
+            { kind: 'organization', id: ORGANIZATION_ID },
+          ],
+        }),
+      );
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      expect(within(linksRegion()!).getByRole('status')).toHaveTextContent('Jan Kowalski');
+    });
+
+    it('saved before a lookup that then fails, saves the record without waiting any longer', async () => {
+      const lookup = heldLookup();
+      open(`link=order:${ORDER_ID}`);
+      await titled('Chase the payment');
+      await save();
+      lookup.fail();
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment', links: [{ kind: 'order', id: ORDER_ID }] }),
+      );
+    });
+
+    it('says which record each Remove took away, so a second removal is announced too', async () => {
+      getSpy.mockImplementation((path: string) =>
+        path.startsWith(`${BASE}/lookups/records?kind=order`)
+          ? Promise.resolve({ data: [{ id: ORDER_ID, label: 'ORD-0042', organization }] })
+          : Promise.resolve({ data: [] }),
+      );
+      open(`link=order:${ORDER_ID}`);
+      const status = (): HTMLElement => within(linksRegion()!).getByRole('status');
+      await userEvent.click(await screen.findByRole('button', { name: en('links.remove', { label: 'Jan Kowalski' }) }));
+      const first = status().textContent;
+      expect(first).toContain('Jan Kowalski');
+      await userEvent.click(screen.getByRole('button', { name: en('links.remove', { label: 'ORD-0042' }) }));
+      expect(status()).toHaveTextContent('ORD-0042');
+      expect(status().textContent).not.toBe(first);
+    });
+
+    it('after the record it was started from is removed, opens the new Task instead of leading back to that record', async () => {
+      getSpy.mockImplementation((path: string) =>
+        path.startsWith(`${BASE}/lookups/records?kind=order`)
+          ? Promise.resolve({ data: [{ id: ORDER_ID, label: 'ORD-0042', organization }] })
+          : Promise.resolve({ data: [] }),
+      );
+      open(`link=order:${ORDER_ID}&returnTo=${encodeURIComponent(BACK)}`);
+      await userEvent.click(await screen.findByRole('button', { name: en('links.remove', { label: 'ORD-0042' }) }));
+      await titled('Chase the payment');
+      await save();
+      expect(await screen.findByText(`at /tasks/${taskDetail().id}`)).toBeInTheDocument();
+      expect(postSpy).toHaveBeenCalledWith(BASE, {
+        title: 'Chase the payment',
+        links: [{ kind: 'organization', id: ORGANIZATION_ID }],
+      });
+    });
+
+    it('opened from a private customer, marks that Organization a private customer (FR-060)', async () => {
+      getSpy.mockImplementation((path: string) =>
+        path === `${BASE}/lookups/records?kind=organization&id=${ORGANIZATION_ID}`
+          ? Promise.resolve({ data: [organization] })
+          : Promise.resolve({ data: [] }),
+      );
+      open(`link=organization:${ORGANIZATION_ID}`);
+      const item = (await screen.findByText(en('create.link.organization.named', { record: 'Jan Kowalski' }))).closest('li')!;
+      expect(within(item).getByText(en('links.personal'))).toBeInTheDocument();
     });
   });
 

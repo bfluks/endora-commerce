@@ -27,8 +27,8 @@ export interface HeldTask {
 }
 
 /**
- * The Tasks holding `code` in `column`, locked `FOR UPDATE` — a Task cannot
- * leave or take the value until the removal commits. Above
+ * The Tasks holding `code` in `column`, locked `FOR NO KEY UPDATE` — a Task
+ * cannot leave or take the value until the removal commits. Above
  * {@link TASK_STATUS_REASSIGN_MAX} the removal answers 409
  * `TASK_STATUS_IN_USE_TOO_MANY {max, …details}` and nothing moves.
  */
@@ -38,8 +38,11 @@ export async function holdTasksFor(
   code: string,
   tooMany: { message: string; details: Record<string, unknown> },
 ): Promise<HeldTask[]> {
+  // `no key update`: the removal changes no Task's key and deletes none, and still excludes every
+  // other writer of these rows; only a foreign-key check (`key share`), such as an Organization
+  // merge inserting a link onto one of them, is let through instead of deadlocking (226).
   const held = (await em.execute(
-    `select "id", "completed_at" from "tasks" where "${column}" = ? order by "id" limit ? for update`,
+    `select "id", "completed_at" from "tasks" where "${column}" = ? order by "id" limit ? for no key update`,
     [code, TASK_STATUS_REASSIGN_MAX + 1],
   )) as HeldTask[];
   if (held.length > TASK_STATUS_REASSIGN_MAX) {

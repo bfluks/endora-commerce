@@ -88,6 +88,19 @@ function linkInvalid(): HttpError {
   );
 }
 
+/**
+ * The link past `TASK_LINKS_MAX`: the code of every refused link, told apart by the token
+ * `links_full`, which picks the sentence naming the limit, and the limit in `details.max`.
+ */
+function linksFull(): HttpError {
+  return new HttpError(
+    422,
+    ERROR_CODES.TASK_LINK_INVALID,
+    `This Task already has ${TASK_LINKS_MAX} links, the most a Task may have.`,
+    { code: 'links_full', max: TASK_LINKS_MAX },
+  );
+}
+
 function linkNotFound(): HttpError {
   return new HttpError(404, ERROR_CODES.NOT_FOUND, 'This Task has no such link.');
 }
@@ -231,8 +244,12 @@ export class TaskRecordLinkService {
         }
         const tx = em as EntityManager;
         // The Task's row lock orders concurrent links of one Task, so its
-        // count of links is read once and the limit holds (226 FR-001).
-        await tx.execute(`select 1 from "tasks" where "id" = ? for update`, [task.id]);
+        // count of links is read once and the limit holds (226 FR-001). `no
+        // key update`, not `update`: the foreign-key check of a link inserted
+        // by another transaction — an Organization merge moving a link onto
+        // this Task — takes `key share`, which `for update` would block while
+        // this Command then waits on that transaction's unique key: a deadlock.
+        await tx.execute(`select 1 from "tasks" where "id" = ? for no key update`, [task.id]);
         const [held] = (await tx.execute(
           `select count(*)::int as "links",
                   count(*) filter (where "record_kind" = ? and "record_id" = ?)::int as "same"
@@ -240,7 +257,7 @@ export class TaskRecordLinkService {
           [target.kind, target.id, task.id],
         )) as Array<{ links: number; same: number }>;
         if ((held?.same ?? 0) > 0) return { result: false, skipAudit: true };
-        if ((held?.links ?? 0) >= TASK_LINKS_MAX) throw linkInvalid();
+        if ((held?.links ?? 0) >= TASK_LINKS_MAX) throw linksFull();
         // `specs/192-organization-merge/` FR-047: SQL the flush guard cannot see.
         if (target.kind === 'organization') assertMergeWritable('organization', target.id);
         const inserted = (await tx.execute(

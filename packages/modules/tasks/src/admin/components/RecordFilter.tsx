@@ -14,6 +14,8 @@ export interface RecordFilterProps<T extends LookupOption> {
   read: (id: string) => Promise<LookupOption | null>;
   onChange: (option: T | null) => void;
   placeholder: string;
+  /** Ids of the text describing the field, such as a mark beside it. */
+  describedBy?: string | undefined;
 }
 
 /**
@@ -64,6 +66,7 @@ export function RecordFilter<T extends LookupOption>(props: RecordFilterProps<T>
       emptyMessage={t('links.searchEmpty')}
       loadingMessage={t('links.searching')}
       errorMessage={t('filter.recordError')}
+      describedBy={props.describedBy}
     />
   );
 }

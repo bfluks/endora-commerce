@@ -20,6 +20,8 @@ export interface LookupPickerProps<T extends LookupOption> {
   /** Said when a search failed, which is otherwise shown as nothing found. */
   errorMessage?: string;
   disabled?: boolean;
+  /** Ids of the text describing the field, such as a mark beside it. */
+  describedBy?: string | undefined;
 }
 
 /**
@@ -85,6 +87,7 @@ export function LookupPicker<T extends LookupOption>(props: LookupPickerProps<T>
       emptyMessage={props.emptyMessage}
       loadingMessage={props.loadingMessage}
       errorMessage={failed ? props.errorMessage : undefined}
+      ariaDescribedBy={props.describedBy}
     />
   );
 }

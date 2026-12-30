@@ -7,8 +7,11 @@ import { Migration } from '@mikro-orm/migrations';
  * `(record_kind, record_id)` index already serve the tab, its count and a
  * merge.
  *
- * The new check is added `not valid` and then validated, so the table is not
- * held for writes while its existing rows are read.
+ * The new check is added `not valid` and then validated. That does not shorten
+ * any lock: every migration of a run shares one transaction, so the `access
+ * exclusive` lock the `drop constraint` takes holds `task_record_links` against
+ * reads and writes until the whole run commits, and the validation reads the
+ * existing rows under it.
  *
  * `down()` **deletes every link of kind `organization`**, since the former
  * check cannot hold them, and restores that check.

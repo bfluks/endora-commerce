@@ -477,7 +477,10 @@ describe('tasks — links to Opportunities, Orders and Quote Requests (US6)', ()
         links: organizations.slice(0, 20).map((id) => ({ kind: 'organization', id })),
       });
       expect(task.links).toHaveLength(20);
-      refusal(await call('POST', `/${task.id}/links`, { kind: 'organization', id: organizations[20] }), 422, 'TASK_LINK_INVALID');
+      const full = await call('POST', `/${task.id}/links`, { kind: 'organization', id: organizations[20] });
+      refusal(full, 422, 'TASK_LINK_INVALID');
+      // Told apart from a record that cannot be linked: the limit travels with the refusal.
+      expect((full.json() as { error: { details?: unknown } }).error.details).toEqual({ code: 'links_full', max: 20 });
       refusal(await call('POST', `/${task.id}/links`, { kind: 'order', id: order.id }), 422, 'TASK_LINK_INVALID');
       expect((await link(task.id, 'organization', organizations[0]!)).status).toBe(200);
       expect(await storedLinks(task.id)).toHaveLength(20);
@@ -634,6 +637,41 @@ describe('tasks — links to Opportunities, Orders and Quote Requests (US6)', ()
       } finally {
         for (const person of [owner, rep]) person.undo();
         await h.em().nativeDelete(OrganizationSalesRepAssignment, { adminUserId: owner.adminUserId });
+      }
+    });
+
+    // `specs/226-department-tasks/` R13 — an Organization outside a sales
+    // representative's reach is neither offered, nor named by id, nor carried by
+    // the lookup of an Order of it; an administrator gets all three.
+    it('leaves an Organization outside a sales representative’s reach out of the picker, the lookup by id and the prefill', async () => {
+      const elsewhere = await seedCrmOrganization(h.em(), 'links reach elsewhere');
+      const [row] = (await h.em().getConnection().execute(`select "name" from "organizations" where "id" = ?`, [elsewhere])) as Array<{
+        name: string;
+      }>;
+      const name = row!.name;
+      const elsewhereOrder = await seedCrmOrder(h.em(), { organizationId: elsewhere });
+      const own = await insertCompanyOrganization(h, 'Links reach own');
+      const rep = await seedCrmSalesRep(h.em(), [own], ['tasks:read', 'customers:read', 'orders:read']);
+      try {
+        const asRep = [
+          await call('GET', `/lookups/records?kind=organization&q=${encodeURIComponent(name)}`, undefined, rep.cookies),
+          await call('GET', `/lookups/records?kind=organization&id=${elsewhere}`, undefined, rep.cookies),
+          await call('GET', `/lookups/records?kind=order&id=${elsewhereOrder.id}`, undefined, rep.cookies),
+        ];
+        for (const response of asRep) {
+          expect(response.statusCode, response.body).toBe(200);
+          expect(response.body).not.toContain(elsewhere);
+          expect(response.body).not.toContain(name);
+        }
+        // The control: an administrator is offered it, named it by id, and gets it with the Order.
+        expect((await records('organization', name)).map((o) => o.id)).toEqual([elsewhere]);
+        expect(await byId('organization', elsewhere)).toEqual([expect.objectContaining({ id: elsewhere, label: name })]);
+        expect(await byId('order', elsewhereOrder.id)).toEqual([
+          expect.objectContaining({ id: elsewhereOrder.id, organization: { id: elsewhere, label: name, personal: false } }),
+        ]);
+      } finally {
+        rep.undo();
+        await h.em().nativeDelete(OrganizationSalesRepAssignment, { adminUserId: rep.adminUserId });
       }
     });
 

@@ -132,6 +132,27 @@ describe('RecordFilters', () => {
     expect(kinds.map((option) => option.getAttribute('value'))).toEqual(['', 'order']);
   });
 
+  it('226 — marks a chosen private customer by the field, in words tied to it, picked or read from the address (FR-060)', async () => {
+    const { unmount } = show('', ['tasks:read', 'customers:read'], ['tasks', 'organizations']);
+    await userEvent.selectOptions(screen.getByLabelText(en('filter.linked')), 'organization');
+    await userEvent.click(field(en('filter.linked.record')));
+    await userEvent.click(await screen.findByRole('option', { name: /Jan Kowalski/ }));
+    expect(field(en('filter.linked.record'))).toHaveAccessibleDescription(en('links.personal'));
+    unmount();
+    show(`linkedKind=organization&linkedId=${ORGANIZATION}`, ['tasks:read', 'customers:read'], ['tasks', 'organizations']);
+    await waitFor(() => expect(field(en('filter.linked.record'))).toHaveAccessibleDescription(en('links.personal')));
+    expect(screen.getByText(en('links.personal'))).toBeVisible();
+  });
+
+  it('226 — leaves a company chosen in the filter unmarked', async () => {
+    getSpy.mockImplementation((path: string) =>
+      Promise.resolve({ data: path.startsWith(`${API}/lookups/records`) ? [{ id: ORGANIZATION, label: 'Acme Ltd', personal: false }] : [] }),
+    );
+    show(`linkedKind=organization&linkedId=${ORGANIZATION}`, ['tasks:read', 'customers:read'], ['tasks', 'organizations']);
+    await waitFor(() => expect(field(en('filter.linked.record')).value).toBe('Acme Ltd'));
+    expect(field(en('filter.linked.record'))).not.toHaveAccessibleDescription(en('links.personal'));
+  });
+
   it('offers as a parent only tasks that have sub-tasks', async () => {
     show();
     await userEvent.type(field(en('filter.parent')), 'fit');
