@@ -89,15 +89,15 @@ and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *Open
 
 ### Phase 1.3 — Organizations (PR 1b)
 
-- [ ] T111 Failing `AT/modules/organizations/organizations-list-layout.test.tsx`: with nothing stored the headers are today's; a stored layout is drawn in the **first** render, with no other
+- [x] T111 Failing `AT/modules/organizations/organizations-list-layout.test.tsx`: with nothing stored the headers are today's; a stored layout is drawn in the **first** render, with no other
   before it; the name links and cannot be hidden. *Defect: an upgrade changes the screen, or the list flashes.* FR-002, FR-007, FR-011
-- [ ] T112 Same file: the moderation queue draws the same stored layout, with *Waiting because* after status, last when status is hidden, and never in the dialog. FR-008, FR-013
-- [ ] T113 `ORG/src/admin/pages/OrganizationsList.tsx`: columns become `LayoutColumn`s; address, city and tax ID added from fields already in the answer; `useListLayout('organizations')`,
+- [x] T112 Same file: the moderation queue draws the same stored layout, with *Waiting because* after status, last when status is hidden, and never in the dialog. FR-008, FR-013
+- [x] T113 `ORG/src/admin/pages/OrganizationsList.tsx`: columns become `LayoutColumn`s; address, city and tax ID added from fields already in the answer; `useListLayout('organizations')`,
   `ListLayoutButton`, `withContextualColumn`. FR-001, FR-024, FR-008
-- [ ] T114 Failing, then passing in the same file: phone cards follow an own layout and show a chosen VAT; the built-in layout still leaves it out. FR-009
-- [ ] T115 [P] *Strings* of `ORG/i18n/`. FR-061
-- [ ] T116 [P] *Pages* of `organizations`: the layout and the new columns. Changeset for `organizations`. FR-062
-- [ ] T117 Walk `quickstart.md` §1 on organizations, at 360 px and by keyboard. FR-009, FR-011
+- [x] T114 Failing, then passing in the same file: phone cards follow an own layout and show a chosen VAT; the built-in layout still leaves it out. FR-009
+- [x] T115 [P] *Strings* of `ORG/i18n/`. FR-061
+- [x] T116 [P] *Pages* of `organizations`: the layout and the new columns. Changeset for `organizations`. FR-062
+- [x] T117 Walk `quickstart.md` §1 on organizations, at 360 px and by keyboard. FR-009, FR-011
 
 **Verification**: T111, T112, T114 (UI); the present files `AT/modules/organizations/organizations-list-*.test.tsx` stay green.
 **Checkpoint — review**. No module of this slice can be switched off: no off-state test.

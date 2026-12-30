@@ -58,6 +58,8 @@
   "list.empty": "Pojawią się tutaj, gdy firma się zarejestruje albo gdy ją utworzysz.",
   "list.emptyFiltered": "Żadna organizacja nie pasuje do tych filtrów.",
   "list.filter.allStatuses": "Wszystkie statusy",
+  "list.column.address": "Adres",
+  "list.column.city": "Miasto",
   "salesChannels.title": "Kanały sprzedaży",
   "salesChannels.description": "Członkowie tej organizacji mogą logować się i kupować tylko w tych sklepach.",
   "salesChannels.atLeastOne": "Organizacja musi mieć przypisany co najmniej jeden kanał sprzedaży.",

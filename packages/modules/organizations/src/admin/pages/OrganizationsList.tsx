@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Building2, Plus } from 'lucide-react';
 import type {
@@ -13,6 +13,7 @@ import { ApiError, apiClient, formatDateTime, useAuth } from '@endora-commerce/a
 import { Button, EmptyState, HelpTip, Select } from '@endora-commerce/admin-kit/ui';
 import {
   CustomFieldListFilters,
+  ListLayoutButton,
   ListPage,
   ListToolbar,
   ListToolbarSearch,
@@ -25,9 +26,13 @@ import {
   emptyCustomFieldFilters,
   toCustomFieldFiltersParam,
   useCustomFieldListFilterFields,
+  useListLayout,
   useListPagination,
+  withContextualColumn,
   withCustomFieldFilter,
+  type LayoutColumn,
   type ListPageLoad,
+  type ResponsiveColumn,
 } from '@endora-commerce/admin-kit/components';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import { vatStatusLabelKey } from '../lib/vat-status-label.js';
@@ -108,6 +113,35 @@ function CustomFieldFilterSource({ onOffered }: { onOffered: (offered: OfferedCu
     onOffered({ fields, status, reload });
   }, [fields, status, reload, onOffered]);
   return null;
+}
+
+/** The list's own-layout id (`specs/227-list-layouts/` research R1); the moderation queue shares it (FR-013). */
+const LIST_LAYOUT_ID = 'organizations';
+
+/** What an empty cell shows, as on the other lists. */
+const EMPTY_CELL = '—';
+
+/** A country code as the reader's language names it; the code itself where the runtime cannot. */
+function countryName(code: string, language: string): string {
+  try {
+    return new Intl.DisplayNames([language], { type: 'region' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+/** The registered address in the reader's order: street, then postal code and city, then the country. */
+function RegisteredAddress({ address, language }: { address: AdminOrganization['registeredAddress'] | undefined; language: string }): ReactNode {
+  const street = address?.street?.trim() ?? '';
+  const place = [address?.postalCode?.trim(), address?.city?.trim()].filter(Boolean).join(' ');
+  const country = address?.country ? countryName(address.country, language) : '';
+  if (!street && !place && !country) return EMPTY_CELL;
+  // Long addresses wrap inside the cell, so the page never scrolls sideways.
+  return (
+    <span className="block min-w-40 max-w-64 whitespace-normal break-words">
+      {[street, place, country].filter(Boolean).join(', ')}
+    </span>
+  );
 }
 
 /**
@@ -274,6 +308,97 @@ export function OrganizationsList({
         }
       : load;
 
+  // `specs/227-list-layouts/` (`contracts/admin-ui.md` §4) — the columns a
+  // layout may hold, in built-in order: today's four first, then the offered
+  // ones, off until chosen (FR-024). Stable between renders, as the hook asks.
+  const layoutColumns = useMemo<LayoutColumn<AdminOrganization>[]>(
+    () => [
+      {
+        id: 'name',
+        label: t('organizations.column.name'),
+        header: t('organizations.column.name'),
+        builtIn: true,
+        identifying: true,
+        primary: true,
+        // The name is the way into the record, as on every other list; a
+        // separate "Open" button in each row only repeated it.
+        render: (o) => (
+          <Link id={organizationNameId(o.id)} to={`/organizations/${o.id}`} className="font-medium text-primary hover:underline">
+            {o.name}
+          </Link>
+        ),
+        // A personal Organization has no tax ID (`specs/177-tax-id-scope/`). The
+        // number stays under the name also when its own column is shown
+        // (`specs/227-list-layouts/contracts/admin-ui.md` §4).
+        meta: (o) =>
+          o.isPersonal ? (
+            <span className="text-xs text-muted-foreground">{t('organizations.personalAccount')}</span>
+          ) : o.taxId ? (
+            <span className="font-mono text-xs text-muted-foreground">{o.taxId}</span>
+          ) : null,
+      },
+      {
+        id: 'status',
+        label: t('organizations.column.status'),
+        header: t('organizations.column.status'),
+        builtIn: true,
+        render: (o) => <OrganizationStatusBadge status={o.status} />,
+      },
+      {
+        id: 'vat',
+        label: t('organizations.column.vat'),
+        header: t('organizations.column.vat'),
+        builtIn: true,
+        hideOnMobile: true,
+        render: (o) => own(vatStatusLabelKey(o.vatStatus, o.isPersonal)),
+      },
+      {
+        id: 'registered',
+        label: t('organizations.column.registered'),
+        header: t('organizations.column.registered'),
+        builtIn: true,
+        hideOnMobile: true,
+        render: (o) => formatDateTime(o.createdAt, language),
+      },
+      {
+        id: 'address',
+        label: own('list.column.address'),
+        header: own('list.column.address'),
+        builtIn: false,
+        render: (o) => <RegisteredAddress address={o.registeredAddress} language={language} />,
+      },
+      {
+        id: 'city',
+        label: own('list.column.city'),
+        header: own('list.column.city'),
+        builtIn: false,
+        render: (o) => o.registeredAddress?.city?.trim() || EMPTY_CELL,
+      },
+      {
+        id: 'taxId',
+        label: t('organizations.column.taxId'),
+        header: t('organizations.column.taxId'),
+        builtIn: false,
+        render: (o) => (o.taxId ? <span className="font-mono text-sm">{o.taxId}</span> : EMPTY_CELL),
+      },
+    ],
+    [t, own, language],
+  );
+  const layout = useListLayout({ listId: LIST_LAYOUT_ID, columns: layoutColumns });
+  // `specs/188-policy-points/` FR-040 — the moderation queue says why each one
+  // waits. A contextual column: the filter brings it, after status or last, and
+  // the layout never holds it (`specs/227-list-layouts/` FR-008).
+  const waitingBecause = useMemo<ResponsiveColumn<AdminOrganization>>(
+    () => ({
+      id: 'waitingBecause',
+      header: own('moderation.policy.column.waitingBecause'),
+      render: (o) => <WaitingBecause summary={o.moderation} label={own} subjectId={organizationNameId(o.id)} />,
+    }),
+    [own],
+  );
+  const columns =
+    status === 'pending_verification' ? withContextualColumn(layout.columns, waitingBecause, 'status') : layout.columns;
+
   const create = canCreate ? (
     <Button asChild>
       <Link to="/organizations/new">
@@ -346,6 +471,7 @@ export function OrganizationsList({
                 ))}
               </Select>
             }
+            actions={<ListLayoutButton layout={layout} />}
             moreFilters={customFieldFilters}
             moreFiltersActiveCount={customFieldCount}
             filtersActive={filtered}
@@ -374,54 +500,7 @@ export function OrganizationsList({
               />
             )
           }
-          columns={[
-            {
-              id: 'name',
-              header: t('organizations.column.name'),
-              primary: true,
-              // The name is the way into the record, as on every other list; a
-              // separate "Open" button in each row only repeated it.
-              render: (o) => (
-                <Link id={organizationNameId(o.id)} to={`/organizations/${o.id}`} className="font-medium text-primary hover:underline">
-                  {o.name}
-                </Link>
-              ),
-              // A personal Organization has no tax ID (`specs/177-tax-id-scope/`).
-              meta: (o) =>
-                o.isPersonal ? (
-                  <span className="text-xs text-muted-foreground">{t('organizations.personalAccount')}</span>
-                ) : o.taxId ? (
-                  <span className="font-mono text-xs text-muted-foreground">{o.taxId}</span>
-                ) : null,
-            },
-            {
-              id: 'status',
-              header: t('organizations.column.status'),
-              render: (o) => <OrganizationStatusBadge status={o.status} />,
-            },
-            // `specs/188-policy-points/` FR-040 — the moderation queue says why each one waits.
-            ...(status === 'pending_verification'
-              ? [
-                  {
-                    id: 'waitingBecause',
-                    header: own('moderation.policy.column.waitingBecause'),
-                    render: (o: AdminOrganization) => <WaitingBecause summary={o.moderation} label={own} subjectId={organizationNameId(o.id)} />,
-                  },
-                ]
-              : []),
-            {
-              id: 'vat',
-              header: t('organizations.column.vat'),
-              hideOnMobile: true,
-              render: (o) => own(vatStatusLabelKey(o.vatStatus, o.isPersonal)),
-            },
-            {
-              id: 'registered',
-              header: t('organizations.column.registered'),
-              hideOnMobile: true,
-              render: (o) => formatDateTime(o.createdAt, language),
-            },
-          ]}
+          columns={columns}
         />
       </ListPage>
     </>

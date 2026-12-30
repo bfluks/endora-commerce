@@ -484,6 +484,16 @@ każdy kanał, w którym miała już zamówienia.
   Każda zmiana zapisuje jeden wpis audytu organizacji (`organization.sales_channels.set`) i jeden
   wpis na każdy dodany lub usunięty kanał. Zmiana obowiązuje od razu na
   serwerze, który ją zapisał, a na każdym innym serwerze w ciągu 30 sekund.
+- **Kolumny** — przycisk na pasku narzędzi listy organizacji, obok filtrów. Pokazuje, ukrywa i
+  przestawia kolumny listy: klawiaturą, przyciskami w górę i w dół (także na telefonie) i
+  przeciąganiem, a czytnik ekranu ogłasza każdy krok. Zmiana działa od razu i jest zapamiętywana dla
+  tego administratora na każdym urządzeniu; *Przywróć domyślne* wraca do kolumn *Nazwa*, *Status*,
+  *VAT* i *Zarejestrowano*. *Nazwa* jest zawsze widoczna i otwiera organizację. Poza tymi czterema
+  lista proponuje *Adres* (ulica, kod pocztowy i miasto, kraj), *Miasto* i *NIP*, wyłączone, dopóki
+  ktoś ich nie wybierze; organizacja osobista nie ma NIP-u i pokazuje kreskę. NIP zostaje też pod
+  nazwą, jak dotąd. Na telefonie karta pokazuje wybrane kolumny w wybranej kolejności; przy kolumnach
+  domyślnych pomija *VAT* i *Zarejestrowano*, jak dotąd. Kolejka moderacji pokazuje te same kolumny.
+  Układ kolumn nie trafia do dziennika audytu (`specs/227-list-layouts/`).
 - **Nowa organizacja** — przycisk na liście organizacji i akcja w palecie poleceń (⌘K / Ctrl+K),
   widoczne z uprawnieniem `customers:manage`. Formularz pyta o nazwę, NIP, adres siedziby, status
   (*Aktywna* lub *Oczekuje na weryfikację*) i kanały sprzedaży, z domyślnym kanałem systemowym
@@ -627,8 +637,10 @@ oceny i jego wpis audytu to jedyne nowości. Organizacje zarejestrowane wcześni
 
 **Powody w kolejce.** Akcja palety *Kolejka moderacji* otwiera `/organizations/moderation`: listę
 organizacji przefiltrowaną do `pending_verification` (lista czyta też `?status=` jako pierwszy
-filtr), z kolumną *Czeka, ponieważ* — pierwszy powód i liczba pozostałych, wszystkie pod przyciskiem
-ⓘ. Strona organizacji pokazuje ostatnią ocenę (werdykt, wyzwalacz i czas, powody, reguły, które
+filtr), w kolumnach wybranych przez administratora (zob. *Kolumny* wyżej), z kolumną *Czeka,
+ponieważ* tuż po *Statusie* albo na końcu, gdy *Status* jest ukryty — pierwszy powód i liczba
+pozostałych, wszystkie pod przyciskiem ⓘ. *Czeka, ponieważ* nie należy do kolumn, które proponuje okno
+*Kolumny*: wnosi ją filtr. Strona organizacji pokazuje ostatnią ocenę (werdykt, wyzwalacz i czas, powody, reguły, które
 zawiodły lub zostały pominięte) i wcześniejsze; „Brak automatycznej oceny” dla organizacji, dla
 której żadnej nie zapisano. Każdy powód ma etykietę w języku czytającego z pakietu tłumaczeń modułu,
 który wyemitował kod, pod kluczem `organizations.moderation.reason.<code>`; kod bez etykiety jest

@@ -58,6 +58,8 @@
   "list.empty": "They appear here when a company registers or you create one.",
   "list.emptyFiltered": "No organization matches these filters.",
   "list.filter.allStatuses": "All statuses",
+  "list.column.address": "Address",
+  "list.column.city": "City",
   "salesChannels.title": "Sales channels",
   "salesChannels.description": "Members of this organization can sign in and shop only in these stores.",
   "salesChannels.atLeastOne": "An organization must be assigned at least one sales channel.",
