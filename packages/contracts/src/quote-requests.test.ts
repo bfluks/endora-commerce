@@ -1951,7 +1951,7 @@ describe('decline reasons (contracts/admin-api.md §1–§3, customer-api.md §2
   });
 });
 
-describe('specs/225-quote-decline-reasons — change request body (customer-api.md §3, T014)', () => {
+describe('change request body (customer-api.md §3, T014) (specs/225-quote-decline-reasons)', () => {
   it.each([
     ['one character', 'x', 'x'],
     ['2000 characters', 'y'.repeat(2000), 'y'.repeat(2000)],

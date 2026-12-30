@@ -596,7 +596,7 @@ describe('quote_requests buyer and basket Commands carry names, never values (#2
     expect(h.quote).toMatchObject({ canceledBy: 'customer', declineReasonId: REASON_ID, cancellationReason: S.reason });
   });
 
-  it('specs/225-quote-decline-reasons — quote_request.request_change records its number, the revision and the version, never the comment', async () => {
+  it('quote_request.request_change records its number, the revision and the version, never the comment (specs/225-quote-decline-reasons)', async () => {
     const h = commandHarness();
     const COMMENT = 'S225-CHANGE-COMMENT';
     const appended: Array<Record<string, unknown>> = [];
