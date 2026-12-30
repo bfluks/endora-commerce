@@ -40,6 +40,8 @@ export const CRM_AUDIT_KEYS: ReadonlySet<string> = new Set([
   'statusCode',
   'salesChannelId',
   'assignedAdminUserId',
+  // `specs/228-bulk-owner-reassignment/` (research R-12) — the bulk action an assignment was part of.
+  'operationId',
   'valueMode',
   'expectedCloseDate',
   'source',

@@ -24,6 +24,7 @@ import { CrmOpportunityLink } from '../entities/crm-opportunity-link.entity.js';
 import { CrmOpportunityStatus } from '../entities/crm-opportunity-status.entity.js';
 import { CrmOpportunityTag } from '../entities/crm-opportunity-tag.entity.js';
 import { CrmOrderStatusMapping } from '../entities/crm-order-status-mapping.entity.js';
+import { OpportunityAssignmentService } from './opportunity-assignment-service.js';
 import { OpportunityAttachmentService } from './opportunity-attachment-service.js';
 import { OpportunityEventService } from './opportunity-event-service.js';
 import { OpportunityLinkService } from './opportunity-link-service.js';
@@ -517,6 +518,31 @@ describe('crm audit state carries names, never values (#470)', () => {
     const [add, remove] = h.entries;
     expect(storedFor(h, add!)).toMatchObject({ before: null, after: { fileName: S.file } });
     expect(storedFor(h, remove!)).toMatchObject({ before: { fileName: S.file }, after: null });
+  });
+
+  // `specs/228-bulk-owner-reassignment/` T037 (FR-029) — the bulk write: identifiers only, the
+  // operation id among them, every key on the allowlist.
+  it('crm.opportunity.assign as a bulk move — the two people and the operation id, nothing else', async () => {
+    const h = harness();
+    const holder = randomUUID();
+    const recipient = randomUUID();
+    const operationId = randomUUID();
+    const opportunity = seedOpportunity(h.em, { assignedAdminUserId: holder });
+    const assignment = new OpportunityAssignmentService({
+      emFactory: () => h.em,
+      commandBus: h.commandBus,
+      canReach: async () => true,
+    } as never);
+    await asAdmin(() =>
+      assignment.reassign(opportunity.id, { toAdminUserId: recipient, expectedAdminUserId: holder, operationId }),
+    );
+
+    expectNoAuditValues(h.entries, SENTINELS);
+    expect(h.entries.map((entry) => [entry.action, entry.stateBefore, entry.stateAfter])).toEqual([
+      ['crm.opportunity.assign', { assignedAdminUserId: holder }, { assignedAdminUserId: recipient, operationId }],
+    ]);
+    const { CRM_AUDIT_KEYS } = await import('./opportunity-audit-state.js');
+    expect(topLevelKeys(h.entries).filter((key) => !CRM_AUDIT_KEYS.has(key))).toEqual([]);
   });
 
   it('the sentinel check itself catches a leak — a check that cannot fail proves nothing', () => {

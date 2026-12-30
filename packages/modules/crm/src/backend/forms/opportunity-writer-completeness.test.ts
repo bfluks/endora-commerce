@@ -74,7 +74,9 @@ const LEDGERED: Readonly<
   // (D-300.27) is the route when a case asks for a rule on its field.
   'crm.opportunity.assign': {
     writes: ['assignedAdminUserId'],
-    reason: 'Writes `assignedAdminUserId`, which accepts no server-enforced kind (D-300.62): the sidebar picker and the port. Not hookable.',
+    reason:
+      'Writes `assignedAdminUserId`, which accepts no server-enforced kind (D-300.62): the sidebar picker and the port, ' +
+      'and the bulk assignment (`specs/228-bulk-owner-reassignment/`, `reassign`), same action. Not hookable.',
   },
   'crm.opportunity.tag_set': {
     writes: ['tagIds'],

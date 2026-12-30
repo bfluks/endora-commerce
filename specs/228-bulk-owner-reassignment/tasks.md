@@ -176,7 +176,7 @@ FR-006, FR-010, FR-029, FR-033.
 - [x] T036 [US1] Failing cases first in `opportunity-history-service.test.ts` and `opportunity-history-labels.test.ts`:
   both people by name, the bulk mark. Then `opportunity-history-service.ts` and
   `CRM/src/admin/components/OpportunityHistory.tsx`.
-- [ ] T037 [P] Audit keys and `CRM/src/backend/forms/opportunity-writer-completeness.test.ts`.
+- [x] T037 [P] Audit keys and `CRM/src/backend/forms/opportunity-writer-completeness.test.ts`.
 - [ ] T038 [P] Off-state: `BT/integration/crm/off-state.test.ts` and `quote-requests-off.test.ts` (unpaired ones still
   move with quotes off).
 - [ ] T039 Close (contracts, crm).
