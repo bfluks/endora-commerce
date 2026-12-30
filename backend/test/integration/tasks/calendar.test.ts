@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  addCalendarDays,
+  isoWeekday,
   TaskCalendarResponseSchema,
   TaskDetailResponseSchema,
   type TaskCalendar,
@@ -75,9 +77,6 @@ describe('tasks — the calendar (226 US4)', () => {
     return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
   }
 
-  const utcDay = (day: string) => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
-  const plusDays = (day: string, n: number) => new Date(utcDay(day) + n * 86_400_000).toISOString().slice(0, 10);
-  const weekday = (day: string) => new Date(utcDay(day)).getUTCDay();
 
   /** Rows inserted in one statement, published, open, due on `dueOn`, created by `creator`. */
   async function bulk(tag: string, count: number, dueOn: string, creator: string): Promise<void> {
@@ -171,15 +170,15 @@ describe('tasks — the calendar (226 US4)', () => {
       const after = new Date();
       expect(week.timeZone).toBe('Europe/Warsaw');
       expect([dayIn('Europe/Warsaw', before), dayIn('Europe/Warsaw', after)]).toContain(week.today);
-      expect(weekday(week.from)).toBe(1);
-      expect(week.to).toBe(plusDays(week.from, 6));
+      expect(isoWeekday(week.from)).toBe(1);
+      expect(week.to).toBe(addCalendarDays(week.from, 6));
       expect(week.from <= week.today && week.today <= week.to).toBe(true);
 
       const month = await calendar(`q=${token}&view=month`);
       const first = `${month.today.slice(0, 8)}01`;
-      expect(weekday(month.from)).toBe(1);
-      expect(month.to).toBe(plusDays(month.from, 41));
-      expect(month.from <= first && first <= plusDays(month.from, 6)).toBe(true);
+      expect(isoWeekday(month.from)).toBe(1);
+      expect(month.to).toBe(addCalendarDays(month.from, 41));
+      expect(month.from <= first && first <= addCalendarDays(month.from, 6)).toBe(true);
       // Nothing named: the week.
       const unnamed = await calendar(`q=${token}`);
       expect([unnamed.from, unnamed.to]).toEqual([week.from, week.to]);
@@ -199,6 +198,27 @@ describe('tasks — the calendar (226 US4)', () => {
       } finally {
         await setZone('Europe/Warsaw');
       }
+    });
+  });
+
+  describe('who may read it', () => {
+    it('refuses a reader without tasks:read with 403, and answers one who holds it', async () => {
+      const without = await seedCrmAdmin(h.em(), 'cal-without', ['projects:read']);
+      try {
+        const refused = await h.app.inject({ method: 'GET', url: `${API}/calendar?q=${token}`, cookies: without.cookies });
+        expect(refused.statusCode, refused.body).toBe(403);
+      } finally {
+        without.undo();
+      }
+      const control = await h.app.inject({ method: 'GET', url: `${API}/calendar?q=${token}`, cookies: reader.cookies });
+      expect(control.statusCode, control.body).toBe(200);
+    });
+
+    it('refuses a request without a session with 401, and answers the same request with one', async () => {
+      const refused = await h.app.inject({ method: 'GET', url: `${API}/calendar?q=${token}` });
+      expect(refused.statusCode, refused.body).toBe(401);
+      const control = await h.app.inject({ method: 'GET', url: `${API}/calendar?q=${token}`, cookies: reader.cookies });
+      expect(control.statusCode, control.body).toBe(200);
     });
   });
 
@@ -268,6 +288,8 @@ describe('tasks — the calendar (226 US4)', () => {
       });
       expect(response.statusCode, response.body).toBe(201);
       const project = (response.json() as { data: { id: string; stages: Array<{ id: string }> } }).data;
+      // Removed afterwards: the later cases count this file's overdue Tasks exactly.
+      let overdueInProject: string | null = null;
       try {
         const inProject = await create(admin, {
           title: `${vis} in project`,
@@ -276,6 +298,11 @@ describe('tasks — the calendar (226 US4)', () => {
         });
         const undatedInProject = await create(admin, {
           title: `${vis} undated in project`,
+          context: { contextType: 'project', contextId: project.id, contextGroupId: project.stages[0]!.id },
+        });
+        overdueInProject = await create(admin, {
+          title: `${vis} overdue in project`,
+          dueOn: '2020-01-05',
           context: { contextType: 'project', contextId: project.id, contextGroupId: project.stages[0]!.id },
         });
         const repRead = await calendar(`q=${vis}&${WEEK}`, rep.cookies);
@@ -287,8 +314,16 @@ describe('tasks — the calendar (226 US4)', () => {
         expect(control.counts.undated).toBe((await listed(`q=${vis}&statusCategory=open&noDueDate=true`, admin)).length);
         expect(repRead.counts.undated).toBe((await listed(`q=${vis}&statusCategory=open&noDueDate=true`, rep.cookies)).length);
         expect(repRead.counts.undated).toBeLessThan(control.counts.undated);
+        // The same for an overdue Task of the Project.
+        const overdueQuery = `q=${vis}&statusCategory=open&overdue=true&dueTo=2041-06-09`;
+        expect(await listed(overdueQuery, admin)).toContain(overdueInProject!);
+        expect(control.counts.overdueBefore).toBe((await listed(overdueQuery, admin)).length);
+        expect(await listed(overdueQuery, rep.cookies)).not.toContain(overdueInProject!);
+        expect(repRead.counts.overdueBefore).toBe((await listed(overdueQuery, rep.cookies)).length);
+        expect(repRead.counts.overdueBefore).toBeLessThan(control.counts.overdueBefore);
       } finally {
         rep.undo();
+        if (overdueInProject !== null) await h.em().getConnection().execute(`delete from "tasks" where "id" = ?`, [overdueInProject]);
         await h.em().getConnection().execute(`delete from "projects" where "id" = ?`, [project.id]);
       }
     });
@@ -309,6 +344,58 @@ describe('tasks — the calendar (226 US4)', () => {
       expect(bounded.items).toEqual([]);
     });
 
+    it('does not widen the overdue count to a dueTo of the reader\'s that is later than the range', async () => {
+      // A range in the past: the March Task is overdue and inside it, the January one before it.
+      const read = await calendar(`q=${vis}&from=2020-02-10&to=2020-03-08&dueTo=2020-12-31`);
+      const before = await listed(`q=${vis}&statusCategory=open&overdue=true&dueTo=2020-02-09`);
+      expect(before).toEqual([seen.overdueJan]);
+      expect(read.counts.overdueBefore).toBe(before.length);
+      expect(read.items.map((item) => item.id)).toContain(seen.overdueMar);
+    });
+
+    it('answers 0 for a count the reader\'s own filter contradicts, and narrows one it does not', async () => {
+      // Closed Tasks only: neither count can hold an open Task.
+      const closed = await calendar(`q=${vis}&${WEEK}&statusCategory=done`);
+      expect(closed.counts).toEqual({ undated: 0, overdueBefore: 0 });
+      // The control: a category that holds open Tasks narrows nothing away, and each count is its link's list.
+      const both = await calendar(`q=${vis}&${WEEK}&statusCategory=open&statusCategory=done`);
+      expect(both.counts).toEqual({
+        undated: (await listed(`q=${vis}&statusCategory=open&noDueDate=true`)).length,
+        overdueBefore: (await listed(`q=${vis}&statusCategory=open&overdue=true&dueTo=2041-06-09`)).length,
+      });
+      expect(both.counts.undated).toBeGreaterThan(0);
+      expect(both.counts.overdueBefore).toBeGreaterThan(0);
+      // Not overdue, or with a due date: the count of that kind is 0, the other one as its link's list.
+      const notOverdue = await calendar(`q=${vis}&${WEEK}&overdue=false`);
+      expect(notOverdue.counts).toEqual({
+        undated: (await listed(`q=${vis}&overdue=false&statusCategory=open&noDueDate=true`)).length,
+        overdueBefore: 0,
+      });
+      const dated = await calendar(`q=${vis}&${WEEK}&noDueDate=false`);
+      expect(dated.counts).toEqual({
+        undated: 0,
+        overdueBefore: (await listed(`q=${vis}&noDueDate=false&statusCategory=open&overdue=true&dueTo=2041-06-09`)).length,
+      });
+      expect(dated.counts.overdueBefore).toBeGreaterThan(0);
+    });
+
+    it('tells nothing of a parent or a sub-task the reader may not see through an entry', async () => {
+      const kin = fresh('cak');
+      tokens.push(kin);
+      const hiddenParent = await create(other.cookies, { title: `${kin} hidden parent`, private: true });
+      const child = await create(other.cookies, { title: `${kin} child`, dueOn: '2041-06-11', parentTaskId: hiddenParent });
+      const parent = await create(other.cookies, { title: `${kin} parent`, dueOn: '2041-06-12' });
+      await create(other.cookies, { title: `${kin} hidden child`, private: true, parentTaskId: parent });
+      const entry = async (cookies: Person['cookies'], id: string) =>
+        (await calendar(`q=${kin}&${WEEK}`, cookies)).items.find((item) => item.id === id);
+      expect(await entry(reader.cookies, child)).toMatchObject({ parent: { id: hiddenParent, number: null, available: false } });
+      expect((await entry(reader.cookies, parent))?.subtasks).toEqual({ closed: 0, total: 0 });
+      // The control: their creator sees both.
+      expect((await entry(other.cookies, child))?.parent).toMatchObject({ id: hiddenParent, available: true });
+      expect((await entry(other.cookies, child))?.parent?.number).not.toBeNull();
+      expect((await entry(other.cookies, parent))?.subtasks).toEqual({ closed: 0, total: 1 });
+    });
+
     it('answers 500 Tasks and says there are more when 501 fall in the range; 500 are not cut', async () => {
       const many = fresh('cam');
       tokens.push(many);
@@ -320,6 +407,18 @@ describe('tasks — the calendar (226 US4)', () => {
       const whole = await calendar(`q=${many}&from=2041-08-11&to=2041-08-17`);
       expect(whole.items).toHaveLength(500);
       expect(whole.truncated).toBe(false);
+    });
+
+    it('does not say there are more when the Task past 500 is one the reader may not see, which another reader sees', async () => {
+      const veiled = fresh('cah');
+      tokens.push(veiled);
+      await bulk(veiled, 500, '2041-08-13', reader.adminUserId);
+      await create(other.cookies, { title: `${veiled} private`, dueOn: '2041-08-12', private: true });
+      const read = await calendar(`q=${veiled}&from=2041-08-11&to=2041-08-17`);
+      expect(read.items).toHaveLength(500);
+      expect(read.truncated).toBe(false);
+      // The control: the creator of the private Task sees 501.
+      expect((await calendar(`q=${veiled}&from=2041-08-11&to=2041-08-17`, other.cookies)).truncated).toBe(true);
     });
 
     it('runs as many statements for 50 Tasks as for 5', async () => {
