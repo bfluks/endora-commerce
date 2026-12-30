@@ -61,12 +61,15 @@ export function makeTaskMergeMoveContextCommand(input: MergeStepInput): Command<
       let budget = Math.max(1, input.batchSize);
       const ids: string[] = [];
       const { stageMap, fallbackStageId } = projectMergeStageMap(input.hostContext);
+      // `no key update` on the Tasks: the move changes no key and deletes none, so the foreign-key
+      // check (`key share`) of a link inserted onto one of them, as an Organization merge does,
+      // is not blocked into a deadlock; every other writer of the rows is still excluded (226).
       const tasks = await em.execute<Array<{ id: string }>>(
         `update "tasks" set "context_id" = ?,
                 "context_group_id" = coalesce((?::jsonb ->> "context_group_id"::text)::uuid, ?::uuid),
                 "updated_at" = now()
           where "id" = any(array(
-           select "id" from "tasks" where "context_type" = ? and "context_id" = ? order by "id" limit ? for update))
+           select "id" from "tasks" where "context_type" = ? and "context_id" = ? order by "id" limit ? for no key update))
          returning "id"`,
         [input.survivorId, JSON.stringify(stageMap), fallbackStageId, PROJECT_CONTEXT_TYPE, input.loserId, budget],
       );

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { EntityManager } from '@mikro-orm/postgresql';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ERROR_CODES, TASK_LINKS_MAX, TaskDetailResponseSchema } from '@endora-commerce/contracts';
 import type { Command } from '@endora-commerce/platform/commands';
@@ -8,6 +9,8 @@ import { seedCrmAdmin } from '../../helpers/seed-crm.js';
 import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
 import { runWithTenantContext, type TenantContext } from '../../../src/tenancy/tenant-context.js';
 import { makeTaskLinkMergeReassignCommand } from '../../../../packages/modules/tasks/src/backend/commands/task-link-merge-reassign.command.js';
+import { makeTaskMergeMoveContextCommand } from '../../../../packages/modules/tasks/src/backend/commands/task-merge-move-context.command.js';
+import { holdTasksFor } from '../../../../packages/modules/tasks/src/backend/services/task-reassignment.js';
 
 /**
  * `specs/226-department-tasks/` FR-001, FR-007 — the link Command's lock on the
@@ -186,5 +189,80 @@ describe('tasks — concurrent links of one Task (226)', () => {
       await mergeSql(h, `drop function if exists "${trigger}"()`);
     }
     expect(await storedLinks(taskId)).toEqual([{ record_id: survivorId }]);
+  });
+
+  /**
+   * The removal of a status or a priority, and a Project merge moving Tasks, hold the Tasks they
+   * move for no key update: an Organization merge inserting a link onto one of them meanwhile
+   * passes its foreign-key check (`key share`). Held `for update`, the insert waits on them — the
+   * first half of the deadlock the link Command had — and here runs into its `lock_timeout`.
+   */
+  describe('the Tasks a removal or a Project merge holds still take a link (226)', () => {
+    const priorities: string[] = [];
+
+    afterAll(async () => {
+      if (priorities.length > 0) {
+        await mergeSql(h, `update "tasks" set "priority_code" = null where "priority_code" = any(?::text[])`, [`{${priorities.join(',')}}`]);
+        await mergeSql(h, `delete from "task_priorities" where "code" = any(?::text[])`, [`{${priorities.join(',')}}`]);
+      }
+    });
+
+    /** Links `taskId` to an Organization from another connection while `hold` keeps its transaction open. */
+    async function linkWhileHeld(taskId: string, hold: (em: EntityManager) => Promise<unknown>): Promise<void> {
+      const organization = await insertCompanyOrganization(h, `Held ${randomUUID().slice(0, 8)}`);
+      const holder = h.em().fork();
+      const linker = h.em().fork();
+      await holder.begin();
+      try {
+        await hold(holder as unknown as EntityManager);
+        await linker.begin();
+        try {
+          await linker.execute(`set local lock_timeout = '3s'`);
+          await linker.execute(
+            `insert into "task_record_links" ("task_id","record_kind","record_id","linked_by_admin_user_id") values (?, 'organization', ?, ?)`,
+            [taskId, organization, other.adminUserId],
+          );
+        } finally {
+          await linker.rollback();
+        }
+      } finally {
+        await holder.rollback();
+      }
+    }
+
+    it('while a priority removal holds the Tasks of that priority', async () => {
+      const code = `held_${randomUUID().slice(0, 8)}`;
+      const added = await h.app.inject({
+        method: 'POST',
+        url: `${API}/priorities`,
+        cookies,
+        payload: { code, name: { en: `Held ${code}`, pl: `Held ${code} pl` }, color: '#dc2626', weight: 5 },
+      });
+      expect(added.statusCode, added.body).toBe(201);
+      priorities.push(code);
+      const taskId = await createTask({ title: 'Of a priority being removed', priorityCode: code });
+      await linkWhileHeld(taskId, async (em) => {
+        const held = await holdTasksFor(em, 'priority_code', code, { message: 'too many', details: {} });
+        expect(held.map((row) => row.id)).toEqual([taskId]);
+      });
+    });
+
+    it('while a Project merge moves the Tasks of the loser', async () => {
+      const loserId = randomUUID();
+      const taskId = await createTask({ title: 'In the losing Project' });
+      await mergeSql(h, `update "tasks" set "context_type" = 'project', "context_id" = ? where "id" = ?`, [loserId, taskId]);
+      await linkWhileHeld(taskId, async (em) => {
+        const command = makeTaskMergeMoveContextCommand({
+          mergeId: randomUUID(),
+          hostType: 'project',
+          survivorId: randomUUID(),
+          loserId,
+          hostContext: { stageMap: {}, fallbackStageId: null },
+          batchSize: 10,
+        });
+        const { result } = (await command.run({ em } as never)) as { result: { ids: readonly string[] } };
+        expect(result.ids).toEqual([taskId]);
+      });
+    });
   });
 });
