@@ -109,7 +109,8 @@ calendar. `assignee=none` includes offered tasks, as today. An offer that is not
 Order of the checks for accept and decline: task visible (`404`), offer belongs to the task (`404`), already accepted by
 the caller and still assigned (`200`), offer live (`409`, with the reason that holds when it is dead), member (`403`).
 
-Publishing a draft whose offer has nobody eligible: `422 TASK_OFFER_INVALID`, `nobody_eligible`; the task stays a draft.
+Publishing a draft whose live offer has nobody eligible: `422 TASK_OFFER_INVALID`, `nobody_eligible`; the task stays a
+draft. A dead offer (research R4) does not refuse it: publishing closes that offer.
 
 ### Settings — PR 3b
 

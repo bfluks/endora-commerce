@@ -426,10 +426,12 @@ release it earlier.
 - [ ] T514a [US3] Failing cases in `offers.test.ts`, no half-written request: a `PATCH` with a new title and `private: true` on an
   offered task is `409`, and the title, the audit log and the offer are as before; a `PATCH` with `seenOfferId`, assignees and a
   title is `400` and nothing is written; the assignees alone with an ended `seenOfferId` are `409` and unchanged; a control
-  `PATCH` of the same title alone is saved.
+  `PATCH` of the same title alone is saved. Making a task private whose offer is dead (its group was deleted) succeeds
+  and closes that offer.
 - [ ] T515 [US3] Implement in `#checkPrivacy` of `task-service.ts` (before the first Command), `changeTaskPrivacyCommand`, `task-reassignment.ts` and `workflow-config-service.ts`.
 - [ ] T516 [US3] Failing cases, drafts: an offer of a draft is in nobody's offered part; publishing makes it so; publishing is
-  refused when nobody is eligible any more and the task stays a draft.
+  refused when nobody is eligible any more and the task stays a draft; publishing a draft whose offer is already dead
+  (its group was deleted) succeeds and closes that offer.
 - [ ] T517 [US3] Implement in `publishTaskCommand` and `task-service.ts`.
 
 **Verification**: T509, T510, T514, T514a, T516 (integration), T512 (integration, real concurrency).

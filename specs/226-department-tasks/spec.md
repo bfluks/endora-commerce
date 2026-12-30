@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/226-department-tasks`
 **Created**: 2026-12-29
-**Status**: Draft — clarified in part 2026-12-30 (§ *Clarifications*); open: Q1; Q3 is planned on its default by the owner's decision
+**Status**: Planned; consistency check clean 2026-12-30 — clarified in part 2026-12-30 (§ *Clarifications*); open: Q1; Q3 is planned on its default by the owner's decision
 **Input**: Task: Endora Hub TM-194. A person hands a task to a colleague or to a whole department.
 Everybody in the department gets it, anyone may decline for themselves, and whoever accepts does it.
 Also asked for: a type on a task, with fields that depend on the type; a week calendar of one's own
