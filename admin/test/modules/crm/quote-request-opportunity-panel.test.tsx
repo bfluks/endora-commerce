@@ -12,7 +12,7 @@ import { ADMIN_ID, CRM_BUNDLE_EN, OPPORTUNITY_ID, ORGANIZATION_ID, en, summary }
  * CRM's panel on the Quote Request screen (`specs/143-crm-sales-opportunities/`,
  * User Story 17 — the Quote Request half; `contracts/admin-surfaces.md` §5).
  *
- * `quote_requests` mounts `quote_request.detail.after` and names nobody. CRM
+ * `quote_requests` mounts `quote_request.detail.sidebar` and names nobody. CRM
  * contributes the panel the Order screen has, for the other document kind: the
  * Opportunity the request is linked to, or the two ways to give it one. Its
  * sentences say "quote request", the link and the create form carry that kind,
@@ -62,7 +62,7 @@ function renderZone(
     withSession(
       <AppLanguageContext.Provider value={{ language: 'en', setLanguage: (): void => {} }}>
         <MemoryRouter initialEntries={[`/quote-requests/${QUOTE_ID}`]}>
-          <AdminZone name="quote_request.detail.after" props={{ quoteRequestId: QUOTE_ID }} />
+          <AdminZone name="quote_request.detail.sidebar" props={{ quoteRequestId: QUOTE_ID }} />
         </MemoryRouter>
       </AppLanguageContext.Provider>,
       {
@@ -97,7 +97,7 @@ beforeEach(() => {
 
 describe('crm contributes the quote request detail zone', () => {
   it('declares the contribution on crm:read, behind a dynamic import', () => {
-    const zone = (crm.contributions.zones ?? []).find((entry) => entry.zone === 'quote_request.detail.after');
+    const zone = (crm.contributions.zones ?? []).find((entry) => entry.zone === 'quote_request.detail.sidebar');
     expect(zone?.requiredPermission).toBe('crm:read');
     expect(zone?.weight).toBe(600);
     expect(typeof zone?.component).toBe('function');
@@ -156,6 +156,22 @@ describe('crm contributes the quote request detail zone', () => {
     await userEvent.selectOptions(picker, SECOND_ID);
     await userEvent.click(screen.getByRole('button', { name: en('orderPanel.pick.confirm') }));
     expect(await screen.findByRole('alert')).toHaveTextContent(en('orderPanel.pick.failedQuoteRequest'));
+  });
+
+  it('issue #3238 — shows the linked opportunity to a reader holding rfqs:read alone', async () => {
+    linked = LINKED;
+    renderZone({ permissions: ['crm:read', 'crm:write', 'rfqs:read'] });
+    const heading = await screen.findByRole('heading', { name: en('orderPanel.title') });
+    const panel = heading.closest('section') as HTMLElement;
+    expect(await within(panel).findByRole('link', { name: /OPP-000042/ })).toBeTruthy();
+  });
+
+  it('issue #3238 — offers no link or create to a crm:write holder without rfqs:handle: linking needs it', async () => {
+    renderZone({ permissions: ['crm:read', 'crm:write', 'rfqs:read'] });
+    expect(await screen.findByText(en('orderPanel.noneQuoteRequest'))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en('orderPanel.link') })).toBeNull();
+    expect(screen.queryByRole('link', { name: en('orderPanel.create') })).toBeNull();
+    expect(getSpy.mock.calls.map(([path]) => path)).toEqual([DOCUMENT_URL]);
   });
 
   it('renders nothing and asks nothing without crm:read, or while crm is not in the enabled set', async () => {

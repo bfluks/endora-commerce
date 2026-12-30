@@ -27,6 +27,7 @@ import { AuditLogEntry } from '@endora-commerce/platform/kernel';
 
 import { InMemoryMailer } from '../../../../packages/modules/email/src/backend/services/mailer.js';
 import { Payment } from '../../helpers/package-entities.js';
+import { addOrganizationChannels } from '../../helpers/sales-channel-access.js';
 
 
 /**
@@ -62,10 +63,12 @@ describe('external order intake — storefront order parity (062 / SC-004)', () 
       currencies: ['PLN'],
       defaultCurrency: 'PLN',
       active: true,
-      isPublic: true,
     });
-    await em.persistAndFlush(channel);
+    await em.persist(channel).flush();
     await h.salesChannels.cache.invalidate('ext-parity');
+    // Issue #699 — the intake places only on one of the bound Organization's
+    // active assigned channels.
+    await addOrganizationChannels(h, TEST_ORGANIZATION_ID, ['ext-parity']);
     await em.getConnection().execute(
       `insert into sales_channel_products (sales_channel_id, product_id) values (?,?)`,
       [channel.id, SEED_PRODUCT_101_ID],
@@ -139,12 +142,11 @@ describe('external order intake — storefront order parity (062 / SC-004)', () 
     expect(event.organizationId).toBe(TEST_ORGANIZATION_ID);
     off();
 
-    // Payment + proforma invoice rows, as in the storefront pipeline.
+    // The payment row, and no document (issue #3448), as in the storefront pipeline.
     const em = h.em();
     const payment = await em.findOne(Payment, { orderId: order.id });
     expect(payment).not.toBeNull();
-    const invoice = await em.findOne(Invoice, { orderId: order.id });
-    expect(invoice).not.toBeNull();
+    expect(await em.count(Invoice, { orderId: order.id })).toBe(0);
 
     // Confirmation e-mail follows the standard flow.
     expect(

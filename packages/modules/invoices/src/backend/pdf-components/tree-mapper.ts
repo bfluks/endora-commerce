@@ -12,6 +12,8 @@ import {
   spacerSection,
   dividerSection,
   logoSection,
+  type InvoicePdfLabels,
+  type SecondLabels,
 } from './sections.js';
 
 /**
@@ -40,6 +42,10 @@ export type InvoiceComponentName = (typeof INVOICE_COMPONENT_NAMES)[number];
 export interface OwnBlockRenderOptions {
   /** A present, placed contributed block prints the KSeF number (T137). */
   readonly suppressKsefNumber?: boolean;
+  /** The labels in the document's language. Absent, English. */
+  readonly labels?: InvoicePdfLabels;
+  /** Issue #2556 — the labels in the document's second language; absent, it is printed in one. */
+  readonly secondLabels?: SecondLabels;
 }
 
 type Mapper = (
@@ -51,15 +57,15 @@ type Mapper = (
 
 const COMPONENT_MAP: Record<InvoiceComponentName, Mapper> = {
   'invoices.InvoiceHeader': (p, inv, _locale, options) => headerSection(inv, p, options),
-  'invoices.InvoiceParties': (p, inv) => partiesSection(inv, p),
-  'invoices.InvoiceLineItems': (p, inv) => lineItemsSection(inv, p),
-  'invoices.InvoiceVatSummary': (p, inv) => vatSummarySection(inv, p),
-  'invoices.InvoiceTotals': (p, inv, locale) => totalsSection(inv, locale, p),
-  'invoices.InvoiceNotes': (p, inv) => notesSection(p, inv),
+  'invoices.InvoiceParties': (p, inv, _locale, { labels, secondLabels }) => partiesSection(inv, p, labels, secondLabels),
+  'invoices.InvoiceLineItems': (p, inv, _locale, { labels, secondLabels }) => lineItemsSection(inv, p, labels, secondLabels),
+  'invoices.InvoiceVatSummary': (p, inv, _locale, { labels, secondLabels }) => vatSummarySection(inv, p, labels, secondLabels),
+  'invoices.InvoiceTotals': (p, inv, locale, { labels, secondLabels }) => totalsSection(inv, locale, p, labels, secondLabels),
+  'invoices.InvoiceNotes': (p, inv, _locale, { secondLabels }) => notesSection(p, inv, secondLabels),
   'invoices.InvoiceSpacer': (p) => spacerSection(p),
   'invoices.InvoiceDivider': (p) => dividerSection(p),
   'invoices.InvoiceLogo': (p) => logoSection(p),
-  'invoices.InvoiceFooter': (p, inv) => footerSection(p, inv),
+  'invoices.InvoiceFooter': (p, inv, _locale, { labels, secondLabels }) => footerSection(p, inv, labels, secondLabels),
 };
 
 /** Render one of this module's own blocks — `undefined` for any other name. */

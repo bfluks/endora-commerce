@@ -1,5 +1,5 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { LocalizedLink } from '../../lib/i18n/localized-link';
 
 /**
  * Feature 044 / US1 — mobile home strip (Industria Mobile design §01):
@@ -22,7 +22,7 @@ export function HomeMobileStrip(props: {
             key={b.label}
             className="inline-flex shrink-0 items-center gap-[6px] whitespace-nowrap font-mono text-[11px] text-fg-soft"
           >
-            <span className="text-accent" aria-hidden="true">
+            <span className="text-accent-text" aria-hidden="true">
               <BenefitIcon kind={b.icon} />
             </span>
             {b.label}
@@ -31,18 +31,18 @@ export function HomeMobileStrip(props: {
       </div>
       <div className="flex items-center gap-[8px] overflow-x-auto px-[16px] py-[10px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {props.chips.map((c) => (
-          <Link
+          <LocalizedLink
             key={c.href + c.label}
             href={c.href}
             className={
               'inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-[14px] py-[7px] text-[13px] font-medium transition-[background-color,border-color,color] duration-100 ' +
               (c.active
-                ? 'border-[color:var(--ink-900)] bg-[color:var(--ink-900)] text-white'
+                ? 'border-[color:var(--ink-900)] bg-[color:var(--ink-900)] text-surface'
                 : 'border-line bg-surface text-fg-soft')
             }
           >
             {c.label}
-          </Link>
+          </LocalizedLink>
         ))}
       </div>
     </div>

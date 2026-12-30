@@ -134,12 +134,13 @@ const { App } = await import('../../../packages/admin-shell/src/App');
 const bundle = {
   ...passthroughBundle('core', [
     'appShell.brand.text',
-    'appShell.section.system',
+    'appShell.section.access',
+    'appShell.section.platform',
     'app.moduleScreenLoading',
     'app.notFound',
   ]),
   ...passthroughBundle('audit_logs', ['nav.auditLog.label']),
-  ...passthroughBundle('auditLog', ['auditLog.page.title', 'auditLog.page.description']),
+  ...passthroughBundle('auditLog', ['auditLog.page.title']),
 };
 
 function renderAt(path: string): RenderResult {
@@ -147,7 +148,7 @@ function renderAt(path: string): RenderResult {
   return renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[path]}>
-        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} />
+        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} translations={{}} />
       </MemoryRouter>,
       { session: adminSession({ permissions: [...permissions] }) },
     ),
@@ -164,6 +165,9 @@ const screenIsRendered = (): boolean => screen.queryAllByText(/auditLog\.page\.t
 
 /** The admin's own unknown-path answer, rendered by `ModuleRoute`'s gate. */
 const notFoundIsRendered = (): boolean => screen.queryAllByText(/app\.notFound/).length > 0;
+// Issue #3555: a screen of a module that is on, withheld by permission, names the permission
+// it needs instead of answering "not found".
+const noAccessIsRendered = (): boolean => screen.queryAllByText(/app\.noAccess\./).length > 0;
 
 describe('audit_logs owns its admin surface', () => {
   it('contributes its sidebar entry from the registry, labelled in its own namespace', () => {
@@ -205,7 +209,7 @@ describe('audit_logs owns its admin surface', () => {
     expect(sidebarHrefs()).not.toContain('/audit-log');
 
     const deepLink = renderAt('/audit-log');
-    await waitFor(() => expect(notFoundIsRendered()).toBe(true));
+    await waitFor(() => expect(noAccessIsRendered()).toBe(true));
     deepLink.unmount();
   });
 
@@ -307,7 +311,7 @@ describe('the shell no longer names audit_logs by hand', () => {
     expect(contributions.routes?.map((route) => route.path)).toEqual(['/audit-log']);
     expect(contributions.routes?.[0]?.requiredPermission).toBe('audit_log:read');
     expect(contributions.nav?.[0]?.requiredPermission).toBe('audit_log:read');
-    expect(contributions.nav?.[0]?.section).toBe('system');
+    expect(contributions.nav?.[0]?.section).toBe('access');
     expect(typeof contributions.routes?.[0]?.component).toBe('function');
   });
 

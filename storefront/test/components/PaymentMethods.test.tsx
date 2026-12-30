@@ -40,7 +40,31 @@ describe('PaymentMethods section (SSR)', () => {
     );
     expect(html).toContain('name="paymentMethodId"');
     expect(html).toContain('Bank transfer');
-    expect(html).toContain('+5.00 PLN');
+    expect(html).toContain('+PLN\u00a05.00');
+  });
+
+  it('writes the surcharge in the language of the page, with or without a currency (#2387)', () => {
+    const methods = [method({ additionalPrice: 4.5 })];
+    const pl = renderToString(<PaymentMethods methods={methods} currency="PLN" locale="pl-PL" />);
+    expect(pl).toContain('+4,50\u00a0zł');
+    expect(pl).not.toContain('PLN');
+    expect(renderToString(<PaymentMethods methods={methods} locale="pl-PL" />)).toContain('+4,50<');
+  });
+
+  /**
+   * Issue #1324 — the name is a per-language record; the row shows the page
+   * language's entry, the way `/preferences` does, and falls back when the page
+   * language has none.
+   */
+  it('shows the method name in the page language on a pl-PL page', () => {
+    const name = { 'en-US': 'Bank transfer', 'pl-PL': 'Przelew bankowy' };
+    const pl = renderToString(<PaymentMethods methods={[method({ name })]} locale="pl-PL" />);
+    expect(pl).toContain('Przelew bankowy');
+    expect(pl).not.toContain('Bank transfer');
+    const en = renderToString(<PaymentMethods methods={[method({ name })]} locale="en-US" />);
+    expect(en).toContain('Bank transfer');
+    const de = renderToString(<PaymentMethods methods={[method({ name })]} locale="de-DE" />);
+    expect(de).toContain('Bank transfer');
   });
 
   it('shows the empty state when no method is eligible', () => {
@@ -118,7 +142,7 @@ describe('a gateway fragment nobody copied in', () => {
     );
     expect(html).toContain('BLIK');
     expect(html).toContain('value="pm-gw"');
-    expect(html).toContain('+2.00 PLN');
+    expect(html).toContain('+PLN\u00a02.00');
   });
 
   /**

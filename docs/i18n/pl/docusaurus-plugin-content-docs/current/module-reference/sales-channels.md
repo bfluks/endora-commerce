@@ -16,7 +16,7 @@ Strona wygenerowana z manifestu modułu, bez żadnych ręcznych zmian. Co moduł
 | | |
 | --- | --- |
 | Identyfikator modułu | `sales_channels` |
-| Nazwa | Sales Channels |
+| Nazwa | Sales channels |
 | Wersja | `1.0.0` |
 | Pakiet | `@endora-commerce/mod-sales-channels` |
 | Licencja | `MIT` |
@@ -29,6 +29,7 @@ Strona wygenerowana z manifestu modułu, bez żadnych ręcznych zmian. Co moduł
 
 | Moduł | Wiążąca | Co to oznacza |
 | --- | --- | --- |
+| `assets_library` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `dictionaries` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `settings` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 
@@ -51,6 +52,7 @@ Strona wygenerowana z manifestu modułu, bez żadnych ręcznych zmian. Co moduł
 | Kod | Nazwa | Typ |
 | --- | --- | --- |
 | `sales_channels.storefront_url` | Storefront URL | `string` |
+| `sales_channels.time_zone` | Time zone | `string` |
 
 ## Tłumaczenia
 

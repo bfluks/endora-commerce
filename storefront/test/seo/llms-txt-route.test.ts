@@ -3,7 +3,15 @@ import { existsSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { composeCrawlerFile } from '@endora-commerce/contracts/seo';
 
-import type { CrawlerFiles, CrawlerFilesRead } from '../../lib/seo/crawler-policy';
+import {
+  READ_TIMEOUT_MS,
+  STALE_REFRESH_BUDGET_MS,
+  type CrawlerFiles,
+  type CrawlerFilesRead,
+} from '../../lib/seo/crawler-policy';
+// The shared linear-time protocol (issue #953): a test-only module of
+// `@endora-commerce/contracts`, reached through its source path and never published.
+import { GROWTH, LINEAR_BOUND, growthRatio } from './linear-time';
 import { CRAWLER_FILES_CAPABILITY_HEADER } from '../../lib/seo/crawler-file-response';
 import { llmsTxtResponse, type UnservedPages } from '../../lib/seo/llms-txt';
 import { renderLlmsTxtBase } from '../../lib/seo/llms-txt-base';
@@ -66,6 +74,10 @@ function serve(
     path?: string;
     headers?: Record<string, string>;
     pages?: UnservedPages | (() => Promise<UnservedPages>);
+    /** The channel's storefront origin as the channel identity answers it. */
+    origin?: string | null;
+    /** The prefix of the channel's default language when it carries one, as the channel identity answers it. */
+    prefix?: string | null;
   } = {},
 ): Served {
   const asked: (string | undefined)[] = [];
@@ -81,6 +93,8 @@ function serve(
         pagesAsked.push(channelCode);
         return typeof init.pages === 'function' ? init.pages() : (init.pages ?? ALL_SERVED);
       },
+      readStorefrontOrigin: async () => init.origin ?? null,
+      readDefaultLanguagePrefix: async () => init.prefix ?? null,
     },
   );
   return { response, asked, pagesAsked };
@@ -125,6 +139,65 @@ function expectUnavailable(response: Response): void {
 }
 
 describe('llms.txt — what is served', () => {
+  it("names its pages and the legacy sitemap on the channel's storefront origin, the host its sitemap lists", async () => {
+    const origin = 'http://vip.localhost:3000';
+    const advertised = await (
+      await serve({ kind: 'value', value: files({ sitemapUrl: `${origin}/sitemap.xml` }) }, { origin }).response
+    ).text();
+    const links = [...advertised.matchAll(/\]\(([^)]+)\)/g)].map(([, url]) => new URL(url!).origin);
+    expect(links.length).toBeGreaterThan(1);
+    expect(new Set(links)).toEqual(new Set([origin]));
+
+    const legacy = await (await serve({ kind: 'value', value: files() }, { origin }).response).text();
+    expect(legacy).toContain(`- [Sitemap](${origin}/sitemap.xml)`);
+    expect(legacy).toContain(`- [Catalog](${origin}/catalog)`);
+  });
+
+  it('falls back to siteUrl() when the channel identity names no origin', async () => {
+    const body = await (await serve({ kind: 'value', value: files() }, { origin: null }).response).text();
+    expect(body).toContain('- [Catalog](http://localhost:3000/catalog)');
+    expect(body).toBe(base());
+  });
+
+  // Issue #3213 — a page linked without the prefix of a prefixed default language answers a 307
+  // to the prefixed address; the blog link already carries its own (issue #3042).
+  it('links Home, Catalog and Contact under the prefix of a prefixed default language', async () => {
+    const origin = 'http://vip.localhost:3000';
+    const body = await (await serve({ kind: 'value', value: files() }, { origin, prefix: 'pl' }).response).text();
+    expect(body).toContain(`- [Home](${origin}/pl)`);
+    expect(body).toContain(`- [Catalog](${origin}/pl/catalog)`);
+    expect(body).toContain(`- [Contact](${origin}/pl/kontakt)`);
+    expect(body).toContain(`- [Sitemap](${origin}/sitemap.xml)`);
+  });
+
+  it('links them unprefixed when the default language carries no prefix', async () => {
+    const body = await (await serve({ kind: 'value', value: files() }, { prefix: null }).response).text();
+    expect(body).toContain('- [Home](http://localhost:3000/)');
+    expect(body).toContain('- [Catalog](http://localhost:3000/catalog)');
+  });
+
+  it('keeps the blog at the address its index names, without a second prefix', async () => {
+    const body = await (
+      await serve(
+        { kind: 'value', value: files() },
+        { prefix: 'pl', pages: { paths: [], certain: true, servedAt: { '/blog': '/pl/blog' } } },
+      ).response
+    ).text();
+    expect(body).toContain('- [Blog](http://localhost:3000/pl/blog)');
+    expect(body).not.toContain('/pl/pl/');
+  });
+
+  it('links the sitemap the backend advertises for the channel, and none when it advertises none (217)', async () => {
+    const named = await serve({ kind: 'value', value: files({ sitemapUrl: 'https://shop.example.pl/sitemap.xml' }) }).response;
+    expect(await named.text()).toBe(
+      renderLlmsTxtBase({ shopName: 'Endora Demo', unservedPaths: [], sitemapUrl: 'https://shop.example.pl/sitemap.xml' }),
+    );
+    const none = await serve({ kind: 'value', value: files({ sitemapUrl: null }) }).response;
+    const body = await none.text();
+    expect(body).not.toContain('Sitemap');
+    expect(body).toBe(renderLlmsTxtBase({ shopName: 'Endora Demo', unservedPaths: [], sitemapUrl: null }));
+  });
+
   it('is the generated base alone when the channel has no additional content (FR-024)', async () => {
     const served = await serve({ kind: 'value', value: files() }).response;
     expectServedHeaders(served);
@@ -229,6 +302,75 @@ describe('llms.txt — when it is not served', () => {
       const { response, pagesAsked } = serve(read);
       await response;
       expect(pagesAsked).toEqual([]);
+    }
+  });
+});
+
+/**
+ * A store closed to anonymous visitors (`specs/154-sales-channel-access/`):
+ * nothing on it is public, so the file names the store and says so — no page,
+ * no sitemap, none of the operator's content — and it is served whatever the
+ * default robots says, because it invites nobody anywhere.
+ */
+describe('llms.txt — on a store closed to anonymous visitors', () => {
+  const CLOSED = '# Endora Demo\n\n> The content of this store is available to signed-in customers only.\n';
+
+  it('names the store and says its content is for signed-in customers only', async () => {
+    const { response, pagesAsked } = serve({
+      kind: 'value',
+      value: files({ anonymousAccess: false, llmsTxtAdditional: ADDITIONAL }),
+    });
+    const served = await response;
+    expectServedHeaders(served);
+    const body = await served.text();
+    expect(body).toBe(CLOSED);
+    // No link of any kind, and nothing the operator wrote.
+    expect(body).not.toContain('](');
+    expect(body).not.toContain('About');
+    // Nothing on it depends on which pages are served.
+    expect(pagesAsked).toEqual([]);
+  });
+
+  it('names the store by its host when it has no name', async () => {
+    const served = await serve({
+      kind: 'value',
+      value: files({ anonymousAccess: false, shop: { name: '' } }),
+    }).response;
+    expect((await served.text()).split('\n')[0]).toBe('# localhost:3000');
+  });
+
+  it('is served whatever the default robots says, or whether it could be read', async () => {
+    for (const value of [
+      files({ anonymousAccess: false, index: false, follow: false }),
+      files({ anonymousAccess: false, index: false, follow: false, unreadable: ['policy'] }),
+      files({ anonymousAccess: false, unreadable: ['llmsTxtAdditional'] }),
+    ]) {
+      const served = await serve({ kind: 'value', value }).response;
+      expectServedHeaders(served);
+      expect(await served.text()).toBe(CLOSED);
+    }
+  });
+
+  it('is the closed file at `?part=base` too, and kept by no cache there', async () => {
+    const served = await serve(
+      { kind: 'value', value: files({ anonymousAccess: false, llmsTxtAdditional: ADDITIONAL }) },
+      { path: '/llms.txt?part=base' },
+    ).response;
+    expect(served.status).toBe(200);
+    expect(served.headers.get('cache-control')).toBe('no-store');
+    expect(await served.text()).toBe(CLOSED);
+  });
+
+  it('is unchanged on an open store, and when the backend does not say', async () => {
+    for (const anonymousAccess of [true, undefined]) {
+      const served = await serve({
+        kind: 'value',
+        value: files({
+          llmsTxtAdditional: ADDITIONAL,
+          ...(anonymousAccess === undefined ? {} : { anonymousAccess }),
+        }),
+      }).response;
+      expect(await served.text()).toBe(`${base()}\n${ADDITIONAL}`);
     }
   });
 });
@@ -425,11 +567,14 @@ describe('llms.txt — the composed file is kept, and never the wrong one', () =
   });
 
   it('answers content made to be slow to trim as fast as any other', async () => {
-    const value = files({ llmsTxtAdditional: `${'\n'.repeat(65_535)}x` });
-    const start = performance.now();
-    const body = await serveValue(value);
-    expect(performance.now() - start).toBeLessThan(250);
-    expect(body.endsWith('\nx\n')).toBe(true);
+    // Compared across sizes, not against a clock (issue #612). Each call gets a
+    // value of its own: the composed file is kept per value.
+    const value = (length: number) => files({ llmsTxtAdditional: `${'\n'.repeat(length - 1)}x` });
+    expect((await serveValue(value(65_536))).endsWith('\nx\n')).toBe(true);
+    const ratio = await growthRatio(serveValue, value, 65_536);
+    expect(ratio, `${GROWTH}× the content took ${ratio.toFixed(2)}× the time per character`).toBeLessThan(
+      LINEAR_BOUND,
+    );
   });
 });
 
@@ -484,6 +629,7 @@ describe('app/llms.txt/route.ts', () => {
       state.calls.push({ path, channel });
       if (path === '/api/v1/storefront/seo/crawler-files') return state.files(channel);
       if (path === '/api/v1/blog/by-channel') return state.blog(channel);
+      if (path === '/api/v1/storefront/sales-channel') return json({ data: { code: channel ?? 'default', anonymousAccess: true } });
       throw new Error(`unexpected request to ${path}`);
     });
     return state;
@@ -540,10 +686,37 @@ describe('app/llms.txt/route.ts', () => {
     const served = await get('/llms.txt', { 'x-sales-channel': 'pl_retail' });
     expect(served.status).toBe(200);
     expect(await served.text()).toBe(`${base()}\n${ADDITIONAL}`);
-    expect(api.calls).toEqual([
-      { path: '/api/v1/storefront/seo/crawler-files', channel: 'pl_retail' },
-      { path: '/api/v1/blog/by-channel', channel: 'pl_retail' },
-    ]);
+    expect(api.calls).toEqual(
+      expect.arrayContaining([
+        { path: '/api/v1/storefront/seo/crawler-files', channel: 'pl_retail' },
+        { path: '/api/v1/blog/by-channel', channel: 'pl_retail' },
+        // The channel identity, for the storefront origin the pages are linked on.
+        { path: '/api/v1/storefront/sales-channel', channel: 'pl_retail' },
+      ]),
+    );
+    expect(api.calls).toHaveLength(3);
+    expect(api.calls[0]).toEqual({ path: '/api/v1/storefront/seo/crawler-files', channel: 'pl_retail' });
+  });
+
+  it('links the pages on the origin the channel identity serves, per channel, in one process', async () => {
+    const api = backend(() => filesAnswer());
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const channel = new Headers(init?.headers).get('x-sales-channel');
+      const path = new URL(String(input)).pathname;
+      api.calls.push({ path, channel });
+      if (path === '/api/v1/storefront/seo/crawler-files') return api.files(channel);
+      if (path === '/api/v1/blog/by-channel') return api.blog(channel);
+      if (path === '/api/v1/storefront/sales-channel') {
+        const storefrontOrigin = channel === 'vip' ? 'http://vip.localhost:3000' : null;
+        return json({ data: { code: channel ?? 'default', anonymousAccess: true, storefrontOrigin } });
+      }
+      throw new Error(`unexpected request to ${path}`);
+    });
+    const vip = await (await get('/llms.txt', { 'x-sales-channel': 'vip' })).text();
+    expect(vip).toContain('- [Catalog](http://vip.localhost:3000/catalog)');
+    expect(vip).not.toContain('http://localhost:3000');
+    const other = await (await get('/llms.txt', { 'x-sales-channel': 'other' })).text();
+    expect(other).toContain('- [Catalog](http://localhost:3000/catalog)');
   });
 
   it('never serves one channel’s content for another, in one process', async () => {
@@ -677,18 +850,25 @@ describe('app/llms.txt/route.ts', () => {
       expect(await (await GET(request())).text()).toBe(base());
 
       // The refresh never answers. The request is given the refresh's budget
-      // — a fraction of a second — and then served what was known.
+      // — a fraction of a second — and then served what was known. The clock
+      // is the fake one, so what this proves is which timer lets the request
+      // go, not how fast the host is (issue #612): still waiting just before
+      // the budget is spent, served as soon as it is, and the budget is well
+      // inside the read's own deadline.
       api.blog = () => new Promise<Response>(() => undefined);
-      const realNow = Date.now;
-      const offset = 61_000;
-      vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+      expect(STALE_REFRESH_BUDGET_MS).toBeLessThan(READ_TIMEOUT_MS);
+      vi.useFakeTimers();
       try {
-        const start = performance.now();
-        const later = await GET(request());
-        expect(performance.now() - start).toBeLessThan(1_000);
-        expect(await later.text()).toBe(base());
+        vi.setSystemTime(Date.now() + 61_000);
+        let later: Response | undefined;
+        const pending = GET(request()).then((response) => (later = response));
+        await vi.advanceTimersByTimeAsync(STALE_REFRESH_BUDGET_MS - 1);
+        expect(later, 'served before the refresh budget was spent').toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(later, 'still waiting once the refresh budget was spent').toBeDefined();
+        expect(await (await pending).text()).toBe(base());
       } finally {
-        vi.restoreAllMocks();
+        vi.useRealTimers();
       }
     });
 

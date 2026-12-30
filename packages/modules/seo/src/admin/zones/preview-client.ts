@@ -4,7 +4,7 @@ import type {
   AdminCrawlerFilePreviewResponse,
   SalesChannelListResponse,
 } from '@endora-commerce/contracts';
-import { apiClient } from '@endora-commerce/admin-kit/lib';
+import { apiClient, useAdminName } from '@endora-commerce/admin-kit/lib';
 import type { PreviewRequest } from './preview-model.js';
 
 /**
@@ -135,7 +135,8 @@ function load(key: string): void {
   // The answer being replaced is dropped now, not when the new one arrives.
   entry.request = LOADING;
   notify();
-  apiClient
+  // Fire-and-forget: a failure is mapped to FAILED by the first `then`.
+  void apiClient
     .get<AdminCrawlerFilePreviewResponse>(previewPath(entry.file, entry.salesChannelCode))
     .then(
       (response): PreviewRequest => ({ status: 'ready', data: response.data }),
@@ -256,6 +257,8 @@ export function useRobotsPreviews(
 
 export interface PreviewChannel {
   readonly code: string;
+  /** By language; a screen shows it in the administrator's language. */
+  readonly name: Readonly<Record<string, string>>;
   readonly systemDefault: boolean;
 }
 
@@ -291,7 +294,7 @@ async function fetchChannels(): Promise<readonly PreviewChannel[]> {
       `/api/v1/admin/sales-channels?activeOnly=false&pageSize=${CHANNELS_PAGE_SIZE}&page=${page}`,
     );
     for (const item of response.items) {
-      found.push({ code: item.code, systemDefault: item.systemDefault });
+      found.push({ code: item.code, name: item.name, systemDefault: item.systemDefault });
     }
     if (response.items.length === 0 || found.length >= response.total) break;
   }
@@ -319,7 +322,8 @@ function watchChannels(): () => void {
   if (!channelsAsked) {
     channelsAsked = true;
     const round = channelsRound;
-    fetchChannels()
+    // Fire-and-forget: the rejection is answered by the `catch` below.
+    void fetchChannels()
       // Somebody who may not list channels: an empty list, and the preview
       // asks about the system default channel without naming it.
       .catch((): readonly PreviewChannel[] => [])
@@ -347,4 +351,13 @@ export function usePreviewChannels(wanted: boolean): PreviewChannels {
   );
   useEffect(() => (wanted ? watchChannels() : undefined), [wanted]);
   return wanted ? value : CHANNELS_LOADING;
+}
+
+/**
+ * A channel as the previews say it: they know it by its code, people are shown its name. A channel
+ * that is not in the list, or a list nobody may read, leaves the code.
+ */
+export function useChannelNameByCode(items: readonly PreviewChannel[]): (code: string) => string {
+  const adminName = useAdminName();
+  return (code) => adminName(items.find((item) => item.code === code)?.name, code);
 }
