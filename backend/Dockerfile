@@ -38,7 +38,7 @@
 # build failed 40 lines deep in a migration with `Property 'addSql' does not exist`. The
 # `manifests` stage below derives the set instead; see its own comment.
 
-FROM node:22.18-slim AS base
+FROM node:22.22.2-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH="$PNPM_HOME:$PATH"
 # argon2 ships a native addon; these cover the case where no prebuilt binary
@@ -50,17 +50,24 @@ RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 WORKDIR /app
 
 # --- Workspace manifests, derived rather than listed ---
-# The whole context goes into this stage, `scripts/collect-workspace-manifests.sh` asks pnpm
-# which directories are members and keeps their `package.json` files, and everything else is
-# dropped. What it costs: this stage's layer is invalidated by any source change, so every
-# build pays one context copy plus one `pnpm ls` — about a second. What it buys: `COPY --from`
-# is keyed on the *content* of what it copies, so the dependency layer below still changes only
-# when a manifest, the lockfile or the workspace file does. That is the cache behaviour the
+# The paths this image builds from go into this stage — the workspace description, the backend
+# and every package under `packages/`, never the whole context — and
+# `scripts/collect-workspace-manifests.sh` asks pnpm which of them are members and keeps their
+# `package.json` files; everything else is dropped. The members it does not see (admin,
+# storefront) are members the install below does not ask for (`--filter backend...`), and a
+# member added under `packages/` is still found with nothing edited here. What it costs: this
+# stage's layer is invalidated by any source change under those paths, so every build pays one
+# copy plus one `pnpm ls` — about a second. What it buys: `COPY --from` is keyed on the
+# *content* of what it copies, so the dependency layer below still changes only when a
+# manifest, the lockfile or the workspace file does. That is the cache behaviour the
 # hand-written list had, and the alternative — moving `COPY packages/` above the install —
 # would have given it up on every source edit.
 FROM base AS manifests
 WORKDIR /ctx
-COPY . .
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY scripts/collect-workspace-manifests.sh scripts/
+COPY backend/package.json backend/
+COPY packages/ packages/
 RUN sh scripts/collect-workspace-manifests.sh /manifests
 
 FROM base AS app
@@ -110,10 +117,12 @@ RUN pnpm --filter "backend^..." run build
 # 091's fifth artefact is `admin/src/modules.generated.ts`, whose path is derived from the
 # workspace member declaring the `"@/*"` tsconfig alias, and `admin/` is not copied here —
 # so `composer:generate` raised `AdminLayoutUnresolvableError`, correctly, and `tsc` never
-# ran. Tolerating the absence was rejected: `admin/package.json` *is* here (the manifests
-# stage collects every member's), so from inside the image "the admin application was not
-# copied" and "the admin application stopped declaring its alias" are the same observation,
-# and a tolerance would have to guess. Copying `admin/` was rejected too — this is the final
+# ran. Tolerating the absence was rejected: when that was decided `admin/package.json` was
+# here (the manifests stage then collected every member's), so from inside the image "the
+# admin application was not copied" and "the admin application stopped declaring its alias"
+# were the same observation, and a tolerance would have had to guess. The manifests stage now
+# copies only the backend and `packages/`, so not even the admin's manifest arrives, and
+# generation still has nothing here to derive from. Copying `admin/` was rejected too — this is the final
 # stage, so its sources would ship in the production image, and an admin-only commit would
 # invalidate both `RUN … build` layers.
 #
@@ -144,11 +153,26 @@ ENV DEPLOYMENT=$DEPLOYMENT
 ENV NODE_ENV=production
 ENV PORT=3001
 WORKDIR /app/backend
+
+# The process runs as `node`, the unprivileged user the base image ships, and owns nothing it
+# was built from. What it writes at run time is the local-filesystem assets adapter's
+# `var/`, which `deploy/compose.prod.yml` mounts the `backend-assets` volume over: created
+# here and owned by that user, a new volume takes its owner from it. A volume created by an
+# earlier image is root's and needs one `chown` — the 0.115.0 upgrade notes say how.
+RUN mkdir -p /app/backend/var && chown node:node /app/backend/var
+USER node
 EXPOSE 3001
 
-# Default process: HTTP API + co-located workers, from the built tree (D-165). Compose
-# overrides `command` for the one-shot migrate job, which names `dist/db/migrate.js` for
-# the same reason. `scripts/boot-gate.sh` refuses an image whose command is anything else:
-# one that still ran the interpreter would pass every other assertion that gate makes while
-# being precisely the thing this ruling exists to stop.
-CMD ["node", "dist/index.js"]
+# Default process: HTTP API + co-located workers, from the built tree (D-165), run as the
+# child of a supervising parent (issue #596). Docker restarts a container whose process
+# EXITED and does nothing for one that is only `unhealthy`, so `scripts/supervise.mjs`
+# probes `/api/v1/_health` and, after a run of unanswered probes, kills the API and exits
+# non-zero for the restart policy to act on; it forwards SIGTERM and the child's exit code
+# otherwise. It is the second copy of `storefront/scripts/supervise.mjs`, held identical by
+# `test/unit/ci/backend-supervisor.test.ts`, and it arrives through `COPY backend/` above.
+# Compose overrides `command` for the one-shot migrate and install jobs, which run their own
+# commands unsupervised, and a worker service names `node dist/worker.js`, which never
+# listens. `scripts/boot-gate.sh` refuses an image whose command does not name
+# `dist/index.js`: one that still ran the interpreter would pass every other assertion that
+# gate makes while being precisely the thing D-165 exists to stop.
+CMD ["node", "scripts/supervise.mjs", "dist/index.js"]

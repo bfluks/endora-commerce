@@ -18,9 +18,11 @@ import {
   Organization,
   OrganizationSalesRepAssignment,
 } from '../../helpers/package-entities.js';
-import { ADMIN_COOKIES, TEST_ADMIN_ID, TEST_CUSTOMER_ID } from '../../helpers/test-actors.js';
+import { ADMIN_COOKIES, TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { deepStrict, disagreements } from '../../helpers/strict-schema.js';
+import { bindOrganizationToDefaultChannel } from '../../helpers/sales-channel-access.js';
 import { withSystemScope } from '../../../src/tenancy/escape-hatch.js';
+import { predefinedRoleIdOf } from '../../helpers/seed-organization-roles.js';
 
 /**
  * T068 — Quote Request change history.
@@ -385,14 +387,18 @@ describe('146 — readable history: authority and bounds [integration]', () => {
       const em = h.orm.em.fork();
       const stranger = newOrganization(em, 'S');
       const own = newOrganization(em, 'O');
-      await em.persistAndFlush([stranger, own]);
+      await em.persist([stranger, own]).flush();
       strangerOrgId = stranger.id;
-      const role = em.create(AdminRole, {
-        code: `history-rep-${stamp}`,
-        name: '146 history rep',
-        permissions: ['rfqs:handle'],
-      });
-      await em.persistAndFlush(role);
+      // The `sales_representative` role itself: only it is reach-scoped
+      // (issue #957); a custom role holding `rfqs:handle` sees every
+      // organization.
+      let role = await em.findOne(AdminRole, { code: 'sales_representative' });
+      if (!role) {
+        role = em.create(AdminRole, { code: 'sales_representative', name: 'Sales Representative', permissions: ['rfqs:handle'] });
+      } else {
+        role.permissions = Array.from(new Set([...role.permissions, 'rfqs:handle']));
+      }
+      await em.persist(role).flush();
       const owner = em.create(AdminUser, {
         email: `146-history-owner-${stamp}@h.local`,
         passwordHash: 'x'.repeat(60),
@@ -407,18 +413,20 @@ describe('146 — readable history: authority and bounds [integration]', () => {
         firstName: '146',
         lastName: 'Outsider',
       });
-      await em.persistAndFlush([owner, outsider]);
-      await em.persistAndFlush([
+      await em.persist([owner, outsider]).flush();
+      await em.persist([
         em.create(OrganizationSalesRepAssignment, { organizationId: stranger.id, adminUserId: owner.id }),
         em.create(OrganizationSalesRepAssignment, { organizationId: own.id, adminUserId: outsider.id }),
-      ]);
+      ]).flush();
       const account = em.create(CustomerAccount, {
         organizationId: stranger.id,
         email: `146-history-buyer-${stamp}@h.local`,
         passwordHash: 'x'.repeat(60),
         firstName: 'Active',
         lastName: 'Buyer',
-        role: 'organization_admin',
+        // The role held is the one the platform judges
+        // (`specs/170-organization-roles/`); the legacy `role` is dual-written.
+        organizationRoleId: await predefinedRoleIdOf(em, stranger.id, 'administrator'),
       });
       const gone = em.create(CustomerAccount, {
         organizationId: stranger.id,
@@ -426,15 +434,18 @@ describe('146 — readable history: authority and bounds [integration]', () => {
         passwordHash: 'x'.repeat(60),
         firstName: 'Deleted',
         lastName: 'Buyer',
-        role: 'regular_user',
         deletedAt: new Date(),
       });
-      await em.persistAndFlush([account, gone]);
+      await em.persist([account, gone]).flush();
       strangerAccountId = account.id;
       deletedAccountId = gone.id;
       outsiderCookie = `stub-146-history-outsider-${stamp}`;
       ADMIN_COOKIES[outsiderCookie] = { adminUserId: outsider.id };
     });
+    // The admin request below names no channel, so it is raised on the system
+    // default, which `createOnBehalf` accepts only for an Organization assigned
+    // to it (feature 163, owner decision 2026-10-29 "A").
+    await bindOrganizationToDefaultChannel(h, strangerOrgId);
 
     const created = await h.app.inject({
       method: 'POST',
@@ -560,5 +571,152 @@ describe('146 — readable history: authority and bounds [integration]', () => {
     expect(eventIds).not.toContain(firstEventId);
     expect(body.entries[0]?.kind).toBe('submitted');
     expect(body.entries.at(-1)?.note).toBe('n99');
+  });
+});
+
+/**
+ * `specs/208-quote-line-editing/` T018 (FR-003, FR-022) — the representative's
+ * description and the separators in the History. A description-only change is
+ * a revision like any other: on a shared quote it asks the customer to accept
+ * it (the `revised` record), on an unshared draft it records nothing for them.
+ */
+describe('208 — descriptions and separators in the history [integration]', () => {
+  let h: BackendServerHandle;
+  const admin = { b2b_session: 'stub-admin-session' };
+  type Reply = {
+    id: string;
+    version: number;
+    items: Array<{ id: string; productId: string }>;
+    separators?: Array<{ id: string; title: string }>;
+  };
+
+  beforeAll(async () => {
+    h = await setupBackendServer();
+  });
+
+  afterAll(async () => {
+    await teardownBackendServer(h);
+  });
+
+  const sql = <T extends object>(query: string, params: unknown[] = []) =>
+    h.em().getConnection().execute<T[]>(query, params);
+
+  const draft = async (payload: Record<string, unknown> = {}) => {
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/quote-requests',
+      cookies: admin,
+      payload: {
+        organizationId: TEST_ORGANIZATION_ID,
+        customerAccountId: TEST_CUSTOMER_ID,
+        items: [{ productId: SEED_PRODUCT_101_ID, quantity: 2, agreedUnitPrice: 10, lineDescription: 'Oak' }],
+        ...payload,
+      },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    return (res.json() as { data: Reply }).data;
+  };
+
+  const modify = async (reply: Reply, payload: Record<string, unknown>) => {
+    const current = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${reply.id}`, cookies: admin });
+    const { version } = (current.json() as { data: Reply }).data;
+    const res = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/admin/quote-requests/${reply.id}`,
+      cookies: admin,
+      headers: { 'if-match': `"${version}"` },
+      payload,
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    return (res.json() as { data: Reply }).data;
+  };
+
+  const changesOf = async (id: string) => {
+    const res = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${id}/history`, cookies: admin });
+    expect(res.statusCode, res.body).toBe(200);
+    const body = (res.json() as { data: QuoteRequestHistory }).data;
+    expect(disagreements(deepStrict(quoteRequestHistorySchema), body)).toEqual([]);
+    return body.entries.filter((entry) => entry.kind === 'modified').map((entry) => entry.changes ?? []);
+  };
+
+  const revisedRecords = async (id: string) =>
+    Number(
+      (
+        await sql<{ n: string }>(
+          `select count(*) as "n" from "quote_request_notifications" where "quote_request_id" = ? and "change" = 'revised'`,
+          [id],
+        )
+      )[0]!.n,
+    );
+
+  const line = (reply: Reply, extra: Record<string, unknown> = {}) => ({
+    id: reply.items[0]!.id,
+    productId: SEED_PRODUCT_101_ID,
+    quantity: 2,
+    agreedUnitPrice: 10,
+    ...extra,
+  });
+
+  it('a description-only modify of a shared quote is a revision the customer is asked to accept, listed old → new', async () => {
+    const created = await draft();
+    const share = await h.app.inject({ method: 'POST', url: `/api/v1/admin/quote-requests/${created.id}/share`, cookies: admin });
+    expect(share.statusCode, share.body).toBe(200);
+    const before = await revisedRecords(created.id);
+    await modify(created, { items: [line(created, { lineDescription: 'Ash' })] });
+    expect(await revisedRecords(created.id)).toBeGreaterThan(before);
+    const [changes] = (await changesOf(created.id)).slice(-1);
+    expect(changes).toEqual([
+      expect.objectContaining({ kind: 'line_description', before: 'Oak', after: 'Ash' }),
+    ]);
+  });
+
+  it('the same on an unshared draft records nothing for the customer', async () => {
+    const created = await draft();
+    await modify(created, { items: [line(created, { lineDescription: 'Ash' })] });
+    expect(await revisedRecords(created.id)).toBe(0);
+    expect((await changesOf(created.id)).flat().map((change) => change.kind)).toEqual(['line_description']);
+  });
+
+  it('separator insert, rename, move and removal appear, with the titles as typed', async () => {
+    const created = await draft({
+      groups: [{ key: 'g', name: 'Hall' }],
+      items: [
+        { productId: SEED_PRODUCT_101_ID, quantity: 2, agreedUnitPrice: 10, groupKey: 'g' },
+        { productId: SEED_PRODUCT_102_ID, quantity: 1, agreedUnitPrice: 5, groupKey: null },
+      ],
+    });
+    const detail = await h.app.inject({ method: 'GET', url: `/api/v1/admin/quote-requests/${created.id}`, cookies: admin });
+    const hall = (detail.json() as { data: { itemGroups: Array<{ id: string }> } }).data.itemGroups[0]!.id;
+    const items = created.items.map((item, index) => ({
+      id: item.id,
+      productId: item.productId,
+      quantity: [2, 1][index],
+      agreedUnitPrice: [10, 5][index],
+      groupKey: index === 0 ? 'g' : null,
+    }));
+    const groups = [{ key: 'g', id: hall, name: 'Hall' }];
+
+    const inserted = await modify(created, {
+      groups,
+      items,
+      separators: [{ title: '<script>{{customerName}}', groupKey: 'g', lineIndex: 0 }],
+    });
+    const separatorId = inserted.separators![0]!.id;
+    await modify(inserted, { groups, items, separators: [{ id: separatorId, title: 'Kitchen', groupKey: 'g', lineIndex: 0 }] });
+    await modify(inserted, { groups, items, separators: [{ id: separatorId, title: 'Kitchen', groupKey: null, lineIndex: 1 }] });
+    await modify(inserted, { groups, items, separators: [{ id: separatorId, title: 'Kitchen', groupKey: null, lineIndex: 0 }] });
+    await modify(inserted, { groups, items, separators: [] });
+
+    const listed = (await changesOf(created.id)).map((changes) => changes.map((change) => change.kind));
+    expect(listed).toEqual([['separator_added'], ['separator_renamed'], ['separator_group'], ['line_order'], ['separator_removed']]);
+    const all = (await changesOf(created.id)).flat();
+    expect(all).toContainEqual({ kind: 'separator_added', separator: { id: separatorId, title: '<script>{{customerName}}' } });
+    expect(all).toContainEqual({ kind: 'separator_renamed', separatorId, before: '<script>{{customerName}}', after: 'Kitchen' });
+    expect(all).toContainEqual({
+      kind: 'separator_group',
+      separator: { id: separatorId, title: 'Kitchen' },
+      before: 'Hall',
+      after: null,
+    });
   });
 });

@@ -1,12 +1,14 @@
 import { z } from 'zod';
 import { isoDateTimeSchema, uuidSchema } from './common.js';
+import { organizationRoleRefSchema } from './organization-roles.js';
+import { ExtensionAttributesSchema } from './schema-extensions.js';
 
 /**
  * Customers (Klienci) module — feature 040.
  *
  * Boundary schemas for the customer-lifecycle surfaces: standalone
- * registration, the self-service address book + defaults, and the admin
- * customer list / detail. The `CustomerAccount` record itself is owned by
+ * registration, the self-service defaults, and the admin customer list /
+ * detail. The `CustomerAccount` record itself is owned by
  * the `customer_accounts` module; these schemas describe the HTTP contract
  * the `customers` module exposes on top of it.
  */
@@ -29,34 +31,11 @@ export type CustomerLifecycleStatus = z.infer<
 >;
 
 // ── Addresses ─────────────────────────────────────────────────────────────
-
-export const customerAddressInputSchema = z.object({
-  kind: customerAddressKindSchema,
-  recipientName: z.string().min(1).max(160),
-  street: z.string().min(1).max(255),
-  city: z.string().min(1).max(120),
-  postalCode: z.string().min(1).max(20),
-  country: z.string().length(2),
-  phone: z.string().max(32).optional(),
-  isDefault: z.boolean().optional(),
-});
-export type CustomerAddressInput = z.infer<typeof customerAddressInputSchema>;
-
-export const customerAddressSchema = z.object({
-  id: uuidSchema,
-  customerAccountId: uuidSchema,
-  kind: customerAddressKindSchema,
-  recipientName: z.string(),
-  street: z.string(),
-  city: z.string(),
-  postalCode: z.string(),
-  country: z.string(),
-  phone: z.string().nullable(),
-  isDefault: z.boolean(),
-  createdAt: isoDateTimeSchema,
-  updatedAt: isoDateTimeSchema,
-});
-export type CustomerAddress = z.infer<typeof customerAddressSchema>;
+//
+// `specs/173-b2c-address-book-merge/` retired the personal address book in
+// release 1 and removed it in release 2: every customer's one book is their
+// Organization's (`organizations.ts` owns those shapes). What is left here is
+// the admin card's read of that book.
 
 /**
  * An organization-owned address (subset of the `addresses` module shape)
@@ -78,8 +57,13 @@ export type OrganizationAddressRef = z.infer<
   typeof organizationAddressRefSchema
 >;
 
+/**
+ * `GET /api/v1/admin/customers/:id/addresses` — the admin card (OD-6): the
+ * customer's Organization book, read-only. Release 2 of
+ * `specs/173-b2c-address-book-merge/` removed the `personal` list with the
+ * personal address book.
+ */
 export const customerAddressBookSchema = z.object({
-  personal: z.array(customerAddressSchema),
   organization: z.array(organizationAddressRefSchema),
 });
 export type CustomerAddressBook = z.infer<typeof customerAddressBookSchema>;
@@ -94,12 +78,19 @@ export const customerDefaultsSchema = z.object({
 });
 export type CustomerDefaults = z.infer<typeof customerDefaultsSchema>;
 
-export const updateCustomerDefaultsRequestSchema = z.object({
-  paymentMethodId: uuidSchema.nullable().optional(),
-  deliveryMethodId: uuidSchema.nullable().optional(),
-  billingAddressId: uuidSchema.nullable().optional(),
-  shippingAddressId: uuidSchema.nullable().optional(),
-});
+/**
+ * `PUT /api/v1/me/customer/defaults` — the default payment and delivery
+ * method. The default addresses are reported by the `GET` and set in the
+ * Organization book (`specs/173-b2c-address-book-merge/` FR-010); since release
+ * 2 a body naming `billingAddressId` or `shippingAddressId` — or any other key —
+ * is refused as a validation error rather than ignored.
+ */
+export const updateCustomerDefaultsRequestSchema = z
+  .object({
+    paymentMethodId: uuidSchema.nullable().optional(),
+    deliveryMethodId: uuidSchema.nullable().optional(),
+  })
+  .strict();
 export type UpdateCustomerDefaultsRequest = z.infer<
   typeof updateCustomerDefaultsRequestSchema
 >;
@@ -117,6 +108,24 @@ export type CustomerRegisterRequest = z.infer<
   typeof customerRegisterRequestSchema
 >;
 
+/**
+ * `GET /api/v1/storefront/settings/customer-registration` — whether the
+ * storefront may offer individual (org-less) self-registration (issue #756).
+ * It is the answer `POST /api/v1/customers/register` applies, read before the
+ * form is rendered rather than after it is submitted.
+ */
+export const customerRegistrationOptionsResponseSchema = z.object({
+  data: z.object({
+    /** `customers.allow_registration_without_organization`. */
+    allowRegistrationWithoutOrganization: z.boolean(),
+    /** Issue #905 — a private customer has an account, whether or not one may still register. May be some minutes old. */
+    personalAccountExists: z.boolean().optional(),
+  }),
+});
+export type CustomerRegistrationOptionsResponse = z.infer<
+  typeof customerRegistrationOptionsResponseSchema
+>;
+
 export const customerSelfProfileSchema = z.object({
   id: uuidSchema,
   email: z.string().email(),
@@ -125,8 +134,55 @@ export const customerSelfProfileSchema = z.object({
   organizationId: uuidSchema.nullable(),
   customerGroupId: uuidSchema.nullable(),
   twoFactorEnabled: z.boolean(),
+  /**
+   * Issue #652 (D-292) — the language the account's e-mails are written in, as
+   * the channel that captured it spells it; `null` while unknown. See
+   * `CustomerAccountRecord.preferredLanguage`.
+   */
+  preferredLanguage: z.string().nullable(),
+  /** The member's role (`specs/170-organization-roles/` FR-056); it replaced the legacy `role`. */
+  organizationRole: organizationRoleRefSchema,
+  /** The member's effective organization permissions, sorted (FR-056). */
+  permissions: z.array(z.string()),
 });
 export type CustomerSelfProfile = z.infer<typeof customerSelfProfileSchema>;
+
+/**
+ * The longest language tag a preferred language may be — RFC 5646 §4.4.1's
+ * recommended minimum buffer, and the width of `customer_accounts.preferred_language`.
+ */
+export const CUSTOMER_PREFERRED_LANGUAGE_MAX_LENGTH = 35;
+
+/**
+ * A BCP-47 tag's shape: a two- or three-letter primary subtag, then hyphenated
+ * subtags of one to eight letters or digits. The shape, not the registry — the
+ * route checks the tag against the request channel's own languages.
+ */
+const LANGUAGE_TAG_SHAPE = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
+
+/**
+ * `PATCH /api/v1/me/customer/preferred-language` — the buyer's explicit choice
+ * of the language their e-mails are written in (issue #652, D-292). Not
+ * nullable: the account page always submits a language. A tag the request's
+ * sales channel does not offer is refused `422 PREFERRED_LANGUAGE_NOT_OFFERED`;
+ * an offered one is stored in the channel's spelling, matched
+ * case-insensitively.
+ */
+export const patchCustomerPreferredLanguageBodySchema = z.object({
+  preferredLanguage: z
+    .string()
+    .trim()
+    .max(CUSTOMER_PREFERRED_LANGUAGE_MAX_LENGTH)
+    .regex(LANGUAGE_TAG_SHAPE),
+});
+export type PatchCustomerPreferredLanguageBody = z.infer<typeof patchCustomerPreferredLanguageBodySchema>;
+
+export const patchCustomerPreferredLanguageResponseSchema = z.object({
+  data: z.object({ preferredLanguage: z.string() }),
+});
+export type PatchCustomerPreferredLanguageResponse = z.infer<
+  typeof patchCustomerPreferredLanguageResponseSchema
+>;
 
 // Password change reuses `changePasswordRequestSchema` from organizations.ts.
 
@@ -147,6 +203,21 @@ export const adminCustomerListItemSchema = z.object({
   lastLoginAt: isoDateTimeSchema.nullable(),
 });
 export type AdminCustomerListItem = z.infer<typeof adminCustomerListItemSchema>;
+
+/**
+ * `GET /api/v1/admin/customers` — one page of the admin list (issue #599).
+ * Offset paging: `page` is 1-based, `pageSize` 1–100, `total` the rows the
+ * filters match across every page.
+ */
+export const adminCustomerListResponseSchema = z.object({
+  data: z.array(adminCustomerListItemSchema),
+  meta: z.object({
+    page: z.number().int().positive(),
+    pageSize: z.number().int().positive(),
+    total: z.number().int().nonnegative(),
+  }),
+});
+export type AdminCustomerListResponse = z.infer<typeof adminCustomerListResponseSchema>;
 
 export const adminCustomerBlockInfoSchema = z.object({
   blockedAt: isoDateTimeSchema,
@@ -173,10 +244,22 @@ export const adminCustomerDetailSchema = adminCustomerListItemSchema.extend({
   deletion: adminCustomerDeletionInfoSchema.nullable(),
   emailVerifiedAt: isoDateTimeSchema.nullable(),
   twoFactorEnabled: z.boolean(),
+  /**
+   * Issue #652 (D-292) — the customer's e-mail language, shown read-only to
+   * staff; `null` while unknown (the store's default language is used).
+   */
+  preferredLanguage: z.string().nullable(),
   salesChannelIds: z.array(uuidSchema),
   defaults: customerDefaultsSchema,
   /** Feature 055 — custom-field values captured on this customer. */
   customFieldValues: z.record(z.string(), z.unknown()).default({}),
+  /**
+   * `specs/193-admin-form-extensions/` FR-015, D-300.1 — the slot fields'
+   * values of the modules `?extensions=` named, per module id, as the
+   * organization detail carries them. Present only when the request named
+   * modules; a module that does not serve the customer is left out.
+   */
+  extensions: ExtensionAttributesSchema.optional(),
 });
 export type AdminCustomerDetail = z.infer<typeof adminCustomerDetailSchema>;
 
@@ -226,76 +309,3 @@ export const onlineCustomerSchema = z.object({
   lastSeenAt: isoDateTimeSchema,
 });
 export type OnlineCustomer = z.infer<typeof onlineCustomerSchema>;
-
-// ---------------------------------------------------------------------------
-// --- ports -----------------------------------------------------------------
-//
-// The in-process surface `customers` publishes (feature 075, Phase P). One
-// cross-module consumer: `quick_order` resolves a buyer's saved personal
-// address when it fills in their one-click defaults.
-// ---------------------------------------------------------------------------
-
-/**
- * A customer's own saved address — never the ORM entity (FR-011).
- *
- * Distinct from `AddressRecord` in `addresses.ts`, and the difference is the
- * key: this one hangs off a **customer account**, that one off an
- * **organisation**. Both tables exist because a B2C buyer keeps addresses that
- * are theirs rather than their personal organisation's, and merging the two
- * shapes here would hide which of the two a caller is holding.
- */
-export interface CustomerAddressRecord {
-  id: string;
-  customerAccountId: string;
-  kind: 'delivery' | 'billing';
-  recipientName: string;
-  street: string;
-  city: string;
-  postalCode: string;
-  country: string;
-  phone: string | null;
-  isDefault: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-  deletedAt: Date | null;
-}
-
-/**
- * Container name: `customerAddressReadPort`. Owner: `customers`.
- *
- * `findById` is scoped by customer account for the reason its organisation
- * twin gives: every caller already knows whose address it is asking for, and
- * one query is what stops the ownership check being forgotten.
- *
- * **`liveOnly` defaults to `false`: `findById` returns a soft-deleted address.**
- * Same split as {@link AddressReadPort} — the by-id lookup resolves an id
- * something else already stored, so it answers with the row it finds;
- * `listForCustomer` is choosing an address to use *now*, so it filters
- * `deletedAt: null` unconditionally and takes no flag.
- *
- * The intended consumer is `quick_order`'s one-click default eligibility check,
- * which today spells the rule itself:
- * `personal != null && !personal.deletedAt && personal.customerAccountId === customerAccountId`
- * (`quick_order/services/default-preference-service.ts`). Two of those three
- * conjuncts do become redundant against this port; **`!personal.deletedAt` does
- * not**. Dropping it with the others makes deleted addresses eligible one-click
- * shipping defaults, so a cut passes `{ liveOnly: true }` (Phase-P
- * unreached-port audit, A8).
- *
- * **Owner off:** the seam fails closed — resolving this port throws
- * `ModuleDisabledError` and the call answers 503 `MODULE_DISABLED`, so nothing
- * half-executes. Whether `customers` has an off state at all is its manifest's
- * `activation` to say, not this line's: a module declaring
- * `nonDeactivatable` never enters one.
- */
-export interface CustomerAddressReadPort {
-  findById(
-    customerAccountId: string,
-    addressId: string,
-    options?: { liveOnly?: boolean },
-  ): Promise<CustomerAddressRecord | null>;
-  listForCustomer(
-    customerAccountId: string,
-    kind?: 'delivery' | 'billing',
-  ): Promise<CustomerAddressRecord[]>;
-}

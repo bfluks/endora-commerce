@@ -1,5 +1,5 @@
 /**
- * `newsletter`'s admin surface — eleven routes and six sidebar entries,
+ * `newsletter`'s admin surface — fourteen routes and seven sidebar entries,
  * declared by the module that owns them (feature 091, Phase 4, batch 11;
  * `specs/091-module-owned-admin-surfaces/contracts/admin-contribution.md`).
  *
@@ -39,7 +39,7 @@
  * **This entry exports data and nothing else** (R2); every component is a
  * dynamic-import factory (R6).
  */
-import type { AdminContributions } from '@endora-commerce/admin-kit/contributions';
+import { zoneComponent, type AdminContributions } from '@endora-commerce/admin-kit/contributions';
 
 /** The module's landing route: the subscriber list its palette action opens. */
 const SUBSCRIBERS_ROUTE = '/newsletter/subscribers';
@@ -49,6 +49,8 @@ const AUTOMATIONS_ROUTE = '/newsletter/automations';
 const TAGS_ROUTE = '/newsletter/tags';
 const BLOCKS_ROUTE = '/newsletter/blocks';
 const PROVIDER_ROUTE = '/newsletter/provider';
+/** Feature 196 — the consent definitions every signup form asks for. */
+const CONSENTS_ROUTE = '/newsletter/consents';
 
 /**
  * The code every list and editor screen needs to open, and the one every `GET`
@@ -76,6 +78,12 @@ export const contributions: AdminContributions = {
       component: () => import('./pages/SubscribersPage.js'),
       requiredPermission: READ_PERMISSION,
       index: true,
+    },
+    {
+      // Feature 196 (FR-022) — one subscriber and its consent evidence; read-only.
+      path: `${SUBSCRIBERS_ROUTE}/:id`,
+      component: () => import('./pages/SubscriberDetailPage.js'),
+      requiredPermission: READ_PERMISSION,
     },
     {
       path: CAMPAIGNS_ROUTE,
@@ -130,6 +138,23 @@ export const contributions: AdminContributions = {
       component: () => import('./pages/ProviderSettingsPage.js'),
       requiredPermission: WRITE_PERMISSION,
     },
+    {
+      path: CONSENTS_ROUTE,
+      component: () => import('./pages/ConsentsPage.js'),
+      requiredPermission: READ_PERMISSION,
+    },
+    {
+      // A blank form whose only outcome is a `POST`, like the campaign's.
+      path: `${CONSENTS_ROUTE}/new`,
+      component: () => import('./pages/ConsentEditorPage.js'),
+      requiredPermission: WRITE_PERMISSION,
+    },
+    {
+      // Opens on a `GET`; the editor gates its own save on `newsletter:write`.
+      path: `${CONSENTS_ROUTE}/:id`,
+      component: () => import('./pages/ConsentEditorPage.js'),
+      requiredPermission: READ_PERMISSION,
+    },
   ],
   nav: [
     {
@@ -147,6 +172,15 @@ export const contributions: AdminContributions = {
       // leave, so the weights are the whole order rather than a tie-break
       // after one.
       weight: 100,
+      requiredPermission: READ_PERMISSION,
+    },
+    {
+      to: CONSENTS_ROUTE,
+      labelKey: 'nav.consents.label',
+      icon: 'Inbox',
+      section: 'newsletter',
+      // Beside the subscribers it governs.
+      weight: 150,
       requiredPermission: READ_PERMISSION,
     },
     {
@@ -191,5 +225,18 @@ export const contributions: AdminContributions = {
       // provider configuration, not a read-only screen.
       requiredPermission: WRITE_PERMISSION,
     },
+  ],
+  zones: [
+    // The question in the dialog that deletes a customer. The code is the one the unsubscribe
+    // route enforces: an operator who may not unsubscribe is not asked.
+    zoneComponent('customer.delete.choices', () => import('./zones/CustomerDeleteUnsubscribe.js'), {
+      weight: 100,
+      requiredPermission: WRITE_PERMISSION,
+    }),
+    // The same question where a member is removed from an organization: that closes the account too.
+    zoneComponent('organization.member.remove.choices', () => import('./zones/CustomerDeleteUnsubscribe.js'), {
+      weight: 100,
+      requiredPermission: WRITE_PERMISSION,
+    }),
   ],
 };

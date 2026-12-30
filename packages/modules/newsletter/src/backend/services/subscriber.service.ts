@@ -1,16 +1,66 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { CustomerAccountReadPort, EmailMailerPort } from '@endora-commerce/contracts';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import {
+  NEWSLETTER_EVENTS,
+  channelUrlLanguages,
+  isUuidShape,
+  type ChannelUrlFacts,
+  type CustomerAccountReadPort,
+  type NewsletterConsentSource,
+  type NewsletterSubscriberHookData,
+  type NewsletterSubscriberConfirmedEventV1,
+} from '@endora-commerce/contracts';
+import { randomUUID } from 'node:crypto';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import { getTenantContext, mergeWriteRefusal, withSystemScope } from '@endora-commerce/platform/tenancy';
 import { NewsletterSubscriber } from '../entities/newsletter-subscriber.entity.js';
-import { NewsletterTag } from '../entities/newsletter-tag.entity.js';
 import { NewsletterSubscriberTag } from '../entities/newsletter-subscriber-tag.entity.js';
-import { NewsletterCustomField } from '../entities/newsletter-custom-field.entity.js';
 import { NewsletterSuppression } from '../entities/newsletter-suppression.entity.js';
+import { makeConfirmSubscriberCommand } from '../commands/confirm-subscriber.command.js';
+import { makeSubscribeSubscriberCommand, type SubscribeEntry } from '../commands/subscribe-subscriber.command.js';
+import {
+  makeSuppressSubscriberCommand,
+  type SuppressionTarget,
+} from '../commands/suppress-subscriber.command.js';
+import { makeUnsubscribeSubscriberCommand } from '../commands/unsubscribe-subscriber.command.js';
+import type { SubscriberEnrolmentTransition } from './automation.service.js';
+import { assertConsentsGiven, type ConsentGrant, type NewsletterConsentCatalog } from './consent-catalog.service.js';
+import { signupWaits, type ConfirmationEmailJob, type NewsletterConfirmationEmail } from './confirmation-email.js';
 import type { NewsletterOptInService } from './opt-in.service.js';
+import type { ResolvedSubscriberOwner } from './subscriber-fields.js';
+
+export { mergeTypedCustomFields, NEWSLETTER_CUSTOM_FIELD_TEXT_MAX } from './subscriber-fields.js';
 
 export interface NewsletterLinkBuilder {
   confirm(token: string): string;
   unsubscribe(token: string): string;
+}
+
+export function newsletterLinkBuilder(publicBaseUrl: string): NewsletterLinkBuilder {
+  const to = (path: string) => (token: string) =>
+    `${publicBaseUrl}/api/v1/newsletter/${path}?token=${encodeURIComponent(token)}`;
+  return { confirm: to('confirm'), unsubscribe: to('unsubscribe') };
+}
+
+/**
+ * Feature 196 — what a submission says about consent, and whether the required
+ * set is enforced on it. Required on every subscribe, so no path can subscribe
+ * without having decided (research R-7).
+ */
+export interface SubscribeConsentsInput {
+  /** The ticked codes as the client sent them; filtered to the applicable set (FR-009). */
+  readonly codes: readonly string[];
+  /** The page language; absent or untranslated, the platform default (FR-023 for admin creates). */
+  readonly language?: string | undefined;
+  /** The record source (FR-010). */
+  readonly source: NewsletterConsentSource;
+  /**
+   * The channel the applicable set is resolved for when it is not the
+   * subscriber's own (`salesChannelId`): the self-subscribe's resolved request
+   * channel. Absent, the subscriber's channel, else the system default (FR-003).
+   */
+  readonly channelId?: string | null | undefined;
+  /** True for the public and self paths (FR-008); false for an operator-created subscriber (FR-023). */
+  readonly enforce: boolean;
 }
 
 export interface SubscribeInput {
@@ -19,59 +69,29 @@ export interface SubscribeInput {
   tags?: string[];
   customFields?: Record<string, string | number | boolean | null>;
   source?: string;
-  customerAccountId?: string | null;
+  /** The subscriber's language, as an operator names it; a sign-up's is that of its page (`consents.language`). */
+  language?: string;
+  /** Who enters the address ({@link SubscribeEntry}); absent, `public`, which trusts it least. */
+  entry?: SubscribeEntry;
+  /** The account that verified the address signs up, and the subscriber is not its yet. */
+  byAddressHolder?: boolean;
+  consents: SubscribeConsentsInput;
 }
 
-/**
- * The owner identity a `newsletter_subscribers` row can be written from —
- * feature 087 Group B, D-187.
- *
- * The customer arm carries the organisation because
- * `newsletter_subscribers_organization_attribution_chk` requires it, and it is
- * a type of its own rather than a second optional field on
- * {@link SubscribeInput} because the caller's identity genuinely does not
- * include it: the only route that names an account
- * (`POST /api/v1/me/newsletter/subscribe`) reads it off the session, and the
- * organisation is a fact about that account which this service resolves through
- * `customer_accounts`' read port.
- *
- * Keeping the two apart is what makes "an owned subscriber with no
- * organisation" an unrepresentable argument to {@link ownerColumns} rather than
- * a line somebody has to remember. `SubscribeInput.customerAccountId` is
- * optional and nullable — the storefront route omits it entirely — so the shape
- * a forgotten stamp needs is exactly the shape the caller hands in; this type is
- * where it stops.
- */
-type ResolvedSubscriberOwner =
-  | { kind: 'customer'; customerAccountId: string; organizationId: string }
-  | { kind: 'anonymous' };
-
-/**
- * The two attribution columns, written together from one resolved owner.
- *
- * **Both** of this module's write sites go through it — the `em.create` on a
- * first subscribe and the adoption of an already-ownerless row — which is what
- * one function has to cover here. It needs no de-association arm, unlike
- * `pwa`'s: nothing in `newsletter` ever clears `customer_account_id`, so the
- * ownerless arm below is only ever the *initial* state of a row and never a
- * transition into one.
- */
-function ownerColumns(owner: ResolvedSubscriberOwner): {
-  customerAccountId: string | null;
-  organizationId: string | null;
-} {
-  return owner.kind === 'customer'
-    ? { customerAccountId: owner.customerAccountId, organizationId: owner.organizationId }
-    : {
-        customerAccountId: null,
-        // FR-011 — a storefront sign-up belongs to no organisation, and the
-        // constraint says nothing about it. On this table that is the ordinary
-        // case: `POST /api/v1/newsletter/subscribe` passes no account. Who such
-        // a row *should* belong to is R-6's open question and is not answered
-        // here — in particular not by matching `email` against
-        // `customer_accounts.email`, which is that question guessed.
-        organizationId: null,
-      };
+/** What a submission resolves to before anything about its address is read. */
+interface ResolvedSubmission {
+  /** The submission time (D8): the records' grant time and `consentAt`. */
+  readonly grantedAt: Date;
+  readonly grants: readonly ConsentGrant[];
+  /** The channel whose consents were asked; `null` where only the system default could stand in for it. */
+  readonly consentChannelId: string | null;
+  /** The language to record; `null` when the page's is not one of the channel's. */
+  readonly language: string | null;
+  /** The channel and the language of the page: what the confirmation e-mail is written for. */
+  readonly page: { readonly channelId: string; readonly language: string | null };
+  readonly mode: 'single' | 'double';
+  /** Resolved once before the Command so the queued job and stored proposal share one expiry. */
+  readonly confirmationExpiresAt: number | undefined;
 }
 
 export interface SubscriberServiceDeps {
@@ -88,33 +108,56 @@ export interface SubscriberServiceDeps {
    * through the port the platform already contributes.
    */
   resolveDefaultChannelId: () => Promise<string | null>;
-  links: NewsletterLinkBuilder;
   /**
-   * `customer_accounts`' read model, for the one field the owner stamp needs:
-   * the organisation the owning account belongs to (feature 087, D-187).
-   *
-   * **Required**, and it is the one dependency in this interface that is. The
-   * three optional slots beside it are collaborators a composition may
-   * genuinely lack — a transport, an audit sink, an event emitter — and each
-   * has a defined behaviour when absent. This one has none: there is no
-   * composition in which an owned subscriber written with no organisation is
-   * correct, because
-   * `newsletter_subscribers_organization_attribution_chk` refuses that row.
-   * Making it optional would move the failure from this constructor to a
-   * Postgres error naming a constraint the caller never heard of, on the first
-   * signed-in subscribe rather than at composition.
-   *
-   * Resolved through `lazyPort`, so a switched-off `customer_accounts` refuses
-   * at the call with the 503 `MODULE_DISABLED` envelope rather than at
-   * composition time.
+   * `customer_accounts`' read model: which account has verified the address, and
+   * so owns the subscriber. Required: without the answer a subscriber would be
+   * written as nobody's while its account exists. The module is
+   * `nonDeactivatable`, so the port always answers.
    */
-  customerAccounts: CustomerAccountReadPort;
-  /** `emailMailer`, owned by `email`, as its published contract (feature 075). */
-  mailer?: EmailMailerPort;
-  auditLog?: AuditPort;
+  customerAccounts: Pick<CustomerAccountReadPort, 'findVerifiedByEmails'>;
+  confirmationEmail: Pick<NewsletterConfirmationEmail, 'deliver'>;
+  /** Hands the confirmation e-mail to the worker; absent, without a queue, it is sent in place. */
+  enqueueConfirmation?: (job: ConfirmationEmailJob) => Promise<unknown>;
+  /** A channel's languages, which the page language is held to. */
+  channelById?: (salesChannelId: string) => Promise<ChannelUrlFacts | null>;
+  /**
+   * Every subscriber write runs a Command on it (issue #1381, Principle XIII),
+   * so the write and its one audit entry commit together. Required: a consent
+   * recorded nowhere is indistinguishable from one never given.
+   */
+  commandBus: CommandBus;
   /** Optional observability emitter (wraps the in-process EventBus). */
   emitEvent?: (name: string, payload: Record<string, unknown>) => void;
+  /**
+   * Enrols a subscriber into the active automations its committed write newly
+   * matches (issue #1833) — `NewsletterAutomationService.enrolMatching`.
+   * Called after the Command commits, so a rolled-back write enrols nobody.
+   * Absent, nothing is enrolled.
+   */
+  enrolAutomations?: (transition: SubscriberEnrolmentTransition) => Promise<unknown>;
+  /** The automations a sign-up could open to a subscriber (issue #3590) — `NewsletterAutomationService.closedTo`. */
+  automationsClosedTo?: (subscriberId: string) => Promise<string[]>;
+  /**
+   * Feature 196 — resolves a submission's consents for its channel and
+   * language (`specs/196-newsletter-consents/` research R-6). Required: a
+   * subscribe that could not check the required set must not happen.
+   */
+  consentCatalog: Pick<NewsletterConsentCatalog, 'resolveSubmission'>;
 }
+
+export const NEWSLETTER_SIGN_UP_REASON = 'newsletter: a sign-up by e-mail address';
+const NEWSLETTER_CONFIRMATION_EMAIL_REASON = 'newsletter: the confirmation e-mail of a sign-up';
+
+/** Runs `fn` in the system scope, entering one only where the caller is not in it already. */
+export function inSystemScope<T>(reason: string, fn: () => Promise<T>): Promise<T> {
+  return getTenantContext()?.mode === 'system' ? fn() : withSystemScope(reason, fn);
+}
+
+/**
+ * The least time {@link NewsletterSubscriberService.signUp} takes to answer. The
+ * writes it covers take a few milliseconds; the e-mail is not waited for.
+ */
+const PUBLIC_ANSWER_MS = 400;
 
 /**
  * Subscriber lifecycle (feature 048, US1/US3). Email is the global identity;
@@ -126,177 +169,275 @@ export class NewsletterSubscriberService {
   constructor(private readonly deps: SubscriberServiceDeps) {}
 
   /**
-   * The organisation that owns a subscriber belonging to this account — feature
-   * 087 Group B, D-187.
+   * The owner of an address: the account that has verified it, whoever enters
+   * the address. The session says nothing about it — a customer may have an
+   * address that is not theirs, and sign up with any other in the footer.
    *
-   * Total, and refuses rather than returning `null`:
-   * `customer_accounts.organization_id` is `NOT NULL` (D-178), so an account
-   * that resolves always has one, and an account that does not resolve is a
-   * caller naming a row that is not there. Either way there is no organisation
-   * to stamp, and a subscriber written without one is a buyer hidden from the
-   * representative who serves them — and absent from that representative's CSV
-   * export, which is the surface R-6 is about. So the write stops here, where
-   * the message can name the account, instead of at the constraint.
+   * Nobody's while the account's organization, or the one of the account that
+   * owns the subscriber so far, is being merged and takes no write; the daily
+   * check links the subscriber afterwards.
    */
-  async #organizationOf(customerAccountId: string): Promise<string> {
-    const account = await this.deps.customerAccounts.findById(customerAccountId);
-    if (!account) {
-      throw new Error(
-        `NewsletterSubscriberService: customer account ${customerAccountId} does not resolve, ` +
-          'so the subscriber it would own has no organisation to carry.',
-      );
-    }
-    return account.organizationId;
+  async #ownerOf(email: string, existing: NewsletterSubscriber | null): Promise<ResolvedSubscriberOwner> {
+    const [holder] = await this.deps.customerAccounts.findVerifiedByEmails([email]);
+    const writable = (id: string | null | undefined): boolean => !id || mergeWriteRefusal('organization', id) === null;
+    return holder && writable(holder.organizationId) && writable(existing?.organizationId)
+      ? { kind: 'customer', customerAccountId: holder.customerAccountId, organizationId: holder.organizationId }
+      : { kind: 'anonymous' };
   }
 
-  /** The caller's owner input, with the organisation a customer owner implies. */
-  async #resolveOwner(
-    customerAccountId: string | null | undefined,
-  ): Promise<ResolvedSubscriberOwner> {
-    if (customerAccountId === null || customerAccountId === undefined) return { kind: 'anonymous' };
+  /**
+   * A sign-up by somebody who has not shown that the address is theirs: a public
+   * form's, and one in an account whose address is not verified. The answer
+   * depends on the opt-in mode alone, and
+   * under double opt-in it always says that a confirmation was sent: the address
+   * is confirmed, or its new consents are recorded, when the link is followed.
+   * The e-mail goes out after the answer, from the queue where there is one.
+   *
+   * The address decides, not who is signed in: a customer's session reaches only
+   * the customer's own subscribers, so the write runs in the system scope.
+   */
+  async signUp(input: Omit<SubscribeInput, 'entry'>): Promise<{ status: 'pending' | 'active' }> {
+    const answerable = new Promise<void>((resolve) => setTimeout(resolve, PUBLIC_ANSWER_MS));
+    const email = input.email.trim().toLowerCase();
+    const submission = await this.#resolveSubmission(input);
+    try {
+      const { confirmation } = await inSystemScope(NEWSLETTER_SIGN_UP_REASON, () =>
+        this.#write({ ...input, entry: 'public' }, email, submission),
+      );
+      if (confirmation) {
+        void this.#sendConfirmation(confirmation, submission).catch((err: unknown) =>
+          logUnsent(confirmation.subscriberId, err),
+        );
+      }
+    } finally {
+      await answerable;
+    }
+    return { status: submission.mode === 'single' ? 'active' : 'pending' };
+  }
+
+  /**
+   * Subscribe (idempotent on email). Returns the resulting status.
+   *
+   * The write is the `newsletter_subscriber.subscribe` / `.resubscribe` Command
+   * (issue #1381, Principle XIII): the row and its one audit entry commit
+   * together. Everything that reads another module or the settings — the opt-in
+   * mode, the owner's organisation — is resolved here first, and so is whether
+   * the address already has a subscriber, which fixes the action and the
+   * `objectId` the entry carries. The confirmation e-mail and the
+   * observability event follow the commit.
+   *
+   * Feature 196 — the consents are resolved first of all, for a concrete
+   * channel (FR-003), and a missing required one is refused
+   * `422 NEWSLETTER_CONSENT_REQUIRED` before anything is read or written
+   * (FR-008): no subscriber, record, audit entry, e-mail or event.
+   */
+  async subscribe(input: SubscribeInput): Promise<{ status: 'pending' | 'active' }> {
+    const email = input.email.trim().toLowerCase();
+    const submission = await this.#resolveSubmission(input);
+    const { status, confirmation } = await this.#write(input, email, submission);
+    if (confirmation) await this.#sendConfirmation(confirmation, submission);
+    return { status: status === 'active' ? 'active' : 'pending' };
+  }
+
+  /** The consents given, and the opt-in mode — read before anything about the address. */
+  async #resolveSubmission(input: SubscribeInput): Promise<ResolvedSubmission> {
+    // The submission time (D8): the records' grant time and `consentAt`.
+    const grantedAt = new Date();
+
+    const channelId = input.salesChannelId;
+    let defaultChannelId: Promise<string | null> | undefined;
+    const systemDefault = (): Promise<string | null> => (defaultChannelId ??= this.deps.resolveDefaultChannelId());
+    const consentChannelId = input.consents.channelId ?? channelId ?? (await systemDefault());
+    if (consentChannelId === null) {
+      // FR-003 — a request always resolves a concrete channel; a composition
+      // with no system-default channel cannot say which consents apply.
+      throw new Error('NewsletterSubscriberService: no sales channel resolves, so the applicable consents are unknown.');
+    }
+    const { missing, grants } = await this.deps.consentCatalog.resolveSubmission({
+      channelId: consentChannelId,
+      language: input.consents.language,
+      codes: input.consents.codes,
+      enforce: input.consents.enforce,
+    });
+    assertConsentsGiven(missing);
+
+    const settingsChannelId = channelId ?? (await systemDefault());
+    const mode = await this.deps.optIn.resolveMode(settingsChannelId);
+    const confirmationExpiresAt = mode === 'double'
+      ? Math.floor(Date.now() / 1000) + await this.deps.optIn.confirmTtlSeconds(settingsChannelId)
+      : undefined;
+    const page = { channelId: consentChannelId, language: input.consents.language ?? null };
     return {
-      kind: 'customer',
-      customerAccountId,
-      organizationId: await this.#organizationOf(customerAccountId),
+      grantedAt,
+      grants,
+      consentChannelId: input.consents.channelId ?? channelId,
+      language: input.language ?? (await this.#pageLanguage(page)),
+      page,
+      mode,
+      confirmationExpiresAt,
     };
   }
 
-  /** Subscribe (idempotent on email). Returns the resulting status. */
-  async subscribe(input: SubscribeInput): Promise<{ status: 'pending' | 'active' }> {
-    const em = this.deps.emFactory();
-    const email = input.email.trim().toLowerCase();
-
-    const channelId = input.salesChannelId;
-    const settingsChannelId = channelId ?? (await this.deps.resolveDefaultChannelId());
-    const mode = await this.deps.optIn.resolveMode(settingsChannelId);
-
-    // Suppressed (complaint/bounce) addresses are not silently re-subscribed.
-    const suppressed = await em.findOne(NewsletterSuppression, { email });
-
-    // D-187 — resolved **before** the first managed entity is touched, not
-    // between the account assignment and the flush. Both `em.create` and the
-    // adoption below register the row with the unit of work, so a throw after
-    // either would leave an owned, unattributed subscriber there for whatever
-    // flushes this request next.
-    const owner = await this.#resolveOwner(input.customerAccountId);
-
-    let subscriber = await em.findOne(NewsletterSubscriber, { email });
-    const isNew = !subscriber;
-    if (!subscriber) {
-      subscriber = em.create(NewsletterSubscriber, {
-        email,
-        status: 'pending',
-        source: input.source ?? null,
-        salesChannelId: channelId,
-        // D-187 — the only place a subscriber is inserted, and the organisation
-        // goes in with the account. `ownerColumns` takes a *resolved* owner, so
-        // the customer branch has no shape in which the organisation could be
-        // omitted; the anonymous branch has none to carry (FR-011).
-        ...ownerColumns(owner),
-      });
-    }
-    if (owner.kind === 'customer' && !subscriber.customerAccountId) {
-      // The adoption: a subscriber who signed up anonymously and has now signed
-      // in. D-187 — the account and the organisation move together here too.
-      // `em.assign` rather than two statements, for the same reason
-      // `ownerColumns` returns both columns as one value: two statements are two
-      // things to remember, and the second one is the one that was never
-      // written.
-      em.assign(subscriber, ownerColumns(owner));
-    }
-
-    // Activation policy: single opt-in (or already confirmed) → active now;
-    // double opt-in → pending until the email link is followed.
-    const wasActive = subscriber.status === 'active';
-    if (mode === 'single' || subscriber.confirmedAt) {
-      subscriber.status = 'active';
-      subscriber.consentAt ??= new Date();
-      if (mode === 'single') subscriber.confirmedAt ??= new Date();
-    } else if (!wasActive) {
-      subscriber.status = 'pending';
-      subscriber.consentAt ??= new Date();
-    }
-    if (suppressed && subscriber.status === 'active') {
-      // An explicit re-subscribe lifts a prior self-unsubscribe suppression.
-      if (suppressed.reason === 'unsubscribe') {
-        await em.removeAndFlush(suppressed);
-      }
-    }
-
-    await this.mergeCustomFields(em, subscriber, input.customFields);
-    await em.persistAndFlush(subscriber);
-    await this.mergeTags(em, subscriber.id, input.tags);
-
-    if (subscriber.status === 'pending') {
-      await this.sendConfirmation(subscriber.id, email, settingsChannelId);
-    }
-
-    await this.deps.auditLog?.record({
-      action: isNew ? 'newsletter_subscribe' : 'newsletter_resubscribe',
-      objectType: 'newsletter_subscriber',
-      objectId: subscriber.id,
-      stateAfter: { email, status: subscriber.status, source: input.source ?? null },
-    });
-    this.deps.emitEvent?.('newsletter.subscribed.v1', {
-      subscriberId: subscriber.id,
-      email,
-      status: subscriber.status,
-    });
-
-    return { status: subscriber.status === 'active' ? 'active' : 'pending' };
+  /** The channel's language a page names; `null` when the page names none of them. */
+  async #pageLanguage(page: ResolvedSubmission['page']): Promise<string | null> {
+    if (page.language === null) return null;
+    const channel = await this.deps.channelById?.(page.channelId);
+    return channel ? channelLanguage(channel, page.language) : null;
   }
 
-  /** Confirm a double opt-in subscriber from a signed token. Idempotent. */
-  async confirm(subscriberId: string): Promise<{ ok: boolean }> {
+  /** The Command, then the enrolment and the event that follow its commit. */
+  async #write(
+    input: SubscribeInput,
+    email: string,
+    { grantedAt, grants, consentChannelId, language, mode, confirmationExpiresAt }: ResolvedSubmission,
+  ): Promise<{
+    status: NewsletterSubscriberHookData['status'];
+    confirmation: { subscriberId: string; signupId: string | null; expiresAt: number } | null;
+  }> {
+    // D-187 — resolved **before** the write: it is another module's answer.
+    const em = this.deps.emFactory();
+    const existing = await em.findOne(NewsletterSubscriber, { email });
+    const owner = await this.#ownerOf(email, existing);
+    // The tags before the write, so enrolment can tell a newly given tag from
+    // one the subscriber already carried (issue #1833).
+    const tagIdsBefore = existing
+      ? (await em.find(NewsletterSubscriberTag, { subscriberId: existing.id })).map((link) => link.tagId)
+      : [];
+    // Only the person's own sign-up opens an automation: an operator's entries, however many, start none by it.
+    const closedBefore = existing && input.entry !== 'operator' ? await this.#closedTo(existing.id) : [];
+    const { subscriber, applied, confirmation } = await this.deps.commandBus.run(
+      makeSubscribeSubscriberCommand({
+        subscriberId: existing?.id ?? randomUUID(),
+        isNew: existing === null,
+        email,
+        salesChannelId: input.salesChannelId,
+        mode,
+        confirmationExpiresAt,
+        entry: input.entry ?? 'public',
+        byAddressHolder: input.byAddressHolder,
+        owner,
+        source: input.source ?? null,
+        tags: input.tags,
+        customFields: input.customFields,
+        language,
+        consents: { source: input.consents.source, grantedAt, grants, salesChannelId: consentChannelId },
+      }),
+    );
+
+    // A sign-up that waits for its link has subscribed nobody to anything yet:
+    // `confirm` enrols the address and emits the event.
+    if (applied) {
+      await this.#enrol({ ...subscriber, tagIdsBefore, closedBefore });
+      this.#emitSubscribed(subscriber, email);
+    }
+
+    return {
+      status: subscriber.status,
+      confirmation: confirmation && { subscriberId: subscriber.subscriberId, ...confirmation },
+    };
+  }
+
+  /**
+   * Confirm a sign-up from its signed token: the subscriber's id and, where the
+   * sign-up has one, its own. The `newsletter_subscriber.confirm` Command (issue
+   * #1381) runs only for the sign-up that waits: a `pending` subscriber, or an
+   * active one whose newer consents wait for the link. Any other link changes
+   * nothing and fires no hook (issue #1843) — `{ ok: true }` while the address is
+   * subscribed, so a re-clicked link still answers well, else `{ ok: false }`.
+   */
+  async confirm(subscriberId: string, signupId: string | null = null): Promise<{ ok: boolean }> {
+    if (!isUuidShape(subscriberId)) return { ok: false };
     const em = this.deps.emFactory();
     const subscriber = await em.findOne(NewsletterSubscriber, { id: subscriberId });
     if (!subscriber) return { ok: false };
-    if (subscriber.status === 'pending') {
-      subscriber.status = 'active';
-      subscriber.confirmedAt = new Date();
-      subscriber.consentAt ??= new Date();
-      await em.persistAndFlush(subscriber);
-      await this.deps.auditLog?.record({
-        action: 'newsletter_confirm',
-        objectType: 'newsletter_subscriber',
-        objectId: subscriber.id,
-        stateAfter: { status: 'active' },
-      });
-    }
+    if (!signupWaits(subscriber, signupId)) return { ok: subscriber.pendingSignup?.expired === true ? false : subscriber.status === 'active' };
+    // An address that becomes active is enrolled with every tag it carries; one
+    // that was active, for the tags this sign-up adds.
+    const tagIdsBefore =
+      subscriber.status === 'active'
+        ? (await em.find(NewsletterSubscriberTag, { subscriberId })).map((link) => link.tagId)
+        : null;
+    const closedBefore = await this.#closedTo(subscriberId);
+    const { subscriber: confirmed, applied } = await this.deps.commandBus.run(
+      makeConfirmSubscriberCommand({ subscriberId, signupId }),
+    );
+    if (!applied) return { ok: confirmed.status === 'active' };
+    await this.#enrol({ ...confirmed, tagIdsBefore: tagIdsBefore ?? confirmed.tagIds, closedBefore });
+    // A subscriber who was pending had `subscribed` with the sign-up, and is subscribed only now (issue #1898).
+    if (confirmed.previousStatus === 'active') this.#emitSubscribed(confirmed, subscriber.email);
+    else this.#emitConfirmed({ subscriberId, email: subscriber.email, salesChannelId: confirmed.salesChannelId });
     return { ok: true };
   }
 
-  /** Unsubscribe with an optional reason; writes a suppression row. Idempotent. */
-  async unsubscribe(subscriberId: string, reason?: string): Promise<{ ok: boolean }> {
-    const em = this.deps.emFactory();
-    const subscriber = await em.findOne(NewsletterSubscriber, { id: subscriberId });
-    if (!subscriber) return { ok: false };
-    if (subscriber.status !== 'unsubscribed') {
-      subscriber.status = 'unsubscribed';
-      subscriber.unsubscribedAt = new Date();
-      subscriber.unsubscribeReason = reason ?? null;
-      const existing = await em.findOne(NewsletterSuppression, { email: subscriber.email });
-      if (!existing) {
-        em.create(NewsletterSuppression, {
-          email: subscriber.email,
-          reason: 'unsubscribe',
-          detail: reason ?? null,
-        });
-      }
-      await em.persistAndFlush(subscriber);
-      await this.deps.auditLog?.record({
-        action: 'newsletter_unsubscribe',
-        objectType: 'newsletter_subscriber',
-        objectId: subscriber.id,
-        stateAfter: { status: 'unsubscribed', reason: reason ?? null },
+  #emitSubscribed({ subscriberId, status }: NewsletterSubscriberHookData, email: string): void {
+    this.deps.emitEvent?.(NEWSLETTER_EVENTS.SUBSCRIBED, { subscriberId, email, status });
+  }
+
+  #emitConfirmed(event: NewsletterSubscriberConfirmedEventV1): void {
+    this.deps.emitEvent?.(NEWSLETTER_EVENTS.SUBSCRIBER_CONFIRMED, { ...event });
+  }
+
+  /** A failure to ask is named and does not stop the sign-up, as one to enrol does not. */
+  async #closedTo(subscriberId: string): Promise<string[]> {
+    try {
+      return (await this.deps.automationsClosedTo?.(subscriberId)) ?? [];
+    } catch (err) {
+      console.warn('[newsletter] the automations a sign-up could open were not read', {
+        subscriberId,
+        err: err instanceof Error ? err.message : String(err),
       });
-      this.deps.emitEvent?.('newsletter.unsubscribed.v1', {
-        subscriberId: subscriber.id,
-        email: subscriber.email,
+      return [];
+    }
+  }
+
+  /**
+   * Automation enrolment after a committed subscribe or confirmation (issue
+   * #1833). The subscriber write has already committed, so a failure to enrol
+   * is named and does not turn the visitor's successful sign-up into an
+   * error — the same treatment as the confirmation e-mail.
+   */
+  async #enrol(
+    written: NewsletterSubscriberHookData & Pick<SubscriberEnrolmentTransition, 'tagIdsBefore' | 'closedBefore'>,
+  ): Promise<void> {
+    if (!this.deps.enrolAutomations) return;
+    try {
+      await this.deps.enrolAutomations({
+        subscriberId: written.subscriberId,
+        previousStatus: written.previousStatus,
+        status: written.status,
+        tagIdsBefore: written.tagIdsBefore,
+        tagIdsAfter: written.tagIds,
+        closedBefore: written.closedBefore,
+      });
+    } catch (err) {
+      console.warn('[newsletter] automation enrolment failed after a committed subscriber write', {
+        subscriberId: written.subscriberId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * Unsubscribe with an optional reason; writes a suppression row. Idempotent.
+   * The `newsletter_subscriber.unsubscribe` Command (issue #1381); the observability event
+   * follows the commit.
+   */
+  async unsubscribe(
+    subscriberId: string,
+    reason?: string,
+    options: { readonly ownedBy?: string; readonly byAddressHolder?: boolean } = {},
+  ): Promise<{ ok: boolean }> {
+    const outcome = await this.deps.commandBus.run(
+      makeUnsubscribeSubscriberCommand({ subscriberId, reason, ...options }),
+    );
+    if (outcome.unsubscribed) {
+      this.deps.emitEvent?.(NEWSLETTER_EVENTS.UNSUBSCRIBED, {
+        subscriberId: outcome.unsubscribed.subscriberId,
+        email: outcome.unsubscribed.email,
         reason: reason ?? null,
       });
     }
-    return { ok: true };
+    return { ok: outcome.ok };
   }
 
   /**
@@ -304,83 +445,69 @@ export class NewsletterSubscriberService {
    * Writes a suppression row (idempotent) so the address is excluded from all
    * future sends regardless of targeting; a complaint/bounce suppression is NOT
    * lifted by a later re-subscribe (only an explicit unsubscribe is).
+   *
+   * The `newsletter_suppression.bounce` / `newsletter_suppression.complaint` Command (issue #1381).
+   * Which row the entry is filed under is resolved here first: the address's
+   * subscriber, or else its suppression row (#470).
    */
   async suppress(email: string, reason: 'bounce' | 'complaint', detail?: string): Promise<void> {
-    const em = this.deps.emFactory();
     const normalized = email.trim().toLowerCase();
-    const existing = await em.findOne(NewsletterSuppression, { email: normalized });
-    if (existing) {
-      existing.reason = reason;
-      if (detail) existing.detail = detail;
-    } else {
-      em.create(NewsletterSuppression, { email: normalized, reason, detail: detail ?? null });
-    }
+    const em = this.deps.emFactory();
     const subscriber = await em.findOne(NewsletterSubscriber, { email: normalized });
-    if (subscriber && subscriber.status === 'active') {
-      subscriber.status = 'deactivated';
-      subscriber.deactivatedAt = new Date();
-    }
-    await em.flush();
-    await this.deps.auditLog?.record({
-      action: `newsletter_${reason}`,
-      objectType: 'newsletter_subscriber',
-      objectId: subscriber?.id ?? normalized,
-      stateAfter: { email: normalized, reason },
-    });
+    const suppression = subscriber ? null : await em.findOne(NewsletterSuppression, { email: normalized });
+    const target: SuppressionTarget = subscriber
+      ? { objectType: 'newsletter_subscriber', objectId: subscriber.id }
+      : {
+          objectType: 'newsletter_suppression',
+          objectId: suppression?.id ?? randomUUID(),
+          exists: suppression !== null,
+        };
+    await this.deps.commandBus.run(makeSuppressSubscriberCommand({ email: normalized, reason, detail, target }));
   }
 
-  private async mergeCustomFields(
-    em: EntityManager,
-    subscriber: NewsletterSubscriber,
-    incoming?: Record<string, string | number | boolean | null>,
+  /**
+   * Has the confirmation e-mail sent (issue #3155): by the worker, which tries
+   * again when the mail server does not take it, or here, once, where there is
+   * no queue or the queue refuses the job. The queue is not waited for.
+   */
+  async #sendConfirmation(
+    { subscriberId, signupId, expiresAt }: { subscriberId: string; signupId: string | null; expiresAt: number },
+    { page }: Pick<ResolvedSubmission, 'page'>,
   ): Promise<void> {
-    if (!incoming || Object.keys(incoming).length === 0) return;
-    const defined = await em.find(NewsletterCustomField, {});
-    const allowed = new Set(defined.map((f) => f.key));
-    const merged = { ...subscriber.customFields };
-    for (const [k, v] of Object.entries(incoming)) {
-      if (allowed.has(k)) merged[k] = v;
-    }
-    subscriber.customFields = merged;
+    const job: ConfirmationEmailJob = {
+      subscriberId,
+      signupId,
+      salesChannelId: page.channelId,
+      language: await this.#pageLanguage(page),
+      expiresAt,
+    };
+    const sendHere = async (): Promise<void> => {
+      await inSystemScope(NEWSLETTER_CONFIRMATION_EMAIL_REASON, () => this.deps.confirmationEmail.deliver(job));
+    };
+    const { enqueueConfirmation } = this.deps;
+    if (!enqueueConfirmation) return sendHere();
+    void enqueueConfirmation(job)
+      .catch((err: unknown) => {
+        console.warn('[newsletter] the confirmation e-mail could not be queued', { subscriberId, err: messageOf(err) });
+        return sendHere();
+      })
+      .catch((err: unknown) => logUnsent(subscriberId, err));
   }
+}
 
-  private async mergeTags(em: EntityManager, subscriberId: string, codes?: string[]): Promise<void> {
-    if (!codes || codes.length === 0) return;
-    const tags = await em.find(NewsletterTag, { code: { $in: codes } });
-    for (const tag of tags) {
-      const existing = await em.findOne(NewsletterSubscriberTag, { subscriberId, tagId: tag.id });
-      if (!existing) em.create(NewsletterSubscriberTag, { subscriberId, tagId: tag.id });
-    }
-    await em.flush();
-  }
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
-  private async sendConfirmation(
-    subscriberId: string,
-    email: string,
-    salesChannelId: string | null,
-  ): Promise<void> {
-    if (!this.deps.mailer) return;
-    const token = await this.deps.optIn.mintConfirmToken(subscriberId, salesChannelId);
-    const url = this.deps.links.confirm(token);
-    const outcome = await this.deps.mailer.send({
-      messageId: `newsletter-confirm-${token}`,
-      to: email,
-      subject: 'Confirm your newsletter subscription',
-      text: `Please confirm your subscription by opening this link:\n${url}\n`,
-      html: `<p>Please confirm your subscription:</p><p><a href="${url}">Confirm subscription</a></p>`,
-      kind: 'newsletter_confirmation',
-    });
-    // Only the transport's refusal is named here. `logged` (issue #186) is the
-    // console driver saying no mail server is configured: it has already
-    // written the message to the log itself, and the delivery record says so.
-    if (outcome.status === 'suppressed') {
-      // The subscriber row exists in `pending` either way; without the message
-      // the double opt-in never completes, so it is named — and D-59's record
-      // is what an operator reads when the subscriber says it never arrived.
-      console.warn('[newsletter] the confirmation e-mail was not sent', {
-        subscriberId,
-        reason: outcome.reason,
-      });
-    }
-  }
+function logUnsent(subscriberId: string, err: unknown): void {
+  console.warn('[newsletter] the confirmation e-mail was not sent', { subscriberId, err: messageOf(err) });
+}
+
+/** The channel language a page language names, by its whole tag or its first part; `null`: the channel's default. */
+function channelLanguage(channel: ChannelUrlFacts, requested: string | null): string | null {
+  const wanted = requested?.toLowerCase();
+  if (wanted === undefined) return null;
+  const codes = channelUrlLanguages(channel).map((language) => language.languageCode);
+  const primary = (code: string): string => code.toLowerCase().split('-')[0]!;
+  return codes.find((code) => code.toLowerCase() === wanted) ?? codes.find((code) => primary(code) === primary(wanted)) ?? null;
 }

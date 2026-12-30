@@ -8,30 +8,29 @@ import { renderToString } from 'react-dom/server';
  * Covers:
  *   - `outcome: 'adopted'` → toast renders with the adopted PL/EN copy;
  *   - `outcome: 'merged'`  → toast renders with the merged PL/EN copy;
- *   - flash cookie is cleared on render (the toast does not appear on
- *     the second mount);
+ *   - the render only reads the cookie: Next.js fails a page that changes one while it renders;
+ *   - the browser forgets the cookie once the toast is shown, and a failure to do so is harmless;
  *   - no flash cookie → toast renders to empty (`null`).
  *
- * The component reads cookies via `lib/session`'s readers — those are
- * mocked here so the test exercises the toast in isolation from
- * Next's request-scoped runtime.
+ * The cookie store answers as Next's does in a render: it reads, and refuses a change.
  */
 
-interface CookieStore {
-  flash: 'adopted' | 'merged' | null;
+const cookieStore: { flash: 'adopted' | 'merged' | null } = { flash: null };
+
+function refuse(): never {
+  throw new Error('Cookies can only be modified in a Server Action or Route Handler.');
 }
 
-const cookieStore: CookieStore = { flash: null };
-
-vi.mock('../../lib/session', () => ({
-  readAndClearCartMergeFlash: vi.fn(async () => {
-    const value = cookieStore.flash;
-    cookieStore.flash = null;
-    return value;
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (name: string) => (name === 'b2b_cart_merge_flash' && cookieStore.flash ? { name, value: cookieStore.flash } : undefined),
+    set: refuse,
+    delete: refuse,
   }),
+  headers: async () => new Headers(),
 }));
 
-let currentLocale = 'pl';
+let currentLocale = 'pl-PL';
 vi.mock('../../lib/server-context', () => ({
   getServerContext: vi.fn(async () => ({ locale: currentLocale })),
 }));
@@ -48,7 +47,7 @@ async function render(): Promise<string> {
 describe('CartMergeToast', () => {
   beforeEach(() => {
     cookieStore.flash = null;
-    currentLocale = 'pl';
+    currentLocale = 'pl-PL';
   });
 
   afterEach(() => {
@@ -72,24 +71,27 @@ describe('CartMergeToast', () => {
 
   it('renders the adopted (EN) copy when the locale is English', async () => {
     cookieStore.flash = 'adopted';
-    currentLocale = 'en';
+    currentLocale = 'en-US';
     const html = await render();
     expect(html).toContain('attached the basket');
   });
 
   it('renders the merged (EN) copy when the locale is English', async () => {
     cookieStore.flash = 'merged';
-    currentLocale = 'en';
+    currentLocale = 'en-US';
     const html = await render();
     expect(html).toContain('added the items');
   });
 
-  it('clears the flash after the first render — the second render produces nothing', async () => {
-    cookieStore.flash = 'adopted';
-    const firstPass = await render();
-    expect(firstPass).toContain('cart-merge-toast');
-    const secondPass = await render();
-    expect(secondPass).toBe('');
+  // Issue #85: the copy is read from the storefront catalogue rather than
+  // chosen by a `startsWith('pl')` beside two inline sentences, so a locale
+  // the catalogue does not carry gets the catalogue's English fallback.
+  it('falls back to English for a locale the catalogue does not carry', async () => {
+    cookieStore.flash = 'merged';
+    currentLocale = 'de-DE';
+    const html = await render();
+    expect(html).toContain('added the items');
+    expect(html).not.toMatch(/[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/);
   });
 
   it('renders nothing when no flash cookie was set', async () => {

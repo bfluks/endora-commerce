@@ -1,0 +1,181 @@
+'use client';
+
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import type { CheckoutPayer } from '@endora-commerce/contracts';
+import type { PaymentMethodSummary } from '../../lib/api/methods';
+import { format } from '../../lib/i18n/format';
+import { CheckoutTextField } from './CheckoutTextField';
+import { PaymentMethods } from './PaymentMethods';
+import { useTranslator } from '../../lib/i18n/translation-overrides';
+
+/**
+ * `specs/182-related-payers/` (FR-060, FR-061, FR-066) — the checkout's *Paid by* choice.
+ *
+ * The page loads the buyer's usable payers on the buyer's terms (`GET /api/v1/checkout/payers`)
+ * and, per payer, the payment methods that payer allows. This scope holds which one is
+ * chosen, so the address section and the payment methods follow it without a round trip.
+ * Without payers it renders nothing of its own and checkout is unchanged (SC-007).
+ */
+interface CheckoutPayerState {
+  readonly payers: readonly CheckoutPayer[];
+  readonly selected: CheckoutPayer | null;
+  readonly select: (payerOrganizationId: string | null) => void;
+  /** What fixes the payer: the cart (FR-060, FR-110), or the quote the order comes from (issue #3309). */
+  readonly fixedBy: 'cart' | 'quote' | null;
+}
+
+const CheckoutPayerContext = createContext<CheckoutPayerState | null>(null);
+
+export function CheckoutPayerScope({
+  payers,
+  initialPayerId = null,
+  fixedBy = null,
+  children,
+}: {
+  payers: readonly CheckoutPayer[];
+  initialPayerId?: string | null;
+  /**
+   * The payer is shown and submitted, never chosen here. `cart`: the cart is bought for
+   * `initialPayerId` on its commercial terms (`specs/182-related-payers/` FR-060, FR-110).
+   * `quote`: the quote the order comes from names it, `null` being the buyer itself (issue #3309).
+   */
+  fixedBy?: 'cart' | 'quote' | null;
+  children: ReactNode;
+}): ReactNode {
+  const [selectedId, setSelectedId] = useState<string | null>(initialPayerId);
+  const selected = payers.find((p) => p.payerOrganizationId === selectedId) ?? null;
+  return (
+    <CheckoutPayerContext.Provider value={{ payers, selected, select: fixedBy ? () => undefined : setSelectedId, fixedBy }}>
+      {children}
+    </CheckoutPayerContext.Provider>
+  );
+}
+
+/** The chosen payer, or `null` — also outside a scope, where there is never one. */
+export function useCheckoutPayer(): CheckoutPayer | null {
+  return useContext(CheckoutPayerContext)?.selected ?? null;
+}
+
+const SELECT_CLASS = 'industria-select h-[40px] w-full pr-[32px] text-[14px] text-fg';
+
+/** *Paid by*: the buyer itself, or one of its payers. Absent without payers. */
+export function PayerSelector({
+  locale,
+  organizationName,
+}: {
+  locale: string;
+  organizationName?: string | null;
+}): ReactNode {
+  const state = useContext(CheckoutPayerContext);
+  const t = useTranslator(locale);
+  if (!state || state.payers.length === 0) return null;
+  if (state.fixedBy === 'quote' || (state.fixedBy && state.selected)) {
+    const name = state.selected?.name ?? (organizationName || t('checkout.payer.ourOrganization'));
+    return (
+      <fieldset className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
+        <legend style={{ fontWeight: 600 }}>{t('checkout.payer.title')}</legend>
+        <p style={{ margin: 0 }}>
+          {format(t(state.fixedBy === 'quote' ? 'checkout.payer.fixedByQuote' : 'checkout.payer.fixed'), { name })}
+        </p>
+        {state.selected ? (
+          <input type="hidden" name="payerOrganizationId" value={state.selected.payerOrganizationId} />
+        ) : null}
+      </fieldset>
+    );
+  }
+  return (
+    <fieldset className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
+      <legend style={{ fontWeight: 600 }}>{t('checkout.payer.title')}</legend>
+      <p className="b2b-auth__hint" style={{ margin: 0 }}>
+        {t('checkout.payer.hint')}
+      </p>
+      <select
+        name="payerOrganizationId"
+        aria-label={t('checkout.payer.title')}
+        value={state.selected?.payerOrganizationId ?? ''}
+        onChange={(e) => state.select(e.target.value || null)}
+        className={SELECT_CLASS}
+      >
+        <option value="">{organizationName || t('checkout.payer.ourOrganization')}</option>
+        {state.payers.map((p) => (
+          <option key={p.payerOrganizationId} value={p.payerOrganizationId}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    </fieldset>
+  );
+}
+
+/**
+ * With a payer chosen (FR-061, FR-063): the payer's company name and tax ID, read-only
+ * and not submitted (the placement takes them from the payer; an override with a payer
+ * is refused), and a billing address chosen among the payer's allowed ones only.
+ */
+export function PayerBillingSection({ payer, locale, preferredAddressId = null }: {
+  payer: CheckoutPayer;
+  locale: string;
+  /** Issue #3642 — the billing address kept after a refused order, when it is still the payer's. */
+  preferredAddressId?: string | null;
+}): ReactNode {
+  const t = useTranslator(locale);
+  return (
+    <fieldset className="b2b-auth__form" style={{ border: 0, padding: 0 }}>
+      <legend style={{ fontWeight: 600 }}>{t('checkout.payer.billingTitle')}</legend>
+      <p className="b2b-auth__hint" style={{ margin: 0 }}>
+        {t('checkout.payer.billingHint')}
+      </p>
+      <CheckoutTextField label={t('checkout.address.companyName')} value={payer.name} readOnly />
+      <CheckoutTextField label={t('checkout.address.taxId')} value={payer.taxId} readOnly />
+      <select
+        name="payerBillingAddressId"
+        aria-label={t('checkout.payer.billingAddress')}
+        defaultValue={
+          payer.billingAddresses.some((a) => a.id === preferredAddressId)
+            ? preferredAddressId ?? undefined
+            : payer.billingAddresses[0]?.id
+        }
+        className={SELECT_CLASS}
+      >
+        {payer.billingAddresses.map((a) => (
+          <option key={a.id} value={a.id}>
+            {`${a.recipientName} — ${a.street}, ${a.postalCode} ${a.city}, ${a.country}`}
+          </option>
+        ))}
+      </select>
+    </fieldset>
+  );
+}
+
+/** The payment methods of whoever pays: the buyer's catalogue, or the chosen payer's (FR-066). */
+export function PayerAwarePaymentMethods({
+  methods,
+  methodsByPayer,
+  currency,
+  preferredId,
+  preferredByPayer = {},
+  locale,
+  pricesNet,
+}: {
+  methods: PaymentMethodSummary[];
+  methodsByPayer: Readonly<Record<string, PaymentMethodSummary[]>>;
+  currency?: string | undefined;
+  preferredId?: string | null;
+  /** Issue #3642 — a method to preselect per payer (one kept after a refused order). */
+  preferredByPayer?: Readonly<Record<string, string>>;
+  locale?: string | undefined;
+  pricesNet?: boolean;
+}): ReactNode {
+  const payer = useCheckoutPayer();
+  const list = payer ? (methodsByPayer[payer.payerOrganizationId] ?? []) : methods;
+  return (
+    <PaymentMethods
+      key={payer?.payerOrganizationId ?? 'own'}
+      methods={list}
+      currency={currency}
+      preferredId={payer ? (preferredByPayer[payer.payerOrganizationId] ?? null) : (preferredId ?? null)}
+      locale={locale}
+      {...(pricesNet ? { pricesNet } : {})}
+    />
+  );
+}

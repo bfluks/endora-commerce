@@ -6,16 +6,25 @@ import type {} from '@fastify/rate-limit';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import {
   createQuoteRequestSchema,
+  customerQuoteRequestListQuerySchema,
   patchQuoteRequestSchema,
   acceptRevisionSchema,
   rejectRevisionSchema,
+  requestQuoteChangeSchema,
   resubmitQuoteRequestSchema,
   ERROR_CODES,
   OrganizationCannotTransactError,
+  organizationPermissionPreHandler,
   type Actor,
+  type OrganizationPermissionPort,
+  isUuidShape,
+  requestScopeLanguage,
 } from '@endora-commerce/contracts';
 import type { RfqService, CustomerContext } from './services/rfq-service.js';
+import { QUOTE_REQUEST_CUSTOMER_BODY_LIMIT, quoteRequestBodyTooLarge } from './request-body-limits.js';
+import type { DeclineReasonService } from './services/decline-reason-service.js';
 import { HttpError } from '@endora-commerce/platform/http';
+import { getResolvedChannel } from '@endora-commerce/platform/kernel';
 
 /**
  * Draft edits per quote request per minute (research R16).
@@ -37,8 +46,6 @@ const DRAFT_EDIT_RATE_LIMIT = {
   hook: 'preHandler' as const,
   keyGenerator: (request: FastifyRequest): string => draftEditRateLimitKey(request),
 };
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The draft-edit bucket a request counts against (security review W3).
@@ -62,7 +69,7 @@ export function draftEditRateLimitKey(request: FastifyRequest): string {
   const actor = request.actor as Actor | undefined;
   const caller = actor?.kind === 'customer' ? actor.customerAccountId : request.ip;
   const id = (request.params as { id?: unknown } | undefined)?.id;
-  return typeof id === 'string' && UUID.test(id)
+  return typeof id === 'string' && isUuidShape(id)
     ? `quote-request-draft-edit:${caller}:${id}`
     : `quote-request-draft-edit:${caller}`;
 }
@@ -78,6 +85,8 @@ export interface CustomerContextResolver {
 
 export interface QuoteRequestsCustomerDeps {
   rfqService: RfqService;
+  /** `specs/225-quote-decline-reasons/` — the active reasons a customer is offered. */
+  declineReasons: Pick<DeclineReasonService, 'listForCustomer'>;
   requireCustomer: RequireCustomerGuard;
   resolveCustomerContext: CustomerContextResolver;
   /**
@@ -85,6 +94,12 @@ export interface QuoteRequestsCustomerDeps {
    * is not `active` (feature 026 US1 / US3).
    */
   assertOrganizationCanTransact?: (organizationId: string) => Promise<void>;
+  /**
+   * `organizations`' permission port, resolved on every request
+   * (`specs/170-organization-roles/`, FR-040): the route guards below judge
+   * the member's role through it.
+   */
+  organizationPermissions: () => OrganizationPermissionPort;
 }
 
 function parseIfMatch(request: FastifyRequest): number | null {
@@ -103,8 +118,27 @@ export async function registerQuoteRequestsCustomerRoutes(
   app: FastifyInstance,
   deps: QuoteRequestsCustomerDeps,
 ): Promise<void> {
-  const { rfqService, requireCustomer, resolveCustomerContext } = deps;
-  const { assertOrganizationCanTransact } = deps;
+  const { rfqService, requireCustomer, declineReasons } = deps;
+  const { assertOrganizationCanTransact, organizationPermissions } = deps;
+  /**
+   * The caller, with the language the reply is answered in: a decline reason is named in it,
+   * else by its default name (`specs/225-quote-decline-reasons/` FR-021, FR-025).
+   */
+  const resolveCustomerContext = async (request: FastifyRequest): Promise<CustomerContext> => ({
+    ...(await deps.resolveCustomerContext(request)),
+    language: await request.responseLanguage(),
+  });
+
+  // `specs/170-organization-roles/` FR-040 (`contracts/storefront-api.md` §5).
+  // Declared after `requireCustomer`, so an anonymous visitor is still 401;
+  // a member lacking the code is `403 ORGANIZATION_PERMISSION_REQUIRED`
+  // before the body is validated or the quote request is looked up.
+  const mayCreateQuoteRequest = organizationPermissionPreHandler(
+    organizationPermissions,
+    'quote_requests.create',
+  );
+  // Converting fills the buyer's basket, so it is the basket's code.
+  const mayFillCart = organizationPermissionPreHandler(organizationPermissions, 'carts.create');
 
   const guardCanTransact = async (organizationId: string): Promise<void> => {
     if (!assertOrganizationCanTransact) return;
@@ -123,15 +157,27 @@ export async function registerQuoteRequestsCustomerRoutes(
     }
   };
 
-  // GET /api/v1/quote-requests — list visible Quote Requests for the caller
-  app.get('/api/v1/quote-requests', { preHandler: requireCustomer }, async (request) => {
-    const ctx = await resolveCustomerContext(request);
-    const data = await rfqService.listForCustomer(ctx);
-    return {
-      data,
-      pagination: { limit: 50, nextCursor: null, hasMore: false },
-    };
-  });
+  // GET /api/v1/quote-requests — list visible Quote Requests for the caller. `specs/225-quote-decline-reasons/`
+  // (R-12): `?section=current|closed` narrows it to one section and adds `counts`; without it, as before.
+  app.get(
+    '/api/v1/quote-requests',
+    { preHandler: requireCustomer, schema: { querystring: customerQuoteRequestListQuerySchema } },
+    async (request) => {
+      const ctx = await resolveCustomerContext(request);
+      const pagination = { limit: 50, nextCursor: null, hasMore: false } as const;
+      const { section } = customerQuoteRequestListQuerySchema.parse(request.query);
+      if (section === undefined) return { data: await rfqService.listVisibleForCustomer(ctx), pagination };
+      const { data, counts } = await rfqService.listSectionForCustomer(ctx, section);
+      return { data, pagination, counts };
+    },
+  );
+
+  // GET /api/v1/quote-requests/decline-reasons — `specs/225-quote-decline-reasons/`
+  // (customer-api.md §1, FR-005, FR-064): the active reasons in list order, named in the response
+  // language, else by the default name; signed-in customers only. Before `/:id`.
+  app.get('/api/v1/quote-requests/decline-reasons', { preHandler: requireCustomer }, async (request) => ({
+    data: await declineReasons.listForCustomer(await request.responseLanguage()),
+  }));
 
   // GET /api/v1/quote-requests/:id — detail
   app.get<{ Params: { id: string } }>(
@@ -139,7 +185,7 @@ export async function registerQuoteRequestsCustomerRoutes(
     { preHandler: requireCustomer },
     async (request, reply) => {
       const ctx = await resolveCustomerContext(request);
-      const rfq = await rfqService.getForCustomer(request.params.id, ctx);
+      const rfq = await rfqService.getForCustomer(request.params.id, ctx, { language: await request.responseLanguage() });
       setEtag(reply, rfq.version);
       return { data: rfq };
     },
@@ -148,12 +194,23 @@ export async function registerQuoteRequestsCustomerRoutes(
   // POST /api/v1/quote-requests — create + submit a new Quote Request
   app.post(
     '/api/v1/quote-requests',
-    { preHandler: requireCustomer, schema: { body: createQuoteRequestSchema } },
+    {
+      preHandler: [requireCustomer, mayCreateQuoteRequest],
+      schema: { body: createQuoteRequestSchema },
+      // Issue #943 — up to 1,000 lines: 4 MiB, past it `413 QUOTE_REQUEST_TOO_LARGE` (`request-body-limits.ts`).
+      bodyLimit: QUOTE_REQUEST_CUSTOMER_BODY_LIMIT,
+      errorHandler: quoteRequestBodyTooLarge,
+    },
     async (request, reply) => {
       const ctx = await resolveCustomerContext(request);
       await guardCanTransact(ctx.organizationId);
       const body = createQuoteRequestSchema.parse(request.body);
-      const rfq = await rfqService.createForCustomer(ctx, body);
+      // Feature 163 — the channel this request resolved, named explicitly.
+      const rfq = await rfqService.createForCustomer(ctx, body, {
+        language: await request.responseLanguage(),
+        ...scopeLanguageTagOf(request),
+        salesChannelId: getResolvedChannel(request).id,
+      });
       setEtag(reply, rfq.version);
       reply.code(201);
       return { data: rfq };
@@ -171,13 +228,19 @@ export async function registerQuoteRequestsCustomerRoutes(
     {
       preHandler: requireCustomer,
       schema: { body: patchQuoteRequestSchema },
+      bodyLimit: QUOTE_REQUEST_CUSTOMER_BODY_LIMIT,
+      errorHandler: quoteRequestBodyTooLarge,
       config: { rateLimit: DRAFT_EDIT_RATE_LIMIT },
     },
     async (request, reply) => {
       const ctx = await resolveCustomerContext(request);
       const body = patchQuoteRequestSchema.parse(request.body);
       const expectedVersion = parseIfMatch(request);
-      const rfq = await rfqService.patchDraft(request.params.id, ctx, body, expectedVersion);
+      const rfq = await rfqService.patchDraft(request.params.id, ctx, body, expectedVersion, {
+        language: await request.responseLanguage(),
+        ...scopeLanguageTagOf(request),
+        salesChannelId: getResolvedChannel(request).id,
+      });
       setEtag(reply, rfq.version);
       return { data: rfq };
     },
@@ -212,7 +275,31 @@ export async function registerQuoteRequestsCustomerRoutes(
         ctx,
         body.expectedRevisionNumber,
         body.reason,
+        // `specs/225-quote-decline-reasons/` (FR-010, research R-03) — required while the list has an
+        // active reason; a named one is judged either way.
+        { reasonCode: body.reasonCode, requireDeclineReason: true },
       );
+      setEtag(reply, rfq.version);
+      return { data: rfq };
+    },
+  );
+
+  // POST /api/v1/quote-requests/:id/request-change
+  //
+  // `specs/225-quote-decline-reasons/` (customer-api.md §3, research R-05) — it carries free text and
+  // may be repeated after every answer, so it takes the draft edit's limiter: 30 a minute per caller
+  // and quote, counted behind the customer guard, in a bucket of its own route.
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/quote-requests/:id/request-change',
+    {
+      preHandler: requireCustomer,
+      schema: { body: requestQuoteChangeSchema },
+      config: { rateLimit: DRAFT_EDIT_RATE_LIMIT },
+    },
+    async (request, reply) => {
+      const ctx = await resolveCustomerContext(request);
+      const body = requestQuoteChangeSchema.parse(request.body);
+      const rfq = await rfqService.requestChange(request.params.id, ctx, body.expectedRevisionNumber, body.comment);
       setEtag(reply, rfq.version);
       return { data: rfq };
     },
@@ -221,10 +308,14 @@ export async function registerQuoteRequestsCustomerRoutes(
   // POST /api/v1/quote-requests/:id/convert-to-order — start checkout
   app.post<{ Params: { id: string } }>(
     '/api/v1/quote-requests/:id/convert-to-order',
-    { preHandler: requireCustomer },
+    { preHandler: [requireCustomer, mayFillCart] },
     async (request, reply) => {
       const ctx = await resolveCustomerContext(request);
-      const result = await rfqService.convertToOrder(request.params.id, ctx);
+      // Into the basket of the storefront the buyer converts on
+      // (`specs/154-sales-channel-access/`): a customer holds one per channel.
+      const result = await rfqService.convertToOrder(request.params.id, ctx, getResolvedChannel(request).id, {
+        language: await request.responseLanguage(),
+      });
       reply.code(200);
       return { data: result };
     },
@@ -233,14 +324,39 @@ export async function registerQuoteRequestsCustomerRoutes(
   // POST /api/v1/quote-requests/:id/resubmit — clone into a new Pending RFQ
   app.post<{ Params: { id: string } }>(
     '/api/v1/quote-requests/:id/resubmit',
-    { preHandler: requireCustomer, schema: { body: resubmitQuoteRequestSchema.optional() } },
+    {
+      preHandler: [requireCustomer, mayCreateQuoteRequest],
+      schema: { body: resubmitQuoteRequestSchema.optional() },
+    },
     async (request, reply) => {
       const ctx = await resolveCustomerContext(request);
       const body = resubmitQuoteRequestSchema.parse(request.body ?? {});
-      const rfq = await rfqService.resubmit(request.params.id, ctx, body);
+      const rfq = await rfqService.resubmit(request.params.id, ctx, body, {
+        language: await request.responseLanguage(),
+        ...scopeLanguageTagOf(request),
+        salesChannelId: getResolvedChannel(request).id,
+      });
       setEtag(reply, rfq.version);
       reply.code(201);
       return { data: rfq };
     },
   );
+}
+
+/**
+ * Feature 163 — the channel language the request's `Accept-Language` asks for, as
+ * `{ languageTag }` when the header is present: the lines' scope language, as the
+ * basket's is. Never `responseLanguage()`, which falls back to a bundle language
+ * (T155 finding §1.5b).
+ *
+ * Issue #1011 — `requestScopeLanguage` over the whole header, as the catalogue
+ * resolves it since #397: the tags in descending `q`, each matched against the
+ * resolved channel's languages (exactly, then by base language), the first one
+ * the channel offers winning, else the channel's default. This used to be the
+ * header's first tag alone, so `en;q=0.2, pl-PL;q=0.9` asked about English.
+ */
+function scopeLanguageTagOf(request: FastifyRequest): { languageTag?: string } {
+  const header = request.headers['accept-language'];
+  if (header === undefined || header.length === 0) return {};
+  return { languageTag: requestScopeLanguage(getResolvedChannel(request), header) };
 }

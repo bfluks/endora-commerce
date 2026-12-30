@@ -15,6 +15,7 @@ import {
 import { SEED_PRODUCT_101_ID, SEED_PRODUCT_102_ID } from '../../helpers/seed-catalog.js';
 
 import { STUB_CUSTOMER_PASSWORD } from '../../helpers/seed-organizations.js';
+import { systemDefaultSalesChannelId } from '../../helpers/sales-channel-fixtures.js';
 
 
 /**
@@ -58,8 +59,11 @@ describe('cart merges anon→customer on login (integration)', () => {
       customerAccountId: TEST_CUSTOMER_RFQ_ID,
       organizationId: TEST_ORGANIZATION_ID,
       status: 'active',
+      // The sign-in request names no channel, so the basket merged into is the
+      // system default's (`specs/154-sales-channel-access/`).
+      salesChannelId: await systemDefaultSalesChannelId(em),
     });
-    await em.persistAndFlush(custCart);
+    await em.persist(custCart).flush();
     em.persist(
       em.create(CartItem, {
         cartId: custCart.id,
@@ -125,11 +129,11 @@ describe('cart merges anon→customer on login (integration)', () => {
     expect(login.statusCode).toBe(200);
     const loginBody = login.json() as {
       data: {
-        cartMerge?: { outcome: 'adopted' | 'merged' | 'noop'; destinationCartId: string };
+        basketMerge?: { outcome: 'adopted' | 'merged' | 'noop'; destinationCartId: string };
       };
     };
-    expect(loginBody.data.cartMerge?.outcome).toBe('merged');
-    expect(loginBody.data.cartMerge?.destinationCartId).toBe(custCart.id);
+    expect(loginBody.data.basketMerge?.outcome).toBe('merged');
+    expect(loginBody.data.basketMerge?.destinationCartId).toBe(custCart.id);
 
     // 4. The destination cart now holds A×5, B×1, C×4.
     em.clear();

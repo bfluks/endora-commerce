@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
+import type { ModulePresenceSet } from '../../lib/api/module-presence';
 import { Footer, BUILT_WITH_URL } from '../../components/Footer';
+
+const ALL_PRESENT: ModulePresenceSet = { isPresent: () => true, presentIds: [], absentIds: [] };
 
 /**
  * The footer credits the platform: "Built with ❤️ using Endora Commerce", where
@@ -8,8 +11,10 @@ import { Footer, BUILT_WITH_URL } from '../../components/Footer';
  * so a visit that started in a shop's footer can be told apart in the product
  * site's analytics from every other referral.
  */
+const LINKS = { categories: [], consumers: false, pages: { regulamin: '/terms', 'polityka-prywatnosci': '/privacy', cookies: '/cookies' } };
+
 describe('Footer — the "built with" credit', () => {
-  const html = renderToString(<Footer />);
+  const html = renderToString(<Footer links={LINKS} locale="en-US" modules={ALL_PRESENT} />);
 
   it('says what the shop is built with', () => {
     expect(html).toContain('Built with');
@@ -47,7 +52,7 @@ describe('Footer — the "built with" credit', () => {
  */
 describe('Footer — where the "built with" credit sits', () => {
   const html = renderToString(
-    <Footer bottom={<p>hook-bottom-slot</p>} copyright={<span>hook-copyright-slot</span>} />,
+    <Footer links={LINKS} locale="en-US" modules={ALL_PRESENT} bottom={<p>hook-bottom-slot</p>} copyright={<span>hook-copyright-slot</span>} />,
   );
   const credit = html.indexOf('Built with');
 
@@ -56,7 +61,7 @@ describe('Footer — where the "built with" credit sits', () => {
       'Industria B2B Sp. z o.o.',
       'hook-bottom-slot',
       'hook-copyright-slot',
-      'Polityka prywatności',
+      'Privacy policy',
       'Cookies',
     ]) {
       expect(html).toContain(earlier);

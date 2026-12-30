@@ -1,37 +1,77 @@
-import type { ReactNode } from 'react';
-import Link from 'next/link';
-import { redirect } from 'next/navigation';
+import { Fragment, type ReactNode } from 'react';
 import {
   acceptRevision,
   convertRfqToOrder,
   getRfqById,
-  rejectRevision,
+  listDeclineReasons,
   resubmitRfq,
   type RfqDetail,
-  type RfqStatus,
 } from '../../../../lib/api/rfq';
-import { getSessionCookie } from '../../../../lib/session';
+import type { QuoteDeclineReasonRef } from '@endora-commerce/contracts';
+import { loadDeclineReasonsAction, rejectQuoteAction, rejectQuoteFormAction, requestQuoteChangeAction } from './actions';
+import { RfqStatusBadge } from '../../../../components/rfq/RfqStatusBadge';
+import { RfqBeingChangedNotice, RfqClosureNotice } from '../../../../components/rfq/RfqStateNotices';
+import { getSessionCookie, readQuoteAnswerFlash, type QuoteAnswerOutcome } from '../../../../lib/session';
+import { ForgetFlash } from '../../../../components/ForgetFlash';
+import { getCommerceViewerAction } from '../../../../lib/actions/cart';
 import { getServerContext } from '../../../../lib/server-context';
 import { StorefrontApiError } from '../../../../lib/api/client';
+import { isRecordId } from '../../../../lib/record-id';
+import { amountLabel } from '../../../../lib/i18n/amount-label';
 import { formatMoney } from '../../../../lib/i18n/money';
 import { rfqValidity, rfqValidityGate } from '../../../../lib/quote-requests/validity';
 import { RfqValidityMeta } from '../../../../components/rfq/RfqValidityMeta';
 import { RfqDetailActions } from '../../../../components/rfq/RfqDetailActions';
+import { RfqParties } from '../../../../components/rfq/RfqParties';
+import { RelatedQuoteLink, RfqRelatedQuotes } from '../../../../components/rfq/RfqRelatedQuotes';
+import { FocusOnMount } from '../../../../components/account/FocusOnMount';
+import { convertQuoteToOrder } from '../../../../lib/quote-requests/convert-action';
+import { getSalesChannelAccess } from '../../../../lib/api/sales-channel';
+import { redirect } from 'next/navigation';
+import { lineAmountHalfUp } from '@endora-commerce/contracts';
+import { GroupedLineRows, quoteSectionTotals } from '../../../../components/line-groups/GroupedLineRows';
+import { rfqSectionHref } from '../../../../lib/quote-requests/sections';
+import { quoteRequestHistory } from '../../../../lib/quote-requests/history';
+import { describeRfqDiff } from '../../../../lib/quote-requests/describe-diff';
 import type { Metadata } from 'next';
+import { localeRedirect } from '../../../../lib/i18n/navigation';
+import { QUOTE_REQUEST_ERRORS } from '../../../../lib/quote-requests/quote-request-errors';
+import { quoteRequestErrorText } from '../../../../lib/quote-requests/error-notice';
+import { LocalizedLink } from '../../../../lib/i18n/localized-link';
+import { tForLocale, type MessageKey } from '../../../../lib/i18n/messages';
+import { format } from '../../../../lib/i18n/format';
+import { quoteRequestActorRoleLabel, quoteRequestEventLabel } from '../../../../lib/account/labels';
+import { FOLDED_WHEN_NARROW, FoldingTable, SHOWN_WHEN_FOLDED } from '../../../../components/account/FoldingTable';
+import { TableScroll } from '../../../../components/TableScroll';
+import { formatDayAndTime } from '../../../../lib/i18n/moment';
+import { recordTitle } from '../../../../lib/seo/page-title';
 
 /**
  * Not indexed (`specs/098-storefront-ssr-seo-a11y-suite/`, FR-010): an
  * authenticated or transactional surface, of no use to a crawler and not a
  * page a search result should ever land a buyer on.
  */
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const title = await recordTitle(async () => {
+    const session = await getSessionCookie();
+    if (!session || !isRecordId(id)) return null;
+    return ['account.quoteRequest.heading', { number: (await getRfqById(session, id)).businessId }];
+  }, 'account.quoteRequests.heading');
+  return { title, robots: { index: false, follow: false } };
+}
+
+/** A cell that stays when the table is narrow: less padding, so that the amounts fit on the smallest phone. */
+const CELL = '@max-[600px]:px-2 @max-[600px]:text-[12px]';
 
 /**
  * Customer Quote Request detail (feature 008 / T034). Mode-driven UI:
  *   - Pending without revision flag → read-only summary + "Submit again".
  *   - Pending or Created from admin with awaiting flag → comparison
- *     view + Accept / Reject revision buttons.
- *   - Approved / Completed / Canceled / Expired → read-only summary.
+ *     view + Accept, Ask for a change and Reject (specs/225-quote-decline-reasons: Reject opens a
+ *     window with the decline reasons).
+ *   - Being changed (specs/225-quote-decline-reasons) → the seller is preparing an answer; Reject only.
+ *   - Approved / Completed / Canceled / Expired / Superseded → read-only summary.
  *
  * Approve-revision and reject-revision are server actions that hand
  * the request to `/api/v1/quote-requests/:id/{accept,reject}-revision`
@@ -58,26 +98,50 @@ export default async function QuoteRequestDetailPage({
 }): Promise<ReactNode> {
   const session = await getSessionCookie();
   const { id } = await params;
-  if (!session) redirect(`/login?next=/quote-requests/${id}`);
+  if (!session) return await localeRedirect(`/login?next=/quote-requests/${id}`);
+
+  const { locale, timeZone } = await getServerContext();
+  const t = tForLocale(locale);
+
+  const notFound = (
+    <div className="mx-auto max-w-[1360px] px-[24px]" style={{ paddingTop: 24, paddingBottom: 48 }}>
+      <p className="muted">{t('account.quoteRequest.notFound')}</p>
+      <LocalizedLink href="/quote-requests" className="btn btn--outline btn--sm">
+        {t('account.quoteRequest.backToList')}
+      </LocalizedLink>
+    </div>
+  );
+  // Issue #749 — an id that cannot name a request is not asked for: the API answers it 500.
+  if (!isRecordId(id)) return notFound;
 
   let rfq: RfqDetail;
   try {
-    rfq = await getRfqById(session, id);
+    rfq = await getRfqById(session, id, { locale });
   } catch (err) {
-    if (err instanceof StorefrontApiError && err.status === 404) {
-      return (
-        <div className="mx-auto max-w-[1360px] px-[24px]" style={{ paddingTop: 24, paddingBottom: 48 }}>
-          <p className="muted">Nie znaleziono zapytania ofertowego.</p>
-          <Link href="/quote-requests" className="btn btn--outline btn--sm">
-            ← Lista zapytań
-          </Link>
-        </div>
-      );
-    }
+    if (err instanceof StorefrontApiError && err.status === 404) return notFound;
     throw err;
   }
+  // `specs/225-quote-decline-reasons/` (FR-010) — read only where the decline window is offered. A
+  // failed read offers none: a refusal for a missing reason then reloads them in the window.
+  let declineReasons: QuoteDeclineReasonRef[] = [];
+  if (rfq.awaitingCustomerRevisionAcceptance || rfq.beingChanged === true) {
+    declineReasons = await listDeclineReasons(session, { locale }).catch(() => []);
+  }
   const sp = await searchParams;
-  const { locale } = await getServerContext();
+  // `specs/199-quote-request-parties/` FR-024 — the code from the URL; a store's name only from the quote.
+  const errorText = quoteRequestErrorText(sp, rfq, locale);
+  // `specs/225-quote-decline-reasons/` — the answer window that sent the buyer here is gone with its
+  // trigger: what it did is said once, and the focus lands on it.
+  const answered = errorText === null ? await readQuoteAnswerFlash(rfq.id) : null;
+  // 170 (FR-030, FR-040, FR-057) — "place order" fills the basket (`carts.create`);
+  // "resubmit" raises a new quote request (`quote_requests.create`).
+  const viewer = await getCommerceViewerAction();
+  const abilities = viewer.abilities;
+  // `specs/199-quote-request-parties/` checkpoint B D-8 (FR-009b) — the server converts only for the
+  // quote's own Organization (`head_office_contact`); a viewer of another one is told so up front.
+  // An unknown viewer keeps the button: the server's refusal stays the safety net.
+  const outsideOrganization = viewer.organizationId !== null && viewer.organizationId !== rfq.organizationId;
+  const convertRefusal = outsideOrganization ? ('head_office_contact' as const) : null;
   // The server's clock, taken once so the meta sentence and the gate below it
   // cannot disagree about which side of the deadline this render is on.
   const now = new Date();
@@ -88,36 +152,42 @@ export default async function QuoteRequestDetailPage({
     validity,
   });
 
-  const total = rfq.items.every((it) => it.agreedUnitPrice !== null)
-    ? rfq.items.reduce((s, it) => s + (it.agreedUnitPrice ?? 0) * it.quantity, 0)
-    : rfq.items.every((it) => it.desiredUnitPrice !== null)
-      ? rfq.items.reduce((s, it) => s + (it.desiredUnitPrice ?? 0) * it.quantity, 0)
-      : null;
-  const currency = rfq.items[0]?.lineCurrency ?? 'PLN';
-  // Quote prices are net; surface VAT + gross. `rfq.taxRate` is the flat rate
-  // resolved server-side from the organization's VAT status + tax rules.
-  const taxRate = rfq.taxRate ?? 0;
-  const taxTotal = total !== null ? total * taxRate : null;
-  const grossTotal = total !== null && taxTotal !== null ? total + taxTotal : null;
-  const fmt = (n: number): string => formatMoney(n, currency);
+  // `specs/199-quote-request-parties/` (FR-023) — the quote's own currency; an older reply's first line's.
+  const currency = rfq.currency ?? rfq.items[0]?.lineCurrency ?? 'PLN';
+  // Quote prices are net; surface VAT + gross. The rates are resolved
+  // server-side: the organization's present one, or its order's own once the
+  // quote became one (issue #3166); no VAT is shown when they are not known. The
+  // section rule, for the whole quote: agreed prices on every line, else desired
+  // prices on every line, VAT per rate — exact (issue #417).
+  const totals = quoteSectionTotals(rfq.items, rfq);
+  const total = totals.net;
+  const vatRows = totals.vatRows;
+  const grossTotal = totals.gross;
+  const fmt = (n: number): string => formatMoney(n, currency, locale);
+  // A unit price as money like the totals (issue #2000): its significant places,
+  // up to four (owner ruling of 2026-10-25).
+  const fmtUnit = (n: number, lineCurrency: string): string =>
+    formatMoney(n, lineCurrency, locale, { unitPrice: true });
 
   return (
     <div className="mx-auto max-w-[1360px] px-[24px]" style={{ paddingTop: 24, paddingBottom: 48 }}>
-      <Link href="/quote-requests" className="btn btn--ghost btn--sm" style={{ marginBottom: 8 }}>
-        ← Lista zapytań
-      </Link>
+      <LocalizedLink href={rfqSectionHref(rfq.status)} className="btn btn--ghost btn--sm" style={{ marginBottom: 8 }}>
+        {t('account.quoteRequest.backToList')}
+      </LocalizedLink>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 4 }}>
-        <h1>Zapytanie #{rfq.businessId}</h1>
+        <h1>{format(t('account.quoteRequest.heading'), { number: rfq.businessId })}</h1>
         <RfqStatusBadge
           status={rfq.status}
           awaiting={rfq.awaitingCustomerRevisionAcceptance}
+          beingChanged={rfq.beingChanged}
+          locale={locale}
         />
       </div>
       <p className="muted" style={{ fontSize: 13, marginBottom: 18 }}>
-        Utworzone {new Date(rfq.createdAt).toLocaleString('pl-PL')}
+        {format(t('account.quoteRequest.created'), { date: formatDayAndTime(rfq.createdAt, locale, timeZone) })}
         {rfq.submittedAt
-          ? ` · zgłoszone ${new Date(rfq.submittedAt).toLocaleString('pl-PL')}`
+          ? ` · ${format(t('account.quoteRequest.submitted'), { date: formatDayAndTime(rfq.submittedAt, locale, timeZone) })}`
           : null}
         {/*
           The deadline reads as a third instant of the same kind, beside the two
@@ -129,50 +199,80 @@ export default async function QuoteRequestDetailPage({
           this buyer, and a blank where a date goes cannot be told apart from a
           date that failed to load.
         */}
-        <RfqValidityMeta expiresAt={rfq.expiresAt} now={now} locale={locale} />
+        <RfqValidityMeta expiresAt={rfq.expiresAt} now={now} locale={locale} timeZone={timeZone} />
+        {` · ${format(t('account.quoteRequest.currency'), { currency })}`}
       </p>
 
-      {sp.error ? (
-        <p
-          style={{
-            background: 'var(--bad-50)',
-            color: 'var(--bad-700)',
-            padding: 10,
-            borderRadius: 'var(--r-sm)',
-            border: '1px solid var(--bad-100)',
-            marginBottom: 18,
-          }}
-        >
-          {sp.error}
-        </p>
+      {/*
+        `specs/219-quote-base-document/` (FR-021, FR-022, DR-9) — the quotes of the chain this user
+        may open, and on every Superseded quote the note that a newer one replaced it.
+      */}
+      <RfqRelatedQuotes
+        status={rfq.status}
+        baseQuote={rfq.baseQuote}
+        derivedQuotes={rfq.derivedQuotes}
+        locale={locale}
+        // The alert below already says it for an action refused for that reason: said once.
+        replacedNotice={!(errorText !== null && sp.error === 'RFQ_SUPERSEDED')}
+      />
+
+      {/*
+        Checkpoint B D-9 — a refused action is said first, above the parties block, and announced.
+        Issue #2371 — `tabIndex={-1}` + FocusOnMount so a keyboard user lands on the banner after
+        the redirect (WCAG 3.3.1 / 4.1.3); an alert present only at first paint is otherwise easy
+        to miss.
+      */}
+      {errorText !== null ? (
+        <>
+          <FocusOnMount targetId="rfq-error-banner" />
+          <p
+            id="rfq-error-banner"
+            role="alert"
+            tabIndex={-1}
+            style={{
+              background: 'var(--bad-50)',
+              color: 'var(--bad-700)',
+              padding: 10,
+              borderRadius: 'var(--r-sm)',
+              border: '1px solid var(--bad-100)',
+              marginBottom: 18,
+            }}
+          >
+            {errorText}
+          </p>
+        </>
       ) : null}
 
-      {rfq.cancellationReason ? (
-        <p
-          style={{
-            background: 'var(--bad-50)',
-            color: 'var(--bad-700)',
-            padding: 10,
-            borderRadius: 'var(--r-sm)',
-            border: '1px solid var(--bad-100)',
-            marginBottom: 18,
-            fontSize: 13,
-          }}
-        >
-          <strong>Powód anulowania: </strong>
-          {rfq.cancellationReason}
-        </p>
+      {answered !== null ? (
+        // Keyed: a second answer on the same page (*Ask for a change*, then *Reject*) mounts it again,
+        // which is what moves the focus and forgets the new notice.
+        <Fragment key={answered}>
+          <FocusOnMount targetId="rfq-answer-notice" />
+          <ForgetFlash name="quote-answer" />
+          <p id="rfq-answer-notice" role="status" tabIndex={-1} className="b2b-auth__success mt-0 mb-[18px]">
+            {t(ANSWERED_KEY[answered])}
+          </p>
+        </Fragment>
+      ) : null}
+
+      {/* `specs/199-quote-request-parties/` (FR-007) — who the quote is for, before what it holds. */}
+      <RfqParties parties={rfq.parties} locale={locale} />
+
+      {/* `specs/225-quote-decline-reasons/` (FR-021, FR-024, FR-030) — why it closed, or that it is being changed. */}
+      <RfqClosureNotice rfq={rfq} locale={locale} />
+      {rfq.beingChanged === true ? (
+        <RfqBeingChangedNotice changeRequest={rfq.changeRequest ?? null} locale={locale} timeZone={timeZone} />
       ) : null}
 
       {rfq.headerNote ? (
         <p style={{ fontSize: 13, color: 'var(--ink-700)', marginBottom: 18 }}>
-          <strong>Uwagi: </strong>
+          <strong>{t('account.quoteRequest.notes')} </strong>
           {rfq.headerNote}
         </p>
       ) : null}
 
       {rfq.awaitingCustomerRevisionAcceptance && rfq.comparisonAgainstLastSeen ? (
-        <ComparisonBlock comparison={rfq.comparisonAgainstLastSeen} />
+        <ComparisonBlock comparison={rfq.comparisonAgainstLastSeen} locale={locale} currency={currency} />
       ) : null}
 
       <div
@@ -184,73 +284,126 @@ export default async function QuoteRequestDetailPage({
           marginBottom: 18,
         }}
       >
-        <table className="industria-orders" style={{ width: '100%' }}>
-          <thead>
-            <tr>
-              <th>Produkt</th>
-              <th>Ilość</th>
-              <th>Cena żądana</th>
-              <th>Cena uzgodniona</th>
-              <th>Razem</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rfq.items.map((it) => {
-              const lineTotal =
-                it.agreedUnitPrice !== null
-                  ? it.agreedUnitPrice * it.quantity
-                  : it.desiredUnitPrice !== null
-                    ? it.desiredUnitPrice * it.quantity
-                    : null;
-              return (
-                <tr key={it.id}>
-                  <td>
-                    <strong>{it.productName}</strong>
-                    {it.lineNote ? <div className="muted" style={{ fontSize: 11 }}>{it.lineNote}</div> : null}
-                  </td>
-                  <td>{it.quantity}</td>
-                  <td>{it.desiredUnitPrice !== null ? it.desiredUnitPrice.toFixed(2) : '—'}</td>
-                  <td>{it.agreedUnitPrice !== null ? it.agreedUnitPrice.toFixed(2) : '—'}</td>
-                  <td style={{ fontWeight: 600 }}>
-                    {lineTotal !== null ? formatMoney(lineTotal, it.lineCurrency) : '—'}
-                  </td>
+        <FoldingTable>
+          <TableScroll label={t('account.common.items')}>
+            <table className="industria-orders" style={{ width: '100%' }}>
+              <thead>
+                <tr>
+                  <th className={CELL}>{t('account.common.product')}</th>
+                  <th className={FOLDED_WHEN_NARROW}>{t('account.quoteRequest.col.quantity')}</th>
+                  <th className={FOLDED_WHEN_NARROW}>{amountLabel(t, 'account.quoteRequest.col.requestedPrice', 'net')}</th>
+                  <th className={FOLDED_WHEN_NARROW}>{amountLabel(t, 'account.quoteRequest.col.agreedPrice', 'net')}</th>
+                  <th className={CELL}>{amountLabel(t, 'account.common.total', 'net')}</th>
                 </tr>
-              );
-            })}
-          </tbody>
-          {total !== null ? (
-            <tfoot>
-              {taxRate > 0 ? (
-                <>
+              </thead>
+              <tbody>
+                {/*
+                  Feature 159 — the groups the representative arranged, each headed
+                  and summarised by this page's own totals rule; a quote with no
+                  group renders exactly these rows.
+                */}
+                <GroupedLineRows
+                  groups={rfq.itemGroups ?? []}
+                  lines={rfq.items}
+                  separators={rfq.separators ?? []}
+                  columnCount={5}
+                  locale={locale}
+                  currency={currency}
+                  moneyLocale={locale}
+                  taxRates={rfq}
+                  renderRow={(it) => {
+                    const lineTotal =
+                      it.agreedUnitPrice !== null
+                        ? Number(lineAmountHalfUp(it.agreedUnitPrice, it.quantity))
+                        : it.desiredUnitPrice !== null
+                          ? Number(lineAmountHalfUp(it.desiredUnitPrice, it.quantity))
+                          : null;
+                    return (
+                      <tr key={it.id}>
+                        <td className={`${CELL} [overflow-wrap:anywhere]`}>
+                          <strong>{it.productName}</strong>
+                          {it.variantLabel ? <small className="block">{it.variantLabel}</small> : null}
+                          {/* Issue #3339 — the three middle columns, while the table is too narrow for them. */}
+                          <small aria-hidden="true" className={SHOWN_WHEN_FOLDED}>
+                            {it.agreedUnitPrice !== null
+                              ? `${it.quantity} × ${format(t('commerce.checkout.lineAmountNet'), { amount: fmtUnit(it.agreedUnitPrice, it.lineCurrency) })}`
+                              : `${t('account.quoteRequest.col.quantity')}: ${it.quantity}`}
+                            {it.desiredUnitPrice !== null ? (
+                              <span className="block">
+                                {`${amountLabel(t, 'account.quoteRequest.col.requestedPrice', 'net')}: ${fmtUnit(it.desiredUnitPrice, it.lineCurrency)}`}
+                              </span>
+                            ) : null}
+                          </small>
+                          {it.needsVariant ? (
+                            <div style={{ fontSize: 12, fontWeight: 500 }}>{t('account.quoteRequest.line.needsVariant')}</div>
+                          ) : null}
+                          {it.lineNote ? <div className="muted" style={{ fontSize: 11 }}>{it.lineNote}</div> : null}
+                          {/* Spec 208 (FR-002) — the representative's description, after the customer's note. */}
+                          {it.lineDescription ? (
+                            <div className="line-description text-xs text-fg-soft whitespace-pre-line [overflow-wrap:anywhere]">
+                              <span className="text-muted">{t('account.quote.lineDescriptionLabel')}</span> {it.lineDescription}
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className={FOLDED_WHEN_NARROW}>{it.quantity}</td>
+                        <td className={FOLDED_WHEN_NARROW}>{it.desiredUnitPrice !== null ? fmtUnit(it.desiredUnitPrice, it.lineCurrency) : '—'}</td>
+                        <td className={FOLDED_WHEN_NARROW}>{it.agreedUnitPrice !== null ? fmtUnit(it.agreedUnitPrice, it.lineCurrency) : '—'}</td>
+                        <td className={CELL} style={{ fontWeight: 600 }}>
+                          {lineTotal !== null ? formatMoney(lineTotal, it.lineCurrency, locale) : '—'}
+                        </td>
+                      </tr>
+                    );
+                  }}
+                />
+              </tbody>
+              {total !== null ? (
+                <tfoot>
+                  {vatRows.length > 0 ? (
+                    <>
+                      <tr>
+                        <td colSpan={4} className={CELL} style={{ textAlign: 'right' }}>
+                          {t('account.quoteRequest.totals.net')}
+                        </td>
+                        <td className={CELL}>
+                          {fmt(total)}
+                        </td>
+                      </tr>
+                      {vatRows.map((row) => (
+                        <tr key={row.rate}>
+                          <td colSpan={4} className={CELL} style={{ textAlign: 'right' }}>
+                            {format(t('account.quoteRequest.totals.vat'), { rate: (row.rate * 100).toFixed(0) })}
+                          </td>
+                          <td className={CELL}>
+                            {fmt(row.vat)}
+                          </td>
+                        </tr>
+                      ))}
+                    </>
+                  ) : null}
                   <tr>
-                    <td colSpan={4} style={{ textAlign: 'right' }}>
-                      Suma netto
-                    </td>
-                    <td>
-                      {fmt(total)}
+                    <th colSpan={4} className={CELL} style={{ textAlign: 'right' }}>
+                      {t(grossTotal === null ? 'account.quoteRequest.totals.net' : 'account.quoteRequest.totals.gross')}
+                    </th>
+                    {/* A cell, not a heading: a heading is set in capitals, which wrote "219,85 ZŁ". */}
+                    <td className={CELL} style={{ fontWeight: 600 }}>
+                      {fmt(grossTotal ?? total)}
                     </td>
                   </tr>
-                  <tr>
-                    <td colSpan={4} style={{ textAlign: 'right' }}>
-                      VAT ({(taxRate * 100).toFixed(0)}%)
-                    </td>
-                    <td>
-                      {fmt(taxTotal ?? 0)}
-                    </td>
-                  </tr>
-                </>
+                </tfoot>
               ) : null}
-              <tr>
-                <th colSpan={4} style={{ textAlign: 'right' }}>
-                  {taxRate > 0 ? 'Suma brutto' : 'Suma'}
-                </th>
-                <th>
-                  {fmt(grossTotal ?? total)}
-                </th>
-              </tr>
-            </tfoot>
-          ) : null}
-        </table>
+            </table>
+          </TableScroll>
+        </FoldingTable>
+        {/* Issue #3309 — the order's own VAT once it is one; until then that of the payer the quote shows, else the buyer's. */}
+        {vatRows.length > 0 && rfq.status !== 'Completed' ? (
+          <p className="mt-2 text-[13px] text-muted">
+            {t(
+              rfq.parties?.payer && rfq.parties.payer.organizationId !== rfq.parties.branch.organizationId
+                ? 'account.quoteRequest.totals.vatOfPayer'
+                : 'account.quoteRequest.totals.vatMayChange',
+            )}
+          </p>
+        ) : null}
       </div>
 
       {/*
@@ -268,14 +421,26 @@ export default async function QuoteRequestDetailPage({
         gate={gate}
         locale={locale}
         acceptAction={acceptAction}
-        rejectAction={rejectAction}
+        rejectAction={rejectQuoteAction}
+        rejectFormAction={rejectQuoteFormAction}
+        requestChangeAction={requestQuoteChangeAction}
+        declineReasons={declineReasons}
+        loadDeclineReasons={loadDeclineReasonsAction}
+        beingChanged={rfq.beingChanged}
         convertAction={convertAction}
         resubmitAction={resubmitAction}
+        canConvert={abilities.editCart}
+        convertRefusal={convertRefusal}
+        awaitingSeller={rfq.awaitingSeller === true}
+        // Issue #2371 — outside-org still receives canResubmit when the role allows it; the
+        // actions row shows a disabled *Submit again* tied to the same note as *Place order*,
+        // instead of dropping the control with no explanation. The server stays the safety net.
+        canResubmit={abilities.requestQuote}
       />
 
       {rfq.events.length > 0 ? (
         <section style={{ marginTop: 32 }}>
-          <h2>Historia zmian</h2>
+          <h2>{t('account.quoteRequest.history')}</h2>
           <ul
             style={{
               listStyle: 'none',
@@ -284,16 +449,28 @@ export default async function QuoteRequestDetailPage({
               borderLeft: '2px solid var(--line)',
             }}
           >
-            {rfq.events.map((e) => (
+            {quoteRequestHistory(rfq.events).map((e) => (
               <li
                 key={e.id}
                 style={{ padding: '10px 0 10px 16px', borderBottom: '1px dashed var(--line)' }}
               >
                 <div style={{ fontSize: 12, color: 'var(--ink-500)' }}>
-                  {new Date(e.createdAt).toLocaleString('pl-PL')}
-                  {e.actorRoleLabel ? ` · ${e.actorRoleLabel}` : null}
+                  {formatDayAndTime(e.createdAt, locale, timeZone)}
+                  {e.actorRoleLabel ? ` · ${quoteRequestActorRoleLabel(t, e.actorRoleLabel)}` : null}
                 </div>
-                <div style={{ fontSize: 13, fontWeight: 500 }}>{describeEvent(e.eventType)}</div>
+                <div style={{ fontSize: 13, fontWeight: 500 }}>{quoteRequestEventLabel(t, e.eventType)}</div>
+                <HistoryDetail payload={e.payload} eventType={e.eventType} locale={locale} />
+                {/*
+                  `specs/219-quote-base-document/` (customer-api.md §2) — the quote this entry names,
+                  as a link, when this user may open it; `null` says nothing more (a link-less
+                  `superseded` entry still reads "Replaced by a newer quote").
+                */}
+                {e.relatedQuote ? (
+                  <div style={{ fontSize: 13 }}>
+                    {BASED_ON_ENTRIES.has(e.eventType) ? `${t('account.quoteRequest.event.createdBasedOn')} ` : null}
+                    <RelatedQuoteLink quote={e.relatedQuote} />
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -303,16 +480,68 @@ export default async function QuoteRequestDetailPage({
   );
 }
 
+/**
+ * The entries with which a quote's history starts on the customer's side (`created` for a quote
+ * that started shared, `shared` for an operator's); when one names a quote, it is the base quote.
+ */
+const BASED_ON_ENTRIES: ReadonlySet<string> = new Set(['created', 'shared']);
+
+const ANSWERED_KEY: Record<QuoteAnswerOutcome, MessageKey> = {
+  rejected: 'account.quoteRequest.answered.rejected',
+  'change-requested': 'account.quoteRequest.answered.changeRequested',
+};
+
+/**
+ * `specs/225-quote-decline-reasons/` (contracts/ui.md) — what a history entry adds: a change request's
+ * comment, and the reason a decline or cancel named. Read by shape: an older backend sends neither.
+ */
+function HistoryDetail({
+  payload,
+  eventType,
+  locale,
+}: {
+  payload: Record<string, unknown>;
+  eventType: string;
+  locale: string;
+}): ReactNode {
+  const t = tForLocale(locale);
+  const note = eventType === 'change-requested' && typeof payload['note'] === 'string' ? payload['note'] : null;
+  const reason = payload['declineReason'];
+  const reasonName =
+    reason !== null && typeof reason === 'object' && typeof (reason as { name?: unknown }).name === 'string'
+      ? (reason as { name: string }).name
+      : null;
+  if (note === null && reasonName === null) return null;
+  return (
+    <>
+      {reasonName !== null ? (
+        <div className="[overflow-wrap:anywhere]" style={{ fontSize: 13 }}>
+          {`${t('account.quoteRequest.closed.reason')} ${reasonName}`}
+        </div>
+      ) : null}
+      {note !== null ? (
+        <div className="whitespace-pre-line [overflow-wrap:anywhere]" style={{ fontSize: 13 }}>
+          {note}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function ComparisonBlock({
   comparison,
+  locale,
+  currency,
 }: {
   comparison: NonNullable<RfqDetail['comparisonAgainstLastSeen']>;
+  locale: string;
+  currency: string;
 }): ReactNode {
   if (comparison.diff.length === 0) return null;
   return (
     <div
+      className="bg-accent-soft text-accent"
       style={{
-        background: 'var(--brand-50)',
         border: '1px solid var(--brand-100)',
         borderRadius: 'var(--r-md)',
         padding: 16,
@@ -320,73 +549,15 @@ function ComparisonBlock({
       }}
     >
       <strong style={{ display: 'block', marginBottom: 8 }}>
-        Co zmieniło się od Twojej ostatniej wizyty:
+        {tForLocale(locale)('account.quoteRequest.changesSinceLastVisit')}
       </strong>
       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
         {comparison.diff.map((d, i) => (
-          <li key={i}>{describeDiff(d)}</li>
+          <li key={i}>{describeRfqDiff(d, locale, currency)}</li>
         ))}
       </ul>
     </div>
   );
-}
-
-function describeDiff(d: NonNullable<RfqDetail['comparisonAgainstLastSeen']>['diff'][number]): string {
-  switch (d.kind) {
-    case 'header_note':
-      return `Uwagi: „${d.before ?? '—'}” → „${d.after ?? '—'}”`;
-    case 'line_added':
-      return `Dodano: ${d.productName} × ${d.quantity}${d.agreedUnitPrice !== null ? ` po ${d.agreedUnitPrice.toFixed(2)}` : ''}`;
-    case 'line_removed':
-      return `Usunięto: ${d.productName}`;
-    case 'line_quantity':
-      return `${d.productName}: ilość ${d.before} → ${d.after}`;
-    case 'line_agreed_unit_price':
-      return `${d.productName}: cena ${d.before !== null ? d.before.toFixed(2) : '—'} → ${d.after !== null ? d.after.toFixed(2) : '—'}`;
-  }
-}
-
-function describeEvent(t: string): string {
-  const map: Record<string, string> = {
-    created: 'Utworzono zapytanie',
-    submitted: 'Zgłoszono do realizacji',
-    modified: 'Zmodyfikowano',
-    approved: 'Zaakceptowano',
-    canceled: 'Anulowano',
-    expired: 'Wygasło',
-    completed: 'Zrealizowane',
-    'customer-accepted-revision': 'Klient zaakceptował zmiany',
-    'customer-rejected-revision': 'Klient odrzucił zmiany',
-    're-submitted': 'Złożono ponownie',
-    'note-added': 'Dodano notatkę',
-  };
-  return map[t] ?? t;
-}
-
-function RfqStatusBadge({
-  status,
-  awaiting,
-}: {
-  status: RfqStatus;
-  awaiting: boolean;
-}): ReactNode {
-  if (awaiting) {
-    return (
-      <span className="industria-status industria-status--processing">
-        Oczekuje akceptacji
-      </span>
-    );
-  }
-  const map: Record<RfqStatus, { cls: string; label: string }> = {
-    Pending: { cls: 'industria-status--processing', label: 'Oczekuje' },
-    'Created from admin': { cls: 'industria-status--processing', label: 'Od opiekuna' },
-    Approved: { cls: 'industria-status--paid', label: 'Zatwierdzone' },
-    Completed: { cls: 'industria-status--delivered', label: 'Zrealizowane' },
-    Canceled: { cls: 'industria-status--draft', label: 'Anulowane' },
-    Expired: { cls: 'industria-status--draft', label: 'Wygasłe' },
-  };
-  const entry = map[status] ?? { cls: 'industria-status--draft', label: status };
-  return <span className={`industria-status ${entry.cls}`}>{entry.label}</span>;
 }
 
 async function acceptAction(formData: FormData): Promise<void> {
@@ -394,58 +565,46 @@ async function acceptAction(formData: FormData): Promise<void> {
   const rfqId = formData.get('rfqId') as string;
   const expectedRevisionNumber = Number(formData.get('expectedRevisionNumber'));
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   try {
     await acceptRevision(session, rfqId, expectedRevisionNumber);
   } catch (err) {
-    const msg = err instanceof StorefrontApiError ? err.message : 'Nie udało się zaakceptować zmian.';
-    redirect(`/quote-requests/${rfqId}?error=${encodeURIComponent(msg)}`);
+    return await localeRedirect(`/quote-requests/${rfqId}?error=${QUOTE_REQUEST_ERRORS.failureCode(err, 'ACCEPT_FAILED')}`);
   }
-  redirect(`/quote-requests/${rfqId}`);
-}
-
-async function rejectAction(formData: FormData): Promise<void> {
-  'use server';
-  const rfqId = formData.get('rfqId') as string;
-  const expectedRevisionNumber = Number(formData.get('expectedRevisionNumber'));
-  const reason = (formData.get('reason') as string | null) ?? undefined;
-  const session = await getSessionCookie();
-  if (!session) redirect('/login');
-  try {
-    await rejectRevision(session, rfqId, expectedRevisionNumber, reason || undefined);
-  } catch (err) {
-    const msg = err instanceof StorefrontApiError ? err.message : 'Nie udało się odrzucić zmian.';
-    redirect(`/quote-requests/${rfqId}?error=${encodeURIComponent(msg)}`);
-  }
-  redirect(`/quote-requests/${rfqId}`);
+  return await localeRedirect(`/quote-requests/${rfqId}`);
 }
 
 async function convertAction(formData: FormData): Promise<void> {
   'use server';
   const rfqId = formData.get('rfqId') as string;
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
-  try {
-    const { checkoutUrl } = await convertRfqToOrder(session, rfqId);
-    redirect(checkoutUrl);
-  } catch (err) {
-    if (err instanceof StorefrontApiError) {
-      redirect(`/quote-requests/${rfqId}?error=${encodeURIComponent(err.message)}`);
-    }
-    throw err;
-  }
+  if (!session) return await localeRedirect('/login');
+  // `specs/199-quote-request-parties/` T049 (FR-024) — an absolute checkout address is followed
+  // only when it is one of the buyer's storefronts' checkouts, rebuilt; see `convertQuoteToOrder`.
+  const { ctx } = await getServerContext();
+  return await convertQuoteToOrder(rfqId, {
+    convert: (id) => convertRfqToOrder(session, id),
+    storefrontAddresses: async () => {
+      const access = await getSalesChannelAccess({ ...ctx, viewerSession: session });
+      return access === null ? null : access.permittedChannels.map((channel) => channel.storefrontUrl);
+    },
+    ownAddresses: [process.env['NEXT_PUBLIC_SITE_URL']],
+    allowHttp: process.env['NODE_ENV'] !== 'production',
+    localeRedirect,
+    redirect: (url) => redirect(url),
+  });
 }
 
 async function resubmitAction(formData: FormData): Promise<void> {
   'use server';
   const rfqId = formData.get('rfqId') as string;
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
+  let createdId: string;
   try {
-    const created = await resubmitRfq(session, rfqId);
-    redirect(`/quote-requests/${created.id}`);
+    createdId = (await resubmitRfq(session, rfqId)).id;
   } catch (err) {
-    const msg = err instanceof StorefrontApiError ? err.message : 'Nie udało się złożyć ponownie.';
-    redirect(`/quote-requests/${rfqId}?error=${encodeURIComponent(msg)}`);
+    return await localeRedirect(`/quote-requests/${rfqId}?error=${QUOTE_REQUEST_ERRORS.failureCode(err, 'RESUBMIT_FAILED')}`);
   }
+  return await localeRedirect(`/quote-requests/${createdId}`);
 }

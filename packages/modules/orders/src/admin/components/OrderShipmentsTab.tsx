@@ -4,7 +4,7 @@ import type { ShipmentStatus } from '@endora-commerce/contracts';
 import { ApiError, apiClient, formatDateTime, useSurfaceVisibility } from '@endora-commerce/admin-kit/lib';
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Section } from '@endora-commerce/admin-kit/ui';
 import type { BadgeProps } from '@endora-commerce/admin-kit/ui';
-import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import { AdminZone, selectZoneContributions, useAdminContributions } from '@endora-commerce/admin-kit/zones';
 
 interface ShipmentRow {
@@ -89,7 +89,9 @@ export function OrderShipmentsTab(props: {
   orderId: string;
   deliveryMethodCode: string;
 }): ReactNode {
+  const { language } = useTranslationContext();
   const t = useTranslation('core');
+  const tOrders = useTranslation('orders');
   const [rows, setRows] = useState<ShipmentRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -234,7 +236,7 @@ export function OrderShipmentsTab(props: {
                       </Badge>
                     </TableCell>
                     <TableCell className="font-mono text-xs">{s.externalReference ?? '—'}</TableCell>
-                    <TableCell>{formatDateTime(s.createdAt)}</TableCell>
+                    <TableCell>{formatDateTime(s.createdAt, language)}</TableCell>
                     <TableCell className="text-destructive">{s.failureReason ?? ''}</TableCell>
                     {showRowActions ? (
                       <TableCell>
@@ -254,6 +256,11 @@ export function OrderShipmentsTab(props: {
                 ))}
               </TableBody>
             </Table>
+          ) : null}
+          {/* Issue #3838 — a completed order beside a shipment still "pending" reads as a
+              fault; the two are different facts, and this is where they are seen together. */}
+          {latest?.status === 'pending' ? (
+            <p className="mt-3 max-w-prose text-sm text-muted-foreground">{tOrders('detail.shipments.statusHelp')}</p>
           ) : null}
           <div className="mt-4 flex flex-wrap gap-2">
             {canGenerate ? (
