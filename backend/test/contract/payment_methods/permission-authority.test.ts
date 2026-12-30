@@ -73,7 +73,7 @@ describe('payment_methods permission authority', () => {
   ): Promise<string> {
     const em = h.em();
     const role = em.create(AdminRole, { code, name, permissions: [...permissions] });
-    await em.persistAndFlush(role);
+    await em.persist(role).flush();
     return role.id;
   }
 
@@ -146,7 +146,7 @@ describe('payment_methods permission authority', () => {
       statusOnSuccess: 'paid',
       statusOnFailure: 'cancelled',
     });
-    await em.persistAndFlush(method);
+    await em.persist(method).flush();
     return { id: method.id, code: method.code };
   }
 
@@ -160,6 +160,7 @@ describe('payment_methods permission authority', () => {
     kind: 'bank_transfer',
     adapter: 'bank_transfer',
     additionalPrice: 9.5,
+    currency: 'PLN',
     statusOnPending: 'new',
     statusOnSuccess: 'paid',
     statusOnFailure: 'cancelled',
@@ -411,6 +412,22 @@ describe('payment_methods permission authority', () => {
       expect(cleared.statusCode).toBe(200);
       expect((cleared.json() as { data: { salesChannelIds: string[] } }).data.salesChannelIds).toEqual([]);
     });
+  });
+
+  it.each([METHODS_VIEWER, METHODS_EDITOR])('serves active currency choices with payment-method permissions alone (%j)', async (actor) => {
+    expectForbidden(await h.app.inject({
+      method: 'GET', url: '/api/v1/admin/currencies', ...actor,
+    }));
+    const served = await h.app.inject({
+      method: 'GET', url: '/api/v1/admin/payment-methods/currencies', ...actor,
+    });
+    expect(served.statusCode, served.body).toBe(200);
+    expect(served.json().data).toContainEqual({ code: 'PLN' });
+    expect(served.json().data.every((option: Record<string, unknown>) =>
+      Object.keys(option).length === 1 && typeof option.code === 'string')).toBe(true);
+    expectForbidden(await h.app.inject({
+      method: 'GET', url: '/api/v1/admin/payment-methods/currencies', ...CATALOG_EDITOR,
+    }));
   });
 
 });

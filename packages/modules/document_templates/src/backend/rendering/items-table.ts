@@ -1,16 +1,24 @@
 import {
   DOCUMENT_POSITION_FIELD,
   ITEMS_TABLE_LIMITS,
+  documentCellLink,
   documentFieldPathRe,
+  documentSectionTexts,
   documentValueHasValue,
   evaluateDocumentCondition,
   formatDocumentValue,
+  isValidSectionPartition,
+  itemsTableGroupingMode,
+  placeDocumentDividers,
   resolveDocumentAlign,
   sumDocumentValues,
   type DocumentAlign,
   type DocumentFieldDefinition,
   type DocumentItem,
+  type DocumentItemDivider,
+  type DocumentItemSection,
   type DocumentRenderContext,
+  type DocumentSectionTexts,
   type DocumentValue,
   type DocumentValueFormat,
 } from '@endora-commerce/contracts';
@@ -38,7 +46,17 @@ import { bool, color, num, str, type Props } from './props.js';
  * A line and its detail row are not kept together across a page break: pdfmake
  * keeps one row unbroken, not two, and the `pageBreakBefore` hook that could do
  * it re-lays the whole document per node. That is a SHOULD of the contract and
- * is verified by eye in the quickstart, not promised here.
+ * is verified by eye in the quickstart, not promised here. A section's heading
+ * row (feature 159) is in the same position — it can close a page with the
+ * section's first line opening the next — and stays a documented limitation for
+ * the same reason (`specs/159-quote-request-item-groups/research.md` N-28).
+ *
+ * **Sections** (feature 159, `specs/159-quote-request-item-groups/contracts/document-sections.md`
+ * §3): with the grouping setting on *Document's groups* — which is what `null`
+ * and an absent setting mean — and a document holding at least one group, each
+ * section prints a heading row, its rows and the table's own totals rows over
+ * the section's totals. A document without a group, a partition the table
+ * cannot use, *No grouping* and grouping *by field* print exactly as 153 did.
  */
 
 export interface ItemsTableInput {
@@ -47,6 +65,20 @@ export interface ItemsTableInput {
   /** The collection's items, already numbered (`numberItems`). */
   readonly items: readonly DocumentItem[];
   readonly summary: Readonly<Record<string, DocumentValue>>;
+  /** Feature 159 — the collection's sections, when the document type declares them. */
+  readonly sections?: readonly DocumentItemSection[];
+  /**
+   * `specs/208-quote-line-editing/` — the collection's divider rows, when the
+   * document type declares them: printed by sections and flat, never when the
+   * table groups by a field, and never interpolated (S9).
+   */
+  readonly dividers?: readonly DocumentItemDivider[];
+  /**
+   * Issue #2582 — the *Other items* heading and the item count in the
+   * document's language, read from this module's bundle before the table is
+   * drawn (`documentSectionTextsIn`). Absent: the built-in English/Polish table.
+   */
+  readonly sectionTexts?: DocumentSectionTexts;
   readonly language: string;
   readonly context: DocumentRenderContext;
   readonly interpolate: (text: string) => string;
@@ -60,10 +92,20 @@ interface Column {
   readonly format: DocumentValueFormat;
   readonly emptyText: string;
   readonly visibleWhen: unknown;
+  /** Issue #1904 — the raw option; `documentCellLink` reads it. */
+  readonly link: unknown;
+  /** Issue #3418 — the entries printed below the value, in the same cell. */
+  readonly under: readonly Record<string, unknown>[];
 }
 
+/** A linked cell's colour — the comparison share link's (`comparisons.ComparisonShareLink`). */
+const LINK_COLOR = '#1d4ed8';
+
+/** Small print: the detail row and the entries under a column's value. */
+const SMALL_PRINT_COLOR = '#475569';
+
 interface Cell {
-  text: string;
+  text: string | readonly Record<string, unknown>[];
   [key: string]: unknown;
 }
 
@@ -122,6 +164,14 @@ function widthOf(raw: unknown): Column['width'] {
   return Number.isFinite(value) ? Math.min(400, Math.max(10, value)) : 'auto';
 }
 
+function readEntries(raw: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, ITEMS_TABLE_LIMITS.maxDetailEntries)
+    .map(record)
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+}
+
 function readColumns(raw: unknown): Column[] {
   if (!Array.isArray(raw)) return [];
   const out: Column[] = [];
@@ -137,6 +187,8 @@ function readColumns(raw: unknown): Column[] {
       format: formatOf(c['format']),
       emptyText: typeof c['emptyText'] === 'string' ? c['emptyText'] : '',
       visibleWhen: c['visibleWhen'],
+      link: c['link'],
+      under: readEntries(c['under']),
     });
   }
   return out;
@@ -198,15 +250,53 @@ export function renderItemsTable(input: ItemsTableInput): Record<string, unknown
   if (columns.length === 0 || items.length === 0) {
     stack.push(emptyNode);
   } else {
+    const sections = printedSections(props['grouping'], input.sections, items.length);
     stack.push(
-      buildTable({ columns, items, byPath, props, language, interpolate, context, fontSize, headerBackground, borderColor, stripedRows, stripeColor }),
+      buildTable({
+        columns,
+        items,
+        byPath,
+        props,
+        language,
+        interpolate,
+        context,
+        fontSize,
+        headerBackground,
+        borderColor,
+        stripedRows,
+        stripeColor,
+        dividers: input.dividers ?? [],
+        ...(sections ? { sections, summaryByPath } : {}),
+        ...(input.sectionTexts ? { sectionTexts: input.sectionTexts } : {}),
+      }),
     );
   }
 
-  const totals = buildTotals(props['totals'], input.summary, summaryByPath, language, interpolate, borderColor);
+  const totals = buildTotals(props['totals'], input.summary, summaryByPath, language, input.context.timeZone, interpolate, borderColor);
   if (totals) stack.push(totals);
 
   return { stack, margin: [0, 0, 0, marginBottom] };
+}
+
+/**
+ * The sections this table prints, or `null` to print as 153 did: the setting
+ * is *Document's groups*, the type declared sections, at least one is a group,
+ * and the partition covers the lines (contract §1, §3).
+ */
+function printedSections(
+  grouping: unknown,
+  sections: readonly DocumentItemSection[] | undefined,
+  itemCount: number,
+): { readonly list: readonly DocumentItemSection[]; readonly otherItemsLabel: string; readonly showItemCount: boolean } | null {
+  if (itemsTableGroupingMode(grouping) !== 'sections') return null;
+  if (!sections || !sections.some((section) => section.kind === 'group')) return null;
+  if (!isValidSectionPartition(sections, itemCount)) return null;
+  const options = record(grouping) ?? {};
+  return {
+    list: sections,
+    otherItemsLabel: str(options, 'otherItemsLabel', ''),
+    showItemCount: bool(options, 'showItemCount', true),
+  };
 }
 
 interface TableInput {
@@ -222,6 +312,10 @@ interface TableInput {
   readonly borderColor: string;
   readonly stripedRows: boolean;
   readonly stripeColor: string | undefined;
+  readonly sections?: NonNullable<ReturnType<typeof printedSections>>;
+  readonly summaryByPath?: ReadonlyMap<string, DocumentFieldDefinition>;
+  readonly dividers: readonly DocumentItemDivider[];
+  readonly sectionTexts?: DocumentSectionTexts;
 }
 
 function buildTable(t: TableInput): Record<string, unknown> {
@@ -235,7 +329,7 @@ function buildTable(t: TableInput): Record<string, unknown> {
     if (!field) return column.emptyText;
     const value = item.values[column.field];
     if (!documentValueHasValue(value)) return column.emptyText;
-    return formatDocumentValue(value, { ...(field.defaultFormat ?? {}), ...column.format }, t.language);
+    return formatDocumentValue(value, { ...(field.defaultFormat ?? {}), ...column.format }, t.language, t.context.timeZone);
   };
 
   const header: Cell[] = t.columns.map((column) => {
@@ -250,29 +344,31 @@ function buildTable(t: TableInput): Record<string, unknown> {
 
   const detail = record(t.props['detailRow']);
   const detailEnabled = detail ? bool(detail, 'enabled', false) : false;
-  const detailEntries = detailEnabled && Array.isArray(detail?.['entries'])
-    ? (detail!['entries'] as unknown[]).slice(0, ITEMS_TABLE_LIMITS.maxDetailEntries).map(record).filter((e): e is Record<string, unknown> => e !== null)
-    : [];
+  const detailEntries = detailEnabled ? readEntries(detail?.['entries']) : [];
   const detailSeparator = detail ? str(detail, 'separator', ' · ') : ' · ';
   const detailItalics = detail ? bool(detail, 'italics', true) : true;
   const detailFontSize = detail ? num(detail, 'fontSize', 8, 6, 14) : 8;
 
-  const detailRow = (item: DocumentItem): Cell[] | null => {
+  const entriesText = (entries: readonly Record<string, unknown>[], separator: string, item: DocumentItem): string => {
     const parts: string[] = [];
-    for (const entry of detailEntries) {
+    for (const entry of entries) {
       const path = fieldOf(entry['field']);
       const field = path ? t.byPath.get(path) : undefined;
       if (!field) continue;
       const value = item.values[path];
       if (!documentValueHasValue(value)) continue;
       if (!entryVisible(entry['visibleWhen'], () => evaluateDocumentCondition(entry['visibleWhen'], { item }, path))) continue;
-      const formatted = formatDocumentValue(value, field.defaultFormat ?? {}, t.language);
+      const formatted = formatDocumentValue(value, field.defaultFormat ?? {}, t.language, t.context.timeZone);
       const label = typeof entry['label'] === 'string' ? t.interpolate(entry['label']) : '';
       parts.push(label.trim() !== '' ? `${label}: ${formatted}` : formatted);
     }
-    if (parts.length === 0) return null;
+    return parts.join(separator);
+  };
+  const detailRow = (item: DocumentItem): Cell[] | null => {
+    const text = entriesText(detailEntries, detailSeparator, item);
+    if (text === '') return null;
     return [
-      { text: parts.join(detailSeparator), colSpan: n, italics: detailItalics, fontSize: detailFontSize, color: '#475569' },
+      { text, colSpan: n, italics: detailItalics, fontSize: detailFontSize, color: SMALL_PRINT_COLOR },
       ...spanned(n - 1),
     ];
   };
@@ -282,28 +378,75 @@ function buildTable(t: TableInput): Record<string, unknown> {
     const fill = t.stripedRows && stripe % 2 === 1 && t.stripeColor ? { fillColor: t.stripeColor } : {};
     stripe += 1;
     const rows: Cell[][] = [
-      t.columns.map((column) => ({
-        text: cellText(column, item),
-        alignment: alignOf(column, item.values[column.field]),
-        ...fill,
-      })),
+      t.columns.map((column) => {
+        const cell: Cell = { text: cellText(column, item), alignment: alignOf(column, item.values[column.field]), ...fill };
+        // Issue #1904 — only a cell that prints its value links; the empty text never does.
+        const url = documentValueHasValue(item.values[column.field])
+          ? documentCellLink(column.link, t.byPath.get(column.field), item)
+          : null;
+        const linked = url ? { link: url, color: LINK_COLOR } : {};
+        // Issue #3418 — in the cell and not in a row of its own, so a page break cannot part them.
+        const under = entriesText(column.under, ' · ', item);
+        if (under === '') return { ...cell, ...linked };
+        const small = { text: `\n${under}`, fontSize: Math.max(6, t.fontSize - 1), color: SMALL_PRINT_COLOR };
+        return { ...cell, text: [{ text: cell.text, ...linked }, small] };
+      }),
     ];
     const extra = detailRow(item);
     if (extra) rows.push(extra);
     return rows;
   };
 
+  // Spec 208 — a divider is a heading, not an item: no number, no stripe, no
+  // value, no total. The label is the host's text as written — never passed
+  // through `interpolate`, so `{{…}}` in it prints as typed (S9).
+  const dividerRow = (divider: DocumentItemDivider): Cell[] => [
+    { text: divider.label, colSpan: n, bold: true },
+    ...spanned(n - 1),
+  ];
+  const run = (indexes: readonly number[], section?: DocumentItemSection) => {
+    const placed = placeDocumentDividers(t.dividers, { itemCount: t.items.length, ...(section ? { section } : {}) });
+    for (const index of indexes) {
+      for (const divider of placed.before.get(index) ?? []) body.push(dividerRow(divider));
+      body.push(...itemRows(t.items[index]!));
+    }
+    for (const divider of placed.end) body.push(dividerRow(divider));
+  };
+
   const body: Cell[][] = [header];
   const grouping = record(t.props['grouping']);
-  const groupField = grouping ? fieldOf(grouping['field']) : '';
-  if (grouping && groupField) {
+  const groupField = grouping && itemsTableGroupingMode(grouping) === 'field' ? fieldOf(grouping['field']) : '';
+  if (t.sections) {
+    const texts = t.sectionTexts ?? documentSectionTexts(t.language);
+    const otherItems = t.interpolate(t.sections.otherItemsLabel);
+    for (const section of t.sections.list) {
+      const name = section.kind === 'group' ? (section.label ?? '') : otherItems.trim() !== '' ? otherItems : texts.otherItems;
+      body.push([
+        {
+          text: t.sections.showItemCount ? `${name} · ${texts.itemCount(section.itemIndexes.length)}` : name,
+          colSpan: n,
+          bold: true,
+          ...(t.headerBackground ? { fillColor: t.headerBackground } : {}),
+        },
+        ...spanned(n - 1),
+      ]);
+      run(section.itemIndexes, section);
+      for (const row of totalsRows(t.props['totals'], section.summary, t.summaryByPath ?? new Map(), t.language, t.context.timeZone, t.interpolate)) {
+        body.push(
+          n >= 2
+            ? [{ text: row.label, colSpan: n - 1, alignment: 'right' }, ...spanned(n - 2), { text: row.value, alignment: 'right' }]
+            : [{ text: [row.label, row.value].filter((part) => part !== '').join(' '), alignment: 'right' }],
+        );
+      }
+    }
+  } else if (grouping && groupField) {
     const emptyLabel = str(grouping, 'emptyLabel', '');
     const subtotalField = fieldOf(grouping['subtotalField']);
     const subtotalLabel = t.interpolate(str(grouping, 'subtotalLabel', ''));
     const groups = new Map<string, DocumentItem[]>();
     for (const item of t.items) {
       const value = item.values[groupField];
-      const key = documentValueHasValue(value) ? formatDocumentValue(value, {}, t.language) : emptyLabel;
+      const key = documentValueHasValue(value) ? formatDocumentValue(value, {}, t.language, t.context.timeZone) : emptyLabel;
       const bucket = groups.get(key);
       if (bucket) bucket.push(item);
       else groups.set(key, [item]);
@@ -336,7 +479,7 @@ function buildTable(t: TableInput): Record<string, unknown> {
       }
     }
   } else {
-    for (const item of t.items) body.push(...itemRows(item));
+    run(t.items.map((_, index) => index));
   }
 
   return {
@@ -356,16 +499,20 @@ function buildTable(t: TableInput): Record<string, unknown> {
   };
 }
 
-function buildTotals(
+/**
+ * The totals rows whose rule holds over `summary` — the document's totals, or
+ * one section's (feature 159): same labels, same rules, same formatting.
+ */
+function totalsRows(
   raw: unknown,
   summary: Readonly<Record<string, DocumentValue>>,
   byPath: ReadonlyMap<string, DocumentFieldDefinition>,
   language: string,
+  timeZone: string,
   interpolate: (text: string) => string,
-  borderColor: string,
-): Record<string, unknown> | null {
-  if (!Array.isArray(raw)) return null;
-  const rows: Cell[][] = [];
+): { label: string; value: string; emphasis: boolean }[] {
+  if (!Array.isArray(raw)) return [];
+  const rows: { label: string; value: string; emphasis: boolean }[] = [];
   for (const candidate of raw.slice(0, ITEMS_TABLE_LIMITS.maxTotals)) {
     const entry = record(candidate);
     if (!entry) continue;
@@ -377,14 +524,28 @@ function buildTotals(
       continue;
     }
     const label = typeof entry['label'] === 'string' && entry['label'].trim() !== '' ? interpolate(entry['label']) : (field?.label ?? '');
-    const emphasis = bool(entry, 'emphasis', false);
+    rows.push({ label, value: formatDocumentValue(value, field?.defaultFormat ?? {}, language, timeZone), emphasis: bool(entry, 'emphasis', false) });
+  }
+  return rows;
+}
+
+function buildTotals(
+  raw: unknown,
+  summary: Readonly<Record<string, DocumentValue>>,
+  byPath: ReadonlyMap<string, DocumentFieldDefinition>,
+  language: string,
+  timeZone: string,
+  interpolate: (text: string) => string,
+  borderColor: string,
+): Record<string, unknown> | null {
+  const rows: Cell[][] = totalsRows(raw, summary, byPath, language, timeZone, interpolate).map(({ label, value, emphasis }) => {
     const cell = (text: string, alignment: DocumentAlign): Cell => ({
       text,
       alignment,
       ...(emphasis ? { bold: true, border: [false, true, false, false] } : { border: [false, false, false, false] }),
     });
-    rows.push([cell(label, 'right'), cell(formatDocumentValue(value, field?.defaultFormat ?? {}, language), 'right')]);
-  }
+    return [cell(label, 'right'), cell(value, 'right')];
+  });
   if (rows.length === 0) return null;
   return {
     unbreakable: true,

@@ -8,15 +8,16 @@ import {
   type OrganizationDetailsPort,
   comparisonAddProductInputSchema,
   comparisonSetDisplayModeInputSchema,
+  requestScopeLanguage,
+  storefrontPagePathFor,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import { productAudienceOf } from '@endora-commerce/platform/http';
 import {
   getResolvedChannel,
   rethrowIfModuleDisabled,
-  SettingNotRegistered,
-  SettingOutOfScopeForChannel,
   type SettingsReadPort,
+  storefrontAddressFor,
 } from '@endora-commerce/platform/kernel';
 import { buildComparisonDocumentData } from './document/comparison-document-data.js';
 import { COMPARISON_DOCUMENT_TYPE } from './document/comparison-document-type.js';
@@ -37,6 +38,7 @@ import {
 import type { ShareTokenGenerator } from './services/share-token-generator.js';
 import type { Comparison } from './entities/comparison.entity.js';
 import { customerActor } from './request-actor.js';
+import { buyerViewerOf, languageTagOf } from './buyer-viewer.js';
 
 /**
  * Public HTTP surface — feature 007 / US1 (T027).
@@ -85,37 +87,23 @@ const pdfQuerySchema = z.object({
 });
 
 /**
- * The PDF's language: the first `Accept-Language` tag the channel offers
- * (exactly, or by its primary subtag), else the channel's default language,
- * else `en-US` (FR-032, owner Q7).
+ * The PDF's language (FR-032, owner Q7): the channel content language the whole
+ * `Accept-Language` header asks for, through `requestScopeLanguage` — the tags in
+ * descending `q`, each matched against the channel's languages (exactly, then by base
+ * language), the first one the channel offers winning, else the channel's default.
+ *
+ * Issue #1011 — a content language, not a message-bundle one
+ * (`request.responseLanguage()`): it picks the template's language, the channel's name and
+ * the share page's language prefix, all of which exist per channel language, and it has to
+ * agree with the language the comparison view's product names were read in
+ * (`buyerViewerOf`). It used to strip `;q` without sorting by it, so `en;q=0.2, pl;q=0.9`
+ * exported an English PDF.
  */
 export function pickExportLanguage(
-  acceptLanguage: string | undefined,
-  channel: { defaultLanguage?: string | null; languages?: readonly string[] },
+  acceptLanguage: string | readonly string[] | undefined,
+  channel: { id: string; defaultLanguage: string; languages?: readonly string[] },
 ): string {
-  const offered = [...new Set([...(channel.languages ?? []), ...(channel.defaultLanguage ? [channel.defaultLanguage] : [])])];
-  const tags = (acceptLanguage ?? '')
-    .split(',')
-    .map((part) => part.split(';')[0]?.trim() ?? '')
-    .filter((tag) => tag !== '' && tag !== '*');
-  for (const tag of tags) {
-    const exact = offered.find((code) => code.toLowerCase() === tag.toLowerCase());
-    if (exact) return exact;
-    const primary = tag.split('-')[0]?.toLowerCase();
-    const sameBase = offered.find((code) => code.split('-')[0]?.toLowerCase() === primary);
-    if (sameBase) return sameBase;
-  }
-  return channel.defaultLanguage || 'en-US';
-}
-
-async function storefrontUrlOf(settings: SettingsReadPort, channelId: string): Promise<string | null> {
-  try {
-    return await settings.get('sales_channels.storefront_url', channelId, z.string());
-  } catch (error) {
-    // The two conditions that mean "not configured here", and no others.
-    if (error instanceof SettingNotRegistered || error instanceof SettingOutOfScopeForChannel) return null;
-    throw error;
-  }
+  return requestScopeLanguage(channel, acceptLanguage);
 }
 
 export async function registerComparisonsPublicRoutes(
@@ -145,7 +133,9 @@ export async function registerComparisonsPublicRoutes(
       data: await comparisonService.buildOwnerView(
         comparison,
         channel.id,
-        { kind: 'buyer', audience: productAudienceOf(request) },
+        await buyerViewerOf(request),
+        // Owner decision CMP-1 = A — `/me` is the owner's own comparison.
+        'owner',
       ),
     };
   });
@@ -165,6 +155,7 @@ export async function registerComparisonsPublicRoutes(
         channel.id,
         body.productId,
         productAudienceOf(request),
+        languageTagOf(request),
       );
     } catch (err) {
       throw translate(err);
@@ -174,7 +165,9 @@ export async function registerComparisonsPublicRoutes(
       data: await comparisonService.buildOwnerView(
         comparison,
         channel.id,
-        { kind: 'buyer', audience: productAudienceOf(request) },
+        await buyerViewerOf(request),
+        // Owner decision CMP-1 = A — `/me` is the owner's own comparison.
+        'owner',
       ),
     };
   });
@@ -203,7 +196,9 @@ export async function registerComparisonsPublicRoutes(
         data: await comparisonService.buildOwnerView(
           comparison,
           channel.id,
-          { kind: 'buyer', audience: productAudienceOf(request) },
+          await buyerViewerOf(request),
+          // Owner decision CMP-1 = A — `/me` is the owner's own comparison.
+          'owner',
         ),
       };
     },
@@ -229,7 +224,9 @@ export async function registerComparisonsPublicRoutes(
       data: await comparisonService.buildOwnerView(
         comparison,
         channel.id,
-        { kind: 'buyer', audience: productAudienceOf(request) },
+        await buyerViewerOf(request),
+        // Owner decision CMP-1 = A — `/me` is the owner's own comparison.
+        'owner',
       ),
     };
   });
@@ -245,10 +242,14 @@ export async function registerComparisonsPublicRoutes(
       const comparison = await comparisonService.getForOwner(owner);
       if (!comparison) throw notFoundComparison();
       const channel = getResolvedChannel(request);
+      const placeholderIndices: number[] = [];
       const view = await comparisonService.buildOwnerView(
         comparison,
         channel.id,
-        { kind: 'buyer', audience: productAudienceOf(request) },
+        await buyerViewerOf(request),
+        // Owner decision CMP-1 = A — `/me` is the owner's own comparison.
+        'owner',
+        (index) => placeholderIndices.push(index),
       );
       if (view.products.length === 0) {
         throw new HttpError(
@@ -259,11 +260,12 @@ export async function registerComparisonsPublicRoutes(
       }
       const { hideEmptyRows } = pdfQuerySchema.parse(request.query ?? {});
       const templates = deps.documentTemplates;
+      // The export's language, for both layouts (issue #2605: the fixed one too).
+      const language = pickExportLanguage(request.headers['accept-language'], channel);
       let bytes: Buffer | Uint8Array;
       if (templates && deps.documentContext && templates.isPresent()) {
         // The template path (FR-030). Presence is asked before the port is
         // resolved, and the only `catch` re-throws a switched-off module first.
-        const language = pickExportLanguage(request.headers['accept-language'], channel);
         const context = deps.documentContext;
         const customer = customerActor(request);
         const account = customer ? await context.customerAccounts.findById(customer.customerAccountId) : null;
@@ -273,7 +275,12 @@ export async function registerComparisonsPublicRoutes(
           channelName: channel.name[language] ?? channel.name['en-US'] ?? Object.values(channel.name)[0] ?? channel.code,
           customerName: account ? `${account.firstName} ${account.lastName}`.trim() || account.email : null,
           organizationName: organization?.name ?? null,
-          storefrontUrl: await storefrontUrlOf(context.settings, channel.id),
+          storefrontUrl: await storefrontAddressFor(
+            (id) => context.settings.get('sales_channels.storefront_url', id, z.string()),
+            channel.id,
+          ),
+          // Feature 167 — the share page in the document's language.
+          pagePath: (path) => storefrontPagePathFor({ path, channel, requestedLanguage: language }),
           hideEmptyRows: hideEmptyRows === 'true',
           now: new Date(),
         });
@@ -293,7 +300,7 @@ export async function registerComparisonsPublicRoutes(
         }
       } else {
         try {
-          bytes = await pdfRenderer.render(view);
+          bytes = await pdfRenderer.render(view, { language, channelId: channel.id, placeholderIndices });
         } catch {
           throw new HttpError(
             503,
@@ -301,6 +308,7 @@ export async function registerComparisonsPublicRoutes(
             'PDF generation failed.',
           );
         }
+        reply.header('content-language', language);
       }
       const shortToken = comparison.shareToken.slice(0, 8);
       reply.header('content-type', 'application/pdf');

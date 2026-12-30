@@ -46,11 +46,12 @@ _Brak._
 
 | Kod | Nazwa | Typ |
 | --- | --- | --- |
+| `shipments.created_email_recipients` | Shipment e-mail recipients | `string_list` |
 | `shipments.enabled` | Shipments enabled | `boolean` |
 
 ## Tłumaczenia
 
-Ten moduł nie deklaruje pakietów tłumaczeń.
+Pakiety tłumaczeń w katalogu `i18n` modułu, po jednym pliku na każdy obsługiwany język.
 
 ## Polecenia operatora
 
