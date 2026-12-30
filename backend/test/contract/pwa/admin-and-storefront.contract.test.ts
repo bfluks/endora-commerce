@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { randomUUID, randomBytes } from 'node:crypto';
 import {
+  PwaAdminConfigSchema,
   PwaPublicConfigSchema,
   PWA_SETTING_CODES,
+  type PwaAdminConfig,
   type PushProvider,
   type PushSendResult,
 } from '@endora-commerce/contracts';
@@ -17,10 +19,13 @@ import {
   TEST_CUSTOMER_RFQ_ID,
   TEST_ORGANIZATION_ID,
 } from '../../helpers/test-actors.js';
+import { PushSubscription } from '../../helpers/package-entities.js';
 import { seedShippedOrder, RFQ_SHIPPED_ORDER_ID } from '../../helpers/seed-commerce.js';
 import { seedOtherTestOrganization } from '../../helpers/seed-organizations.js';
 import { withModuleOff } from '../../helpers/off-state.js';
 import { makePushDeliveryProcessor } from '../../../../packages/modules/pwa/src/backend/workers/push-delivery-worker.js';
+import { PWA_AUDIT_KEYS } from '../../../../packages/modules/pwa/src/backend/services/push-audit-state.js';
+import { expectNoAuditValues } from '@endora-commerce/test-kit/audit';
 
 /**
  * Settings writes invalidate the cache via a fire-and-forget EventBus handler
@@ -52,6 +57,10 @@ describe('PWA module — admin + storefront', () => {
     process.env['SETTINGS_SECRET_ENCRYPTION_KEY'] =
       originalSecretKey ?? randomBytes(32).toString('base64');
     h = await setupBackendServer();
+    // Feature 154 — the other-organisation buyer shops only if its Organization
+    // exists and is assigned the store; seeded before any request so no empty
+    // permitted-channel set is cached for it.
+    await seedOtherTestOrganization(h.em());
   });
   afterAll(async () => {
     await teardownBackendServer(h);
@@ -162,6 +171,80 @@ describe('PWA module — admin + storefront', () => {
   });
 
   // ---- specs/149-pwa-order-status-push/ T017 — status push category switches ----
+  // Issue #3849 — *Global* used to be read through the system default channel.
+  describe('the global scope and the default channel', () => {
+    const configOf = async (query = ''): Promise<PwaAdminConfig> => {
+      const r = await h.app.inject({ method: 'GET', url: `/api/v1/admin/pwa/config${query}`, cookies: adminCookie });
+      expect(r.statusCode).toBe(200);
+      return PwaAdminConfigSchema.parse(r.json());
+    };
+    const save = async (payload: Record<string, unknown>): Promise<void> => {
+      const r = await h.app.inject({ method: 'PUT', url: '/api/v1/admin/pwa/config', cookies: adminCookie, payload });
+      expect(r.statusCode).toBe(200);
+      await settleEvents();
+    };
+    const defaultChannelId = async (): Promise<string> =>
+      (await h.salesChannels.resolver.getSystemDefault()).id;
+
+    it('answers and stores the global values, and leaves the channel its own', async () => {
+      const channelId = await defaultChannelId();
+      await save({ appName: 'Global name', shortName: 'Global' });
+      expect((await configOf()).channelsWithOwnValues).toEqual([]);
+
+      await save({ salesChannelId: channelId, appName: 'Channel name' });
+      const global = await configOf();
+      expect(global.appName).toBe('Global name');
+      expect(global.channelsWithOwnValues).toEqual([channelId]);
+
+      await save({ appName: global.appName, shortName: 'New short' });
+      expect(await configOf()).toMatchObject({ appName: 'Global name', shortName: 'New short' });
+      expect(await configOf(`?salesChannelId=${channelId}`)).toMatchObject({
+        appName: 'Channel name',
+        shortName: 'New short',
+        channelsWithOwnValues: [channelId],
+      });
+
+      const reset = await h.app.inject({
+        method: 'POST',
+        url: '/api/v1/admin/pwa/config/reset',
+        cookies: adminCookie,
+        payload: { salesChannelId: channelId },
+      });
+      expect(reset.statusCode).toBe(200);
+      await settleEvents();
+      expect(await configOf(`?salesChannelId=${channelId}`)).toMatchObject({
+        appName: 'Global name',
+        channelsWithOwnValues: [],
+      });
+    });
+
+    it('counts the subscribed devices of every channel under the global scope', async () => {
+      const stats = async (query = ''): Promise<{ active: number }> =>
+        (await h.app.inject({ method: 'GET', url: `/api/v1/admin/pwa/subscriptions${query}`, cookies: adminCookie })).json();
+      const defaultId = await defaultChannelId();
+      const before = { all: await stats(), standard: await stats(`?salesChannelId=${defaultId}`) };
+
+      const em = h.em();
+      const now = new Date();
+      em.persist(
+        em.create(PushSubscription, {
+          endpoint: `https://push.example/${randomUUID()}`,
+          p256dh: 'key',
+          auth: 'auth',
+          salesChannelId: randomUUID(),
+          provider: 'web_push',
+          status: 'active',
+          createdAt: now,
+          lastSeenAt: now,
+        }),
+      );
+      await em.flush();
+
+      expect((await stats()).active).toBe(before.all.active + 1);
+      expect((await stats(`?salesChannelId=${defaultId}`)).active).toBe(before.standard.active);
+    });
+  });
+
   it('reads both category switches, default on, for the global and a channel scope', async () => {
     const channelId = (await h.salesChannels.resolver.getSystemDefault()).id;
     for (const url of ['/api/v1/admin/pwa/config', `/api/v1/admin/pwa/config?salesChannelId=${channelId}`]) {
@@ -358,6 +441,15 @@ describe('PWA module — admin + storefront', () => {
         state_before: null,
         state_after: { orderStatus: true, quoteStatus: false },
       });
+      // #470 — names and switches, never the account or the Organization the preference is theirs.
+      const entries = audit.map((row) => ({
+        stateBefore: row.state_before as Record<string, unknown> | null,
+        stateAfter: row.state_after as Record<string, unknown> | null,
+      }));
+      expectNoAuditValues(entries, [TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID]);
+      for (const key of entries.flatMap((entry) => [...Object.keys(entry.stateBefore ?? {}), ...Object.keys(entry.stateAfter ?? {})])) {
+        expect(PWA_AUDIT_KEYS.has(key), key).toBe(true);
+      }
     });
 
     it.each([
@@ -789,7 +881,7 @@ describe('PWA module — admin + storefront', () => {
     await enablePush();
     // The other-organisation stub session has no account row of its own.
     const OTHER_CUSTOMER_ID = '00000000-0000-4000-8000-0000000000a7';
-    const patch = (fields: Record<string, string>): string => JSON.stringify(fields);
+    const patch = (fields: Record<string, string | null>): string => JSON.stringify(fields);
     await seedOtherTestOrganization(h.em());
     await h.em().getConnection().execute(
       `insert into customer_accounts
@@ -801,6 +893,11 @@ describe('PWA module — admin + storefront', () => {
           id: OTHER_CUSTOMER_ID,
           organization_id: OTHER_TEST_ORGANIZATION_ID,
           email: `other-${randomUUID()}@example.com`,
+          // The copied role belongs to the first Organization, and an account
+          // holds a role of its own (`specs/170-organization-roles/`, a composite
+          // foreign key). Left null, the insert trigger assigns the other
+          // Organization's Member role.
+          organization_role_id: null,
         }),
         TEST_CUSTOMER_ID,
       ],

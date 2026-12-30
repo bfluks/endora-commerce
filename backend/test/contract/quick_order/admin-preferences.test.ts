@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   setupBackendServer,
   teardownBackendServer,
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
+import { ERROR_CODES } from '@endora-commerce/contracts';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { PaymentMethod } from '../../helpers/package-entities.js';
 
@@ -58,5 +60,26 @@ describe('Admin quick-order default preferences', () => {
     expect(
       (get.json() as { data: { defaultPaymentMethodId: string } }).data.defaultPaymentMethodId,
     ).toBe(paymentId);
+  });
+
+  it('refuses an id outside the Organization book as an organization default with 403 ADDRESS_NOT_OWNED (issue #769)', async () => {
+    // What a former personal-book address id is since `specs/173-b2c-address-book-merge/`
+    // release 2 dropped that book: an id no Organization address carries.
+    const personal = { id: randomUUID() };
+
+    const put = await h.app.inject({
+      method: 'PUT',
+      url: '/api/v1/admin/quick-order/preferences',
+      cookies: ADMIN_COOKIE,
+      payload: {
+        scope: 'organization',
+        scopeId: TEST_ORGANIZATION_ID,
+        defaultBillingAddressId: personal.id,
+      },
+    });
+    expect(put.statusCode).toBe(403);
+    expect((put.json() as { error: { code: string } }).error.code).toBe(
+      ERROR_CODES.ADDRESS_NOT_OWNED,
+    );
   });
 });

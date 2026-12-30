@@ -1,13 +1,23 @@
 'use server';
 
-import { addCartItem, getCartItemCount, type CartCookieJar } from '../api/cart';
+import { getMe } from '../api/account';
+import { addCartItem, approvalWithdrawn, getCartItemCount, type CartCookieJar } from '../api/cart';
 import { StorefrontApiError } from '../api/client';
+import { getProductCardButtons } from '../api/product-card-buttons';
+import {
+  commerceAbilities,
+  memberSession,
+  VISITOR_ABILITIES,
+  type CommerceAbilities,
+  type ProductCardButtonsConfig,
+} from '../commerce-permissions';
+import { getServerContext } from '../server-context';
 import { getAnonCartCookie, getSessionCookie, setAnonCartCookie } from '../session';
 
 /**
  * Server actions for the cart calls that client components make outside a
- * form: the header's count read and the one-click add on a product card or a
- * comparison column.
+ * form: the header's count read, the one-click add on a product card or a
+ * comparison column, and what the buyer's role lets them do.
  *
  * These must run on the server, for the reason `lib/actions/shoppingList.ts`
  * records for the heart: `b2b_session` and `b2b_cart_anon` are httpOnly cookies
@@ -39,7 +49,8 @@ export async function getCartItemCountAction(): Promise<number> {
 }
 
 export type AddProductToCartResult =
-  | { ok: true }
+  /** `approvalWithdrawn`: the add withdrew the cart's approval (issue #3633). */
+  | { ok: true; approvalWithdrawn?: true }
   /** `message` is the backend's own refusal text, or null when there is none. */
   | { ok: false; message: string | null };
 
@@ -60,9 +71,57 @@ export async function addProductToCartAction(input: {
   try {
     const result = await addCartItem(await readCartJar(), { productId, quantity });
     if (result.newAnonCookie) await setAnonCartCookie(result.newAnonCookie);
-    return { ok: true };
+    return { ok: true, ...(approvalWithdrawn(result.cart) ? { approvalWithdrawn: true as const } : {}) };
   } catch (err) {
     // `detail`, not `message`: the latter carries the `CODE: ` prefix meant for logs.
     return { ok: false, message: err instanceof StorefrontApiError ? err.detail : null };
   }
+}
+
+/**
+ * `specs/170-organization-roles/` (FR-057) — what the buyer in front of the
+ * page may do, for the server pages that do not read `/api/v1/me` themselves
+ * and for the product cards, which are client components. A signed-out
+ * visitor, or a session `/api/v1/me` does not answer for, gets the visitor's
+ * flags (owner ruling PR-4): the backend's guards stay the boundary.
+ */
+export async function getCommerceAbilitiesAction(): Promise<CommerceAbilities> {
+  return (await getCommerceViewerAction()).abilities;
+}
+
+/**
+ * The abilities above and the buyer's own Organization, from one `/api/v1/me` read — for a page
+ * that also compares the buyer with a record's Organization (`specs/199-quote-request-parties/`
+ * checkpoint B D-8: only the quote's Organization places its order). `organizationId` is `null`
+ * when there is no session or `/api/v1/me` did not answer: the page then leaves it to the server.
+ */
+export async function getCommerceViewerAction(): Promise<{
+  abilities: CommerceAbilities;
+  organizationId: string | null;
+}> {
+  const session = await getSessionCookie();
+  if (!session) return { abilities: commerceAbilities(null), organizationId: null };
+  const me = await getMe(session).catch(() => null);
+  return { abilities: commerceAbilities(memberSession(me)), organizationId: me?.customerAccount.organizationId ?? null };
+}
+
+/**
+ * What a product card needs to decide on its buttons, in one call: the shop's toggles and the
+ * buyer's abilities. `buttons` is `null` when the toggles could not be read, and the abilities are
+ * the visitor's when those could not: neither failure takes the other answer with it.
+ *
+ * The toggles are read here and not by the browser: a store closed to anonymous visitors answers
+ * them to a signed-in buyer only, and the browser holds no session for the backend's origin.
+ */
+export async function getProductCardStateAction(): Promise<{
+  buttons: ProductCardButtonsConfig | null;
+  abilities: CommerceAbilities;
+}> {
+  const [buttons, abilities] = await Promise.all([
+    getServerContext()
+      .then(({ ctx }) => getProductCardButtons(ctx))
+      .catch(() => null),
+    getCommerceAbilitiesAction().catch(() => VISITOR_ABILITIES),
+  ]);
+  return { buttons, abilities };
 }

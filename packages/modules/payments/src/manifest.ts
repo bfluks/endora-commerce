@@ -21,7 +21,18 @@ import {
 export const paymentsErrorCodes = defineModuleErrorCodes([
   'PAYMENT_NOT_DUE',
   'PAYMENT_ORDER_CLOSED',
+  // Issue #3757 — settled returns lowered what is left to pay.
+  'PAYMENT_AMOUNT_LOWERED',
   'PAYMENT_ADAPTER_UNAVAILABLE',
+  // Issue #630 (#86) — a payment whose own state refuses the request, at the
+  // admin retry (`PaymentService.openRetry`) and the `receive_payment` ingress.
+  'PAYMENT_ALREADY_PAID',
+  'PAYMENT_REFUNDED',
+  'PAYMENT_SETTLED_OUT_OF_BAND',
+  // Issue #1630 — a gateway refund the payment's refund ledger refuses, before
+  // the gateway is called (`PaymentRefundLedger.claim`).
+  'PAYMENT_REFUND_EXCEEDS_REMAINING',
+  'PAYMENT_REFUND_AMOUNT_CHANGED',
 ]);
 
 export const paymentsSettingsManifest = defineModuleSettingsManifest({
@@ -41,6 +52,17 @@ export const paymentsSettingsManifest = defineModuleSettingsManifest({
       groupCode: 'payments',
       valueType: 'boolean',
       defaultValue: true,
+    },
+    {
+      // Issue #3121 — read for the order's channel and judged when the e-mail is sent: the settings
+      // store validates no list item.
+      code: 'payments.status_email_recipients',
+      name: 'Payment e-mail recipients',
+      description:
+        "Up to 10 addresses that get a copy of each payment e-mail to a customer. These people see the customer's data in it.",
+      groupCode: 'payments',
+      valueType: 'string_list',
+      defaultValue: [],
     },
   ],
 });
@@ -75,7 +97,9 @@ export const manifest = defineModuleManifest({
   // one, and the guard is `organizationReadPort.assertCanTransact`. It is
   // already transitively before this module through `orders`, so the entry
   // changes no install or migration order — it states the edge.
+  // `_i18n` words the payment status in the buyer's e-mail (issue #3109).
   dependencies: [
+    '_i18n',
     'auth',
     'customer_accounts',
     'delivery_methods',
@@ -162,17 +186,36 @@ export const manifest = defineModuleManifest({
   // the family `payment_methods` would reach for, and two modules declaring one
   // code routes it to neither of them (D-182's collision rule).
   //
-  // No `tokens`: none of the three raise sites passes a fourth argument, so
-  // `refusalToken` has nothing to read, and the bundle keys are flat.
+  // No `tokens` on those three: none of their raise sites passes a fourth
+  // argument, so `refusalToken` has nothing to read, and the bundle keys are
+  // flat.
   errorCodes: [
     { code: paymentsErrorCodes.PAYMENT_NOT_DUE },
     { code: paymentsErrorCodes.PAYMENT_ORDER_CLOSED },
+    { code: paymentsErrorCodes.PAYMENT_AMOUNT_LOWERED },
     { code: paymentsErrorCodes.PAYMENT_ADAPTER_UNAVAILABLE },
+    // Issue #630 (#86) — the payment's own state refuses the request; they were
+    // `409 VALIDATION_FAILED` with an English literal. A retry of a paid order
+    // and the ingress marking a paid payment failed are one state seen from two
+    // callers, so they share a code and the token picks the sentence (the shape
+    // of `SHIPMENT_ALREADY_GENERATED`, issue #637).
+    { code: paymentsErrorCodes.PAYMENT_ALREADY_PAID, tokens: ['retry', 'mark_failed'] },
+    { code: paymentsErrorCodes.PAYMENT_REFUNDED },
+    { code: paymentsErrorCodes.PAYMENT_SETTLED_OUT_OF_BAND },
+    // Issue #1630 — `paymentRefundPort` refuses a gateway refund above what the
+    // payment can still refund (`details`: requested, maximum, currency), and a
+    // refund whose idempotency key was already used for another amount
+    // (`details`: requested, recorded, currency). Both reach an operator
+    // through the return settlement that asked for the refund.
+    { code: paymentsErrorCodes.PAYMENT_REFUND_EXCEEDS_REMAINING },
+    { code: paymentsErrorCodes.PAYMENT_REFUND_AMOUNT_CHANGED },
   ],
   // The bundle those sentences live in. This module shipped none until now —
   // it has no admin screen of its own — so the directory and this declaration
   // arrive together.
   i18n: { bundlesDir: 'i18n' },
+  /** Issue #3419 — why an operator stated the outcome of a refund, cleared with the customer's data. */
+  erasureActions: ['payment.erase_refund_statement_reason'],
   docs: { dir: 'docs' },
   // Feature 047 — admin-editable transactional email owned by this module.
   transactionalEmails: [
@@ -183,7 +226,7 @@ export const manifest = defineModuleManifest({
       variables: [
         { key: 'order.businessId', label: 'Order number', sampleValue: 'ORD-1042' },
         { key: 'payment.statusLabel', label: 'Payment status', sampleValue: 'Paid' },
-        { key: 'payment.failureReason', label: 'Failure reason', sampleValue: 'Card declined' },
+        { key: 'payment.failureReason', label: 'Failure reason', sampleValue: 'The payment was not accepted.' },
       ],
     },
   ],

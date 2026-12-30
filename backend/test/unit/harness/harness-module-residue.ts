@@ -21,16 +21,18 @@
  * | module-typed `BackendServerOptions` members | 12 | **12** | **4** |
  * | module-typed `BackendServerHandle` members | 29 | **29** | **25** |
  * | module-owned table names in the wipe list | 21 | **20** | **0** |
- * | module-package specifiers (the premise carried no number) | — | **59** | **48** |
+ * | module-package specifiers (the premise carried no number) | — | **59** | **47** |
  *
  * **The wipe list holds no table a module package owns**, and no kind of
  * reference into one of those packages survives in that file either — specifier,
- * type reference and table name alike. The 92 table names below rose from 80
- * because `fix/master-red-baseline` (!1722) added twelve `product_feed*` entries
+ * type reference and table name alike. The 90 table names below rose from 80 to
+ * 92 because `fix/master-red-baseline` (!1722) added twelve `product_feed*` entries
  * to close a cross-file leak, and `product_feeds` has no `src/test-support/` to
  * declare them in — the row above counts the names of modules that do; that
  * branch's twelve `xl_*` entries went to `comarch_xl`'s own `volatileTables`
- * instead, so the repair is kept in full and the row above stays at zero.
+ * instead, so the repair is kept in full and the row above stays at zero. They
+ * fell to 90 when feature 160 dropped `price_list_assignments` and
+ * `price_list_items` with the old price-list model.
  *
  * **The compile-time hard stop `spec.md` §2.4 measures is closed.** Seven
  * declarations reached into `packages/modules/<id>/src/` — `KsefCradle`,
@@ -96,10 +98,7 @@ export const LEDGERED_MODULE_SPECIFIERS: readonly string[] = [
   '../../../packages/modules/sales_channels/src/backend/index.js',
   '../../../packages/modules/search/src/backend/index.js',
   '../../../packages/modules/settings/src/backend/index.js',
-  '../../../packages/modules/shopping_lists/src/backend/services/shopping-list-service.js',
-  '@endora-commerce/mod-admin-users/backend',
   '@endora-commerce/mod-auth/backend',
-  '@endora-commerce/mod-customer-accounts/backend',
   '@endora-commerce/mod-i18n/backend',
   '@endora-commerce/mod-megamenu/backend',
   '@endora-commerce/mod-promotions/backend',
@@ -182,7 +181,6 @@ export const LEDGERED_MODULE_TABLE_NAMES: readonly string[] = [
   'carts',
   'categories',
   'cms_pages',
-  'comparisons',
   'credential_configurations',
   'credit_limit_reservations',
   'credit_limits',
@@ -214,8 +212,6 @@ export const LEDGERED_MODULE_TABLE_NAMES: readonly string[] = [
   'organizations',
   'payment_methods',
   'payments',
-  'price_list_assignments',
-  'price_list_items',
   'price_lists',
   'product_assets',
   'product_attachments',
@@ -241,10 +237,14 @@ export const LEDGERED_MODULE_TABLE_NAMES: readonly string[] = [
   'quote_requests',
   'sales_channel_products',
   'search_phrase_records',
+  'seo_meta_import_items',
+  'seo_meta_imports',
   'seo_meta_overrides',
   'shopping_list_items',
   'shopping_lists',
-  'sitemap_cache',
+  'sitemap_channel_host_check',
+  'sitemap_channel_state',
+  'sitemap_file',
   'stock_levels',
   'taxes',
   'webhook_deliveries',

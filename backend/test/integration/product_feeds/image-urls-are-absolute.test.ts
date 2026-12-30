@@ -9,17 +9,16 @@ import {
 } from '../../helpers/test-server.js';
 import {
   FeedRunIssue,
-  PriceList,
-  PriceListPriceBracket,
-  PriceListProduct,
 } from '../../helpers/package-entities.js';
 import { SalesChannel, resolvePublicApiBaseUrl } from '@endora-commerce/platform/kernel';
 import { setChannelStorefrontUrl } from '../../helpers/seed-product-feeds.js';
+import { seedBasePriceSql } from '../../helpers/price-book-sql.js';
 import {
   SEED_PRODUCT_101_ID,
   SEED_PRODUCT_102_ID,
   SEED_PRODUCT_103_ID,
 } from '../../helpers/seed-catalog.js';
+import { asAssetsLibrarySystem } from '../../helpers/assets-library-command-bus.js';
 
 /**
  * What a product feed publishes for a gallery image, and what it must not.
@@ -80,7 +79,7 @@ describe('product feed image URLs [integration]', () => {
 
     // A real upload: the bytes go through the active adapter and the row records
     // the backend that holds them, which is what `resolveUrl` dispatches on.
-    const detail = await h.assetsLibrary.service.upload({
+    const detail = await asAssetsLibrarySystem(() => h.assetsLibrary.service.upload({
       filename: 'hero.png',
       declaredMime: 'image/png',
       stream: Readable.from([TINY_PNG]),
@@ -88,12 +87,12 @@ describe('product feed image URLs [integration]', () => {
       folderId: null,
       label: 'Hero',
       visibility: 'public',
-    });
+    }));
     assetId = detail.id;
 
     // Two assets that must never reach the document, one per filter, each on
     // its own product so that the reason recorded against it is unambiguous.
-    const privateAsset = await h.assetsLibrary.service.upload({
+    const privateAsset = await asAssetsLibrarySystem(() => h.assetsLibrary.service.upload({
       filename: 'not-for-google.png',
       declaredMime: 'image/png',
       stream: Readable.from([TINY_PNG]),
@@ -101,10 +100,10 @@ describe('product feed image URLs [integration]', () => {
       folderId: null,
       label: 'Private',
       visibility: 'private',
-    });
+    }));
     privateAssetId = privateAsset.id;
 
-    const deletedAsset = await h.assetsLibrary.service.upload({
+    const deletedAsset = await asAssetsLibrarySystem(() => h.assetsLibrary.service.upload({
       filename: 'withdrawn.png',
       declaredMime: 'image/png',
       stream: Readable.from([TINY_PNG]),
@@ -112,7 +111,7 @@ describe('product feed image URLs [integration]', () => {
       folderId: null,
       label: 'Withdrawn',
       visibility: 'public',
-    });
+    }));
     deletedAssetId = deletedAsset.id;
     // Directly, not through `softDelete`: the gallery row below is exactly the
     // reference the library refuses a delete for, and what this case is about
@@ -141,31 +140,9 @@ describe('product feed image URLs [integration]', () => {
     // three seeded products, not only the one carrying the image: two unpriced
     // siblings put the run over `skip_threshold_exceeded`, which fails it before
     // an artefact is published (measured, on the first draft of this file).
-    const list = em.create(PriceList, {
-      code: 'feed_image_default',
-      name: 'Feed image default list',
-      currency: 'PLN',
-      type: 'base',
-      status: 'active',
-      applicationRule: { kind: 'all' },
-      modifiedAt: new Date(),
-    });
-    await em.persistAndFlush(list);
-    const priced = [SEED_PRODUCT_101_ID, SEED_PRODUCT_102_ID, SEED_PRODUCT_103_ID];
-    for (const productId of priced) {
-      em.create(PriceListProduct, { priceListId: list.id, productId });
+    for (const productId of [SEED_PRODUCT_101_ID, SEED_PRODUCT_102_ID, SEED_PRODUCT_103_ID]) {
+      await seedBasePriceSql(em, productId, '100.0000');
     }
-    await em.flush();
-    for (const productId of priced) {
-      em.create(PriceListPriceBracket, {
-        priceListId: list.id,
-        productId,
-        currencyCode: 'PLN',
-        minQuantity: 1,
-        amount: '100.0000',
-      });
-    }
-    await em.flush();
 
     const templates = await h.app.inject({
       method: 'GET',
@@ -214,6 +191,9 @@ describe('product feed image URLs [integration]', () => {
     // another network needs.
     expect(artefact.body).toContain(`${resolvePublicApiBaseUrl()}/assets/file/${assetId}`);
     expect(artefact.body).not.toContain(`>/assets/file/${assetId}`);
+    // specs/156-asset-stable-url/ T065: the published image carries the marker
+    // of the file it shows, so a replace reaches feed readers' caches.
+    expect(artefact.body).toContain(`/assets/file/${assetId}?v=`);
   });
 
   it('publishes neither a private image nor one whose asset is deleted (FR-043)', async () => {

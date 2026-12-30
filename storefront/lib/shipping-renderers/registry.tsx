@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import type { DeliveryMethodSummary } from '../api/methods';
 import { tForLocale } from '../i18n/messages';
+import { formatMoney } from '../i18n/money';
+import { methodName } from '../checkout/method-name';
 
 /**
  * Storefront shipping-method renderer registry (feature 035, FR-016/FR-017).
@@ -22,20 +24,22 @@ import { tForLocale } from '../i18n/messages';
 export interface ShippingMethodRenderProps {
   method: DeliveryMethodSummary;
   defaultChecked: boolean;
-  /** Active storefront locale for renderer copy (a pickup-point search, say). */
+  /** The page's locale, for a renderer's copy and the amounts it shows (`formatMoney`). */
   locale?: string;
+  /**
+   * The buyer sees net prices. A method's price is gross, so a renderer that
+   * shows it should then say so (issue #904).
+   */
+  pricesNet?: boolean;
 }
 
 export type ShippingMethodRenderer = (props: ShippingMethodRenderProps) => ReactNode;
-
-function pickName(name: Record<string, string>): string {
-  return name.default ?? name['en-US'] ?? name.en ?? Object.values(name)[0] ?? '';
-}
 
 export const DefaultShippingMethodRenderer: ShippingMethodRenderer = ({
   method,
   defaultChecked,
   locale = 'en-US',
+  pricesNet = false,
 }) => {
   const t = tForLocale(locale);
   return (
@@ -46,9 +50,9 @@ export const DefaultShippingMethodRenderer: ShippingMethodRenderer = ({
         value={method.id}
         defaultChecked={defaultChecked}
       />{' '}
-      {pickName(method.name)}
+      {methodName(method.name, locale)}
       {method.cost.amount > 0 ? (
-        <span className="muted">{` — ${method.cost.amount.toFixed(2)} ${method.cost.currency}`}</span>
+        <span className="muted">{` — ${formatMoney(method.cost.amount, method.cost.currency, locale)}${pricesNet ? ` ${t('commerce.common.gross')}` : ''}`}</span>
       ) : (
         <span className="muted">{` — ${t('checkout.shipping.free')}`}</span>
       )}

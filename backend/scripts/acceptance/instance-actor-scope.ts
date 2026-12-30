@@ -36,6 +36,7 @@ import {
   type ActorOrderReads,
   type ActorScopeObservation,
 } from './instance-assertions.js';
+import { acceptancePolishTaxId } from './instance-tax-id.js';
 
 const CUSTOMER_LOGIN_PATH = '/api/v1/auth/customer/login';
 const REGISTER_PATH = '/api/v1/organizations/register';
@@ -239,15 +240,16 @@ export async function measureActorScope(
     // Two organizations, each with a member who administers it.
     const tenants: { organizationId: string; customerAccountId: string; email: string }[] = [];
     for (const label of ['one', 'two']) {
+      const firstUserEmail = `a17-first-${label}-${run}@instance.acceptance.invalid`;
       const registered = await call(base, 'POST', REGISTER_PATH, {
         body: {
           organization: {
             name: `A17 ${label} ${run}`,
-            taxId: `A17${run}${label}`.slice(0, 32),
+            taxId: acceptancePolishTaxId(`a17-${run}-${label}`),
             registeredAddress: { street: 'A17', city: 'A17', postalCode: '00-001', country: 'PL' },
           },
           firstUser: {
-            email: `a17-first-${label}-${run}@instance.acceptance.invalid`,
+            email: firstUserEmail,
             password: MEMBER_PASSWORD,
             firstName: 'Acceptance',
             lastName: label,
@@ -255,9 +257,25 @@ export async function measureActorScope(
           acceptedTermsVersion: '1',
         },
       });
-      expectStatus(registered, 201, `POST ${REGISTER_PATH}`);
-      const organizationId = stringAt(dataOf(registered), ['organization', 'id'], 'the registration');
+      expectStatus(registered, 202, `POST ${REGISTER_PATH}`);
+      // The reply is the same for every tax ID and names no Organization; the
+      // first user's account row does.
+      const { rows: registeredRows } = await client.query<{ organization_id: string }>(
+        'select "organization_id" from "customer_accounts" where "email" = $1',
+        [firstUserEmail],
+      );
+      const organizationId = stringAt(registeredRows[0] ?? {}, ['organization_id'], 'the registered account');
       const email = `a17-member-${label}-${run}@instance.acceptance.invalid`;
+      // The role whose order list is scoped by the ambient tenant filter alone
+      // (see `evaluateA17`): the Organization's predefined Administrator, by id
+      // (`specs/170-organization-roles/` FR-062, FR-073).
+      const detail = await call(base, 'GET', `${ADMIN_ORGANIZATIONS_PATH}/${organizationId}`, { cookie: adminCookie });
+      expectStatus(detail, 200, `GET ${ADMIN_ORGANIZATIONS_PATH}/:id`);
+      const predefinedRoles = dataOf(detail)['predefinedRoles'];
+      const administrator = Array.isArray(predefinedRoles)
+        ? (predefinedRoles as Array<Record<string, unknown>>).find((role) => role['kind'] === 'administrator')
+        : undefined;
+      const administratorRoleId = stringAt(administrator ?? {}, ['id'], 'the Administrator role');
       const member = await call(base, 'POST', `${ADMIN_ORGANIZATIONS_PATH}/${organizationId}/members`, {
         cookie: adminCookie,
         body: {
@@ -265,9 +283,7 @@ export async function measureActorScope(
           firstName: 'Acceptance',
           lastName: label,
           password: MEMBER_PASSWORD,
-          // The role whose order list is scoped by the ambient tenant filter
-          // alone (see `evaluateA17`).
-          role: 'organization_admin',
+          roleId: administratorRoleId,
         },
       });
       expectStatus(member, 201, `POST ${ADMIN_ORGANIZATIONS_PATH}/:id/members`);
