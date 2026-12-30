@@ -214,6 +214,68 @@ describe('§1 GET /tasks/count — TaskCountQuery (spec 183)', () => {
   });
 });
 
+describe('226 §4 GET /tasks/calendar — TaskCalendarQuery', () => {
+  it('accepts a range of 45 days, both days included, with the list\'s filters', () => {
+    const parsed = tasks.TaskCalendarQuerySchema.parse({
+      from: '2026-03-01',
+      to: '2026-04-14',
+      assignee: 'me',
+      statusCategory: 'open',
+      draft: 'false',
+    });
+    expect(parsed).toMatchObject({ from: '2026-03-01', to: '2026-04-14', assignee: ['me'], draft: false });
+    accepts(tasks.TaskCalendarQuerySchema, { from: '2026-03-29', to: '2026-03-29' });
+  });
+
+  it('refuses 46 days and a reversed range, counted on dates across a change of the clocks', () => {
+    rejects(tasks.TaskCalendarQuerySchema, { from: '2026-03-01', to: '2026-04-15' });
+    rejects(tasks.TaskCalendarQuerySchema, { from: '2026-03-30', to: '2026-03-29' });
+    rejects(tasks.TaskCalendarQuerySchema, { from: '2025-12-31', to: '2025-02-01' });
+  });
+
+  it('answers the server\'s own week or month by a view alone, the week when nothing is named', () => {
+    expect(tasks.TaskCalendarQuerySchema.parse({ view: 'month' }).view).toBe('month');
+    expect(tasks.TaskCalendarQuerySchema.parse({}).view).toBe('week');
+    rejects(tasks.TaskCalendarQuerySchema, { view: 'day' });
+  });
+
+  it('refuses half a range, paging and sorting', () => {
+    rejects(tasks.TaskCalendarQuerySchema, { from: '2026-03-01' });
+    rejects(tasks.TaskCalendarQuerySchema, { to: '2026-03-07', view: 'week' });
+    rejects(tasks.TaskCalendarQuerySchema, { cursor: 'abc' });
+    rejects(tasks.TaskCalendarQuerySchema, { sort: 'due' });
+    rejects(tasks.TaskCalendarQuerySchema, { limit: '10' });
+  });
+
+  it('answers each item\'s time in the zone it names, and the two counts', () => {
+    const base = {
+      timeZone: 'Europe/Warsaw',
+      today: '2026-01-28',
+      from: '2026-01-26',
+      to: '2026-02-01',
+      items: [],
+      truncated: false,
+      counts: { undated: 0, overdueBefore: 2 },
+    };
+    accepts(tasks.TaskCalendarResponseSchema, { data: base });
+    rejects(tasks.TaskCalendarResponseSchema, { data: { ...base, counts: { undated: -1, overdueBefore: 0 } } });
+    rejects(tasks.TaskCalendarResponseSchema, { data: { ...base, today: '28.01.2026' } });
+  });
+});
+
+describe('226 §4 noDueDate — a filter of the list, My tasks, the board and the count', () => {
+  it.each([
+    ['the list', tasks.TaskListQuerySchema],
+    ['My tasks', tasks.MyTasksQuerySchema],
+    ['the board', tasks.TaskBoardQuerySchema],
+    ['the count', tasks.TaskCountQuerySchema],
+    ['the calendar', tasks.TaskCalendarQuerySchema],
+  ])('parses in %s as a query-string boolean', (_label, schema) => {
+    expect((schema.parse({ noDueDate: 'true' }) as { noDueDate?: boolean }).noDueDate).toBe(true);
+    rejects(schema, { noDueDate: 'yes' });
+  });
+});
+
 describe('§1 POST /tasks — CreateTaskBody', () => {
   it('accepts a title alone, and every optional field', () => {
     accepts(tasks.CreateTaskBodySchema, { title: 'Measure the showroom' });

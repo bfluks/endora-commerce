@@ -169,10 +169,10 @@ Q1 ──> 6
 
 ### Phase 4b.1 — Filter, index, endpoint
 
-- [ ] T200 [P] [US4] Failing cases in `CON/tasks.test.ts`: the calendar query refuses a reversed range, 46 days, and accepts 45;
+- [x] T200 [P] [US4] Failing cases in `CON/tasks.test.ts`: the calendar query refuses a reversed range, 46 days, and accepts 45;
   `noDueDate` parses in every filter query. In `CON/admin-preferences.test.ts`: `calendar` is accepted as a view; a query with a range or with a view
   alone parses, half a range does not.
-- [ ] T201 [US4] Extend `CON/tasks.ts` (§4 of `contracts/admin-api.md`) and `CON/admin-preferences.ts`; build the packages.
+- [x] T201 [US4] Extend `CON/tasks.ts` (§4 of `contracts/admin-api.md`) and `CON/admin-preferences.ts`; build the packages.
 - [ ] T202 [US4] Migration `--module tasks --name due_on_index` (`data-model.md` §4); `composer:generate`; commit the registry.
 - [ ] T203 [US4] Failing cases in `BT/contract/tasks/tasks-list.contract.test.ts`: `noDueDate=true` answers only tasks without a
   due date, on the list, *My tasks* and the count; with it absent both kinds are answered.

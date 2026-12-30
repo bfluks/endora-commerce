@@ -192,8 +192,13 @@ describe('listViewModes (165 R-14, FR-018)', () => {
     expect(adminPreferencesPatchSchema.safeParse({ listViewModes: { tasks: null } }).success).toBe(true);
   });
 
+  it('accepts the calendar as a third view (226 FR-033)', () => {
+    expect(adminPreferencesPatchSchema.safeParse({ listViewModes: { 'tasks-mine': 'calendar' } }).success).toBe(true);
+  });
+
   it.each([
-    ['a mode that is neither list nor board', { listViewModes: { tasks: 'timeline' } }],
+    ['a mode that is not list, board or calendar', { listViewModes: { tasks: 'timeline' } }],
+    ['a week, which the address names but nobody remembers', { listViewModes: { tasks: 'week' } }],
     ['an upper-case list id', { listViewModes: { Tasks: 'board' } }],
     ['a snake_case list id', { listViewModes: { tasks_mine: 'board' } }],
     ['a list id of 65 characters', { listViewModes: { ['a'.repeat(65)]: 'board' } }],

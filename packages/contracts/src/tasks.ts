@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { AggregateCommandOptions, CustomFieldMerge } from './aggregate-ports.js';
 import type { EntityExtensionReadOptions, WithEntityExtensions } from './entity-extensions.js';
-import { calendarDateSchema, isoDateTimeSchema } from './common.js';
+import { calendarDateSchema, calendarDaysBetween, isoDateTimeSchema } from './common.js';
 import { customFieldFiltersQueryParamSchema, customFieldValuesSchema } from './custom-fields.js';
 import { dataEnvelope } from './envelopes.js';
 import { TranslationLanguageSchema, type TranslationLanguage } from './platform-language.js';
@@ -301,6 +301,11 @@ const taskFilterShape = {
   dueTo: calendarDateSchema.optional(),
   /** `true`: open Tasks past their due moment (FR-002). */
   overdue: queryBooleanSchema.optional(),
+  /**
+   * `true`: Tasks without a due date; `false`: Tasks with one
+   * (`specs/226-department-tasks/` FR-038). Absent: both.
+   */
+  noDueDate: queryBooleanSchema.optional(),
   /** Both or neither. */
   linkedKind: taskLinkKindSchema.optional(),
   linkedId: uuid.optional(),
@@ -385,6 +390,46 @@ export const TaskCountQuerySchema = z
   .strict()
   .refine(linkedBothOrNeither, LINKED_MESSAGE);
 export type TaskCountQuery = z.infer<typeof TaskCountQuerySchema>;
+
+/** The most days one calendar read covers (`specs/226-department-tasks/` FR-042). */
+export const TASK_CALENDAR_DAYS_MAX = 45;
+/** The most Tasks one calendar read answers; `truncated` says there were more (FR-042). */
+export const TASK_CALENDAR_ITEMS_MAX = 500;
+/** What the calendar shows when the read names no range: the server's own week (from Monday) or month (six weeks). */
+export const TASK_CALENDAR_VIEWS = ['week', 'month'] as const;
+export const taskCalendarViewSchema = z.enum(TASK_CALENDAR_VIEWS);
+export type TaskCalendarView = z.infer<typeof taskCalendarViewSchema>;
+
+/**
+ * `GET /tasks/calendar` (`specs/226-department-tasks/contracts/admin-api.md`
+ * §4) — the list's filters, and a range of days in the Tasks time zone, both
+ * included: given together or not at all, at most
+ * {@link TASK_CALENDAR_DAYS_MAX} days. Without a range the server answers its
+ * own week or month (`view`). Without `status` and `statusCategory` only open
+ * Tasks are answered (FR-039).
+ */
+export const TaskCalendarQuerySchema = z
+  .object({
+    ...taskFilterShape,
+    from: calendarDateSchema.optional(),
+    to: calendarDateSchema.optional(),
+    view: taskCalendarViewSchema.default('week'),
+  })
+  .strict()
+  .refine(linkedBothOrNeither, LINKED_MESSAGE)
+  .refine((query) => (query.from === undefined) === (query.to === undefined), {
+    message: 'from and to go together',
+    path: ['from'],
+  })
+  .refine(
+    (query) =>
+      query.from === undefined ||
+      query.to === undefined ||
+      (calendarDaysBetween(query.from, query.to) >= 0 &&
+        calendarDaysBetween(query.from, query.to) < TASK_CALENDAR_DAYS_MAX),
+    { message: `to is on or after from, at most ${TASK_CALENDAR_DAYS_MAX} days in all`, path: ['to'] },
+  );
+export type TaskCalendarQuery = z.infer<typeof TaskCalendarQuerySchema>;
 
 /** The fields `POST /tasks` and `PATCH /tasks/:id` share. */
 const taskFieldShape = {
@@ -1111,6 +1156,45 @@ export const TaskBoardResponseSchema = dataEnvelope(TaskBoardSchema);
 export const TaskCountSchema = z.object({ count: z.number().int().nonnegative() });
 export type TaskCount = z.infer<typeof TaskCountSchema>;
 export const TaskCountResponseSchema = dataEnvelope(TaskCountSchema);
+
+/** One Task on the calendar: the list's summary and its due time, `HH:mm` in the Tasks time zone, or `null`. */
+export const TaskCalendarItemSchema = TaskSummarySchema.extend({
+  dueTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/)
+    .nullable(),
+});
+export type TaskCalendarItem = z.infer<typeof TaskCalendarItemSchema>;
+
+/**
+ * The two counts beside the calendar (FR-038). Each is the length of the list
+ * opened with the reader's filters plus — `undated`:
+ * `statusCategory=open&noDueDate=true`; `overdueBefore`:
+ * `statusCategory=open&overdue=true&dueTo=<the day before from, or the
+ * reader's own dueTo when earlier>`.
+ */
+export const TaskCalendarCountsSchema = z.object({
+  undated: z.number().int().nonnegative(),
+  overdueBefore: z.number().int().nonnegative(),
+});
+export type TaskCalendarCounts = z.infer<typeof TaskCalendarCountsSchema>;
+
+/**
+ * `GET /tasks/calendar` — the range answered, in the zone it names, with the
+ * zone's today; items by day, those without a time first, then by time, then
+ * by number; at most {@link TASK_CALENDAR_ITEMS_MAX}.
+ */
+export const TaskCalendarSchema = z.object({
+  timeZone: z.string(),
+  today: calendarDateSchema,
+  from: calendarDateSchema,
+  to: calendarDateSchema,
+  items: z.array(TaskCalendarItemSchema),
+  truncated: z.boolean(),
+  counts: TaskCalendarCountsSchema,
+});
+export type TaskCalendar = z.infer<typeof TaskCalendarSchema>;
+export const TaskCalendarResponseSchema = dataEnvelope(TaskCalendarSchema);
 export const TaskStatusChangeResponseSchema = dataEnvelope(TaskStatusChangeResultSchema);
 export const TaskAssigneeLookupResponseSchema = dataEnvelope(z.array(TaskAssigneeOptionSchema));
 export const TaskMentionableLookupResponseSchema = dataEnvelope(z.array(TaskAssigneeOptionSchema));

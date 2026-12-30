@@ -61,6 +61,35 @@ export function isCalendarDate(value: string): boolean {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
+const MS_PER_DAY = 86_400_000;
+
+/** The UTC midnight of a `YYYY-MM-DD` day: a day counted as a date, never as a local moment. */
+function utcDay(value: string): number {
+  const [year = 0, month = 0, day = 0] = value.split('-').map(Number);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return date.getTime();
+}
+
+/**
+ * The day `days` after (or, negative, before) a `YYYY-MM-DD` day. Pure date
+ * arithmetic: no time zone and no clock change can make a day appear twice or
+ * not at all (`specs/226-department-tasks/` FR-036).
+ */
+export function addCalendarDays(value: string, days: number): string {
+  return new Date(utcDay(value) + days * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+/** How many days `to` is after `from`: `0` for the same day, negative when it is before. */
+export function calendarDaysBetween(from: string, to: string): number {
+  return Math.round((utcDay(to) - utcDay(from)) / MS_PER_DAY);
+}
+
+/** The ISO weekday of a `YYYY-MM-DD` day: 1 for Monday to 7 for Sunday. */
+export function isoWeekday(value: string): number {
+  return ((new Date(utcDay(value)).getUTCDay() + 6) % 7) + 1;
+}
+
 /** A calendar date as `YYYY-MM-DD`, refusing a day the calendar does not have. */
 export const calendarDateSchema = z
   .string()
