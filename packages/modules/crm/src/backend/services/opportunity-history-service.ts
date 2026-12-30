@@ -89,7 +89,7 @@ export class OpportunityHistoryService {
   ): Promise<OpportunityHistoryResponse> {
     const em = this.deps.emFactory();
     const opportunity = await loadOpportunity(em, opportunityId);
-    return readRecordHistory(this.deps, {
+    const page = await readRecordHistory(this.deps, {
       objectType: OPPORTUNITY_AUDIT_OBJECT_TYPE,
       objectId: opportunity.id,
       query,
@@ -115,5 +115,37 @@ export class OpportunityHistoryService {
         }));
       },
     });
+    return this.#withPeople(page);
   }
+
+  /**
+   * `specs/228-bulk-owner-reassignment/` (FR-029, research R-12) — who held the Opportunity and who
+   * holds it now, by name, for every entry that names an assignee: one lookup for the page, so a
+   * person the screen shows nowhere else is named too, and a bulk entry reads as a single one does.
+   */
+  async #withPeople<T extends { data: Array<{ before: unknown; after: unknown }> }>(page: T): Promise<T> {
+    const named = page.data.map((entry) => assigneesOf(entry.before, entry.after));
+    const ids = [...new Set(named.flat())];
+    if (ids.length === 0) return page;
+    const admins = await this.deps.adminUsers.findByIds(ids);
+    const names = new Map(admins.map((admin) => [admin.id, `${admin.firstName} ${admin.lastName}`.trim() || null]));
+    return {
+      ...page,
+      data: page.data.map((entry, index) => {
+        const people = named[index] ?? [];
+        return people.length === 0 ? entry : { ...entry, people: people.map((id) => ({ adminUserId: id, name: names.get(id) ?? null })) };
+      }),
+    };
+  }
+}
+
+/** The assignees an entry's states name, as they were and as they are, each once. */
+function assigneesOf(before: unknown, after: unknown): string[] {
+  const ids: string[] = [];
+  for (const state of [before, after]) {
+    if (state === null || typeof state !== 'object' || Array.isArray(state)) continue;
+    const id = (state as Record<string, unknown>)['assignedAdminUserId'];
+    if (typeof id === 'string' && id !== '' && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }

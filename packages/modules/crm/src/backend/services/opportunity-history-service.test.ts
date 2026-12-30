@@ -332,3 +332,64 @@ describe('OpportunityHistoryService — values from the Opportunity’s own stor
     expect(page.data[0]?.after).toEqual({ title: 'Before #470' });
   });
 });
+
+/**
+ * `specs/228-bulk-owner-reassignment/` T036 (FR-029, research R-12) — an assignment entry names both
+ * people for the reader, whoever they are, and not only somebody already on the screen.
+ */
+describe('OpportunityHistoryService — the people of an assignment (228)', () => {
+  const ADA = '00000000-0000-4000-8000-0000000000a3';
+  const GONE = '00000000-0000-4000-8000-0000000000a4';
+  const assignment = (before: string | null, after: string | null, operationId?: string): StubEntry => ({
+    ...entry(0, { assignedAdminUserId: before }, { assignedAdminUserId: after, ...(operationId ? { operationId } : {}) }),
+    action: 'crm.opportunity.assign',
+  });
+  const admins = [
+    { id: TOMASZ, firstName: 'Tomasz', lastName: 'Nowak', email: 't@x' },
+    { id: ANNA, firstName: 'Anna', lastName: 'Żak', email: 'a@x' },
+    { id: ADA, firstName: '', lastName: '', email: 'ada@x' },
+  ];
+  function serve(entries: StubEntry[]) {
+    const findByIds = vi.fn(async (ids: readonly string[]) => admins.filter((admin) => ids.includes(admin.id)));
+    const service = new OpportunityHistoryService({
+      emFactory: () => ({ findOne: async () => ({ id: OPPORTUNITY }), find: async () => [] }) as never,
+      auditLog: { query: async () => entries } as never,
+      adminUsers: { findByIds } as never,
+      references: { resolveMany: async (texts: readonly unknown[]) => texts.map(() => []) },
+      mayReadCustomFields: async () => true,
+    });
+    return { service, findByIds };
+  }
+
+  it('serves who held it and who holds it now by name, for a bulk entry and a single one alike', async () => {
+    const OPERATION = '00000000-0000-4000-8000-0000000000e1';
+    const { service, findByIds } = serve([assignment(TOMASZ, ANNA, OPERATION), { ...assignment(null, TOMASZ), id: 'entry-1' }]);
+    const { data } = await service.list(OPPORTUNITY, { limit: 50 });
+    expect(data.map((item) => item.people)).toEqual([
+      [
+        { adminUserId: TOMASZ, name: 'Tomasz Nowak' },
+        { adminUserId: ANNA, name: 'Anna Żak' },
+      ],
+      [{ adminUserId: TOMASZ, name: 'Tomasz Nowak' }],
+    ]);
+    // The bulk mark is the operation id the entry carries, served as it is.
+    expect((data[0]?.after as Record<string, unknown>)['operationId']).toBe(OPERATION);
+    // One lookup for the page.
+    expect(findByIds).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves a person without a name as nobody named, and one no longer known likewise', async () => {
+    const { data } = await serve([assignment(ADA, GONE)]).service.list(OPPORTUNITY, { limit: 50 });
+    expect(data[0]?.people).toEqual([
+      { adminUserId: ADA, name: null },
+      { adminUserId: GONE, name: null },
+    ]);
+  });
+
+  it('adds nothing to an entry that names no assignee', async () => {
+    const { service, findByIds } = serve([entry(0, { title: 'a' }, { title: 'b' })]);
+    const { data } = await service.list(OPPORTUNITY, { limit: 50 });
+    expect(data[0]).not.toHaveProperty('people');
+    expect(findByIds).not.toHaveBeenCalled();
+  });
+});

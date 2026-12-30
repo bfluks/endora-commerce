@@ -101,3 +101,16 @@ describe('crm audit action labels', () => {
     expect(stale).toEqual([]);
   });
 });
+
+/**
+ * `specs/228-bulk-owner-reassignment/` T036 (FR-029) — an assignment entry of a bulk change carries
+ * the action's `operationId`, and the history says so with a remark of its own rather than the id.
+ */
+describe('crm history — the bulk mark of an assignment (228)', () => {
+  it.each(['en', 'pl'] as const)('has a %s sentence for the remark, not its key', (locale) => {
+    const label = bundle(locale)['history.assignmentBulk'];
+    expect(label).toBeTypeOf('string');
+    expect(label).not.toBe('history.assignmentBulk');
+  });
+});
+

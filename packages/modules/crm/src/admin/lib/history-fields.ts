@@ -49,6 +49,9 @@ export const SILENT_HISTORY_FIELDS: ReadonlySet<string> = new Set([
   // Feature 209 — the Quote Request a quote-led Opportunity was created for is its linked
   // document, shown as such.
   'quoteRequestId',
+  // `specs/228-bulk-owner-reassignment/` (FR-029) — an assignment that was part of a bulk change
+  // says so in a sentence of its own; the identifier itself means nothing to a reader.
+  'operationId',
 ]);
 
 /** The fields with a label under `history.field.<field>` in both bundles. */

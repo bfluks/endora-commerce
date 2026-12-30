@@ -615,6 +615,7 @@
   "history.document.open.order": "Zamówienie (otwórz)",
   "history.document.open.quote_request": "Zapytanie ofertowe (otwórz)",
   "history.value.someone": "Inny administrator",
+  "history.assignmentBulk": "Część zbiorczej zmiany",
   "history.value.set": "Ustawiono",
   "history.linkSource.manual": "Powiązano ręcznie",
   "history.linkSource.auto": "Powiązano automatycznie",

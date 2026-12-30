@@ -615,6 +615,7 @@
   "history.document.open.order": "Order (open)",
   "history.document.open.quote_request": "Quote request (open)",
   "history.value.someone": "Another administrator",
+  "history.assignmentBulk": "Part of a bulk change",
   "history.value.set": "Set",
   "history.linkSource.manual": "Linked by hand",
   "history.linkSource.auto": "Linked automatically",

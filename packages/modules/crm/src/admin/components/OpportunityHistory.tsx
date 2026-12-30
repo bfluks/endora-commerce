@@ -300,7 +300,9 @@ export function OpportunityHistory(props: OpportunityHistoryProps): ReactNode {
       case 'orderId':
         return document('order', raw);
       case 'assignedAdminUserId':
-        return people.get(String(raw)) ?? t('history.value.someone');
+        // `specs/228-bulk-owner-reassignment/` (FR-029) — the server names both people of an
+        // assignment for this reader; the screen's own names cover an older backend.
+        return entry.people?.find((person) => person.adminUserId === raw)?.name ?? people.get(String(raw)) ?? t('history.value.someone');
       case 'organizationId':
         // An Opportunity's Organization is the one on this screen.
         return raw === opportunity.organization.id
@@ -595,6 +597,17 @@ export function OpportunityHistory(props: OpportunityHistoryProps): ReactNode {
   };
 
   /**
+   * `specs/228-bulk-owner-reassignment/` (FR-029) — an assignment made as part of a bulk change says
+   * so, as a muted remark under the entry; the from-to rows stay in the normal text style.
+   */
+  const bulkChange = (entry: OpportunityHistoryEntry): ReactNode => {
+    const after = asState(entry.after);
+    return typeof after?.operationId === 'string' ? (
+      <p className="text-sm text-muted-foreground">{t('history.assignmentBulk')}</p>
+    ) : null;
+  };
+
+  /**
    * The rows an entry shows. An Order's status is `orders`' to show: no row
    * without `orders:read`. Custom-field values are `custom_fields`' (owner
    * ruling P2): the server strips them for a reader without
@@ -633,6 +646,7 @@ export function OpportunityHistory(props: OpportunityHistoryProps): ReactNode {
           {statusChange(entry)}
           {cause(entry)}
           {triggerOutcome(entry)}
+          {bulkChange(entry)}
           {valuesHidden(entry, changes) ? (
             <p className="break-words text-sm text-muted-foreground">{t('history.customFieldValuesHidden')}</p>
           ) : null}

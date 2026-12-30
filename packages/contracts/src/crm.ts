@@ -1195,6 +1195,12 @@ export const OpportunityHistoryEntrySchema = z.object({
    * is — name for this reader (§9), so the history shows names and not codes.
    */
   references: z.array(OpportunityReferenceSchema),
+  /**
+   * `specs/228-bulk-owner-reassignment/` (FR-029) — the administrators the entry's states name as
+   * the assignee, resolved now for this reader, by first and last name; `null` for one without a
+   * name or no longer known. Absent when the entry names nobody, and on an older backend.
+   */
+  people: z.array(z.object({ adminUserId: z.string(), name: z.string().nullable() })).optional(),
 });
 export type OpportunityHistoryEntry = z.infer<typeof OpportunityHistoryEntrySchema>;
 

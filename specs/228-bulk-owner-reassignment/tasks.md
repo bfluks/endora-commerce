@@ -173,7 +173,7 @@ FR-006, FR-010, FR-029, FR-033.
   per person and none per record. Then the digest entries.
 - [x] T035 [US1] Failing case in `BT/integration/crm/quote-led-follow.test.ts`: after a bulk move of the quote its
   opportunity has B, and its own entry has no operation id.
-- [ ] T036 [US1] Failing cases first in `opportunity-history-service.test.ts` and `opportunity-history-labels.test.ts`:
+- [x] T036 [US1] Failing cases first in `opportunity-history-service.test.ts` and `opportunity-history-labels.test.ts`:
   both people by name, the bulk mark. Then `opportunity-history-service.ts` and
   `CRM/src/admin/components/OpportunityHistory.tsx`.
 - [ ] T037 [P] Audit keys and `CRM/src/backend/forms/opportunity-writer-completeness.test.ts`.

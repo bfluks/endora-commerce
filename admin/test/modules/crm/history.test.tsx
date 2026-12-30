@@ -1062,3 +1062,43 @@ describe('the Change history tab — quote triggers', () => {
     expect(within(panel).queryByRole('link', { name: 'RFQ-0042' })).toBeNull();
   });
 });
+
+/**
+ * `specs/228-bulk-owner-reassignment/` T036 (FR-029) — an assignment names both people by the
+ * names the server resolved for this reader, also somebody the screen shows nowhere else, and one
+ * made in a bulk change says so in a remark of its own; the operation id is never on screen.
+ */
+describe('the Change history tab — assignments (228)', () => {
+  const OPERATION_ID = '00000000-0000-4000-8000-0000000228e1';
+  const STRANGER = '00000000-0000-4000-8000-0000000228e2';
+  const assignment = (id: string, operationId?: string): OpportunityHistoryEntry =>
+    entry({
+      id,
+      action: 'crm.opportunity.assign',
+      before: { assignedAdminUserId: STRANGER },
+      after: { assignedAdminUserId: OTHER_ADMIN_ID, ...(operationId ? { operationId } : {}) },
+      people: [
+        { adminUserId: STRANGER, name: 'Zofia Stranger' },
+        { adminUserId: OTHER_ADMIN_ID, name: 'Piotr Other' },
+      ],
+    });
+  const only = (...entries: OpportunityHistoryEntry[]): void => {
+    pages[''] = { data: entries, pagination: { cursor: null, hasMore: false, limit: 50 }, truncated: false };
+  };
+
+  it('names who held it and who holds it now, and marks the bulk change only where there was one', async () => {
+    only(assignment('audit-bulk', OPERATION_ID), assignment('audit-single'));
+    const panel = await openHistory();
+    const bulk = await waitFor(() => item(panel, 0));
+    const single = item(panel, 1);
+    for (const shown of [bulk, single]) {
+      expect(within(shown).getByText('Zofia Stranger')).toBeInTheDocument();
+      expect(within(shown).getByText('Piotr Other')).toBeInTheDocument();
+      expect(shown).not.toHaveTextContent(en('history.value.someone'));
+    }
+    expect(within(bulk).getByText(en('history.assignmentBulk'))).toBeInTheDocument();
+    expect(within(single).queryByText(en('history.assignmentBulk'))).toBeNull();
+    expect(bulk).not.toHaveTextContent(OPERATION_ID);
+    expect(bulk).not.toHaveTextContent('operationId');
+  });
+});
