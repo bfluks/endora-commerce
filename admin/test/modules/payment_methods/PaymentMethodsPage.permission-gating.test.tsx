@@ -45,12 +45,14 @@ const rows = [
 const list = vi.fn(async () => rows);
 const orderStatuses = vi.fn(async () => []);
 const adapters = vi.fn(async () => []);
+const currencies = vi.fn(async () => [{ code: 'PLN' }]);
 
 vi.mock('../../../../packages/modules/payment_methods/src/admin/api/payment-methods-client', () => ({
   paymentMethodsClient: {
     list: (...args: unknown[]) => list(...(args as [])),
     orderStatuses: (...args: unknown[]) => orderStatuses(...(args as [])),
     adapters: (...args: unknown[]) => adapters(...(args as [])),
+    currencies: () => currencies(),
     upsert: vi.fn(),
     setStatus: vi.fn(),
     remove: vi.fn(),
@@ -68,7 +70,6 @@ vi.mock('../../../../packages/modules/payment_methods/src/admin/api/payment-meth
 
 const KEYS = [
   'legacyMethods.payment.title',
-  'legacyMethods.payment.description',
   'legacyMethods.payment.empty',
   'legacyMethods.payment.noPermission',
   'legacyMethods.columns.code',
@@ -78,7 +79,6 @@ const KEYS = [
   'legacyMethods.fields.status',
   'legacyMethods.status.active',
   'legacyMethods.status.inactive',
-  'legacyMethods.formTitle',
   'legacyMethods.editTitle',
   'common.state.loading',
   'common.action.edit',
@@ -90,6 +90,7 @@ describe('the payment-methods screen is gated on the module’s own code', () =>
     list.mockClear();
     orderStatuses.mockClear();
     adapters.mockClear();
+    currencies.mockClear();
     const { PaymentMethodsPage } = await import('../../../../packages/modules/payment_methods/src/admin/pages/PaymentMethodsPage');
     renderWithI18n(
       withSession(
@@ -114,6 +115,7 @@ describe('the payment-methods screen is gated on the module’s own code', () =>
     expect(list).not.toHaveBeenCalled();
     expect(orderStatuses).not.toHaveBeenCalled();
     expect(adapters).not.toHaveBeenCalled();
+    expect(currencies).not.toHaveBeenCalled();
   });
 
   it('renders the screen for a role holding payment_methods:read', async () => {

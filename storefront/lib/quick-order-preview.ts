@@ -1,3 +1,5 @@
+import type { QuickOrderPreview } from './api/quick-order-preview';
+
 /**
  * Feature 044 / US7 — pure summary helper for the mobile Quick Order view.
  *
@@ -20,4 +22,35 @@ export function summarizeQuickOrderPreview(preview: {
     invalid: preview.rejected.length,
     units,
   };
+}
+
+/**
+ * The import's response as a preview: its rows past the import's limit (`row_limit_exceeded`, one
+ * per row) become one `summary.overflowCount` (PO ruling of 2026-11-08 on PR #942). The backend
+ * does the same on write; doing it here keeps a large file's overflow out of the request body.
+ */
+export function previewOfImport(imported: QuickOrderPreview): QuickOrderPreview {
+  const overflow = imported.rejected.filter((row) => row.reason === 'row_limit_exceeded').length;
+  if (overflow === 0) return imported;
+  const rejected = imported.rejected.filter((row) => row.reason !== 'row_limit_exceeded');
+  return {
+    ...imported,
+    rejected,
+    summary: {
+      ...imported.summary,
+      rejectedCount: rejected.length,
+      truncated: true,
+      overflowCount: (imported.summary.overflowCount ?? 0) + overflow,
+    },
+  };
+}
+
+/**
+ * Issue #3384 — the sentence of a preview with no recognised row: the file's missing
+ * `sku,quantity` header row when the import found none, otherwise that no row matched.
+ */
+export function previewEmptyKey(summary: {
+  missingHeader?: boolean;
+}): 'quickOrder.preview.missingHeader' | 'quickOrder.preview.noneMatched' {
+  return summary.missingHeader === true ? 'quickOrder.preview.missingHeader' : 'quickOrder.preview.noneMatched';
 }

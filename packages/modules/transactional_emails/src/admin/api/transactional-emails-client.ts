@@ -5,6 +5,9 @@ import type {
   EmailBlockDetail,
   EmailBlockSummary,
   EmailBranding,
+  EmailBrandingField,
+  EmailEmbedPreview,
+  EmailEmbedPreviewQuery,
   EmailPageBuilderDescriptor,
   EmailTemplateDetail,
   EmailTemplateSummary,
@@ -85,11 +88,24 @@ export const transactionalEmailsClient = {
   ): Promise<PreviewEmailResponse> =>
     unwrap(apiClient.post<Wrap<PreviewEmailResponse>>(`${BASE}/${encodeURIComponent(code)}/preview`, body)),
 
+  /** Issue #3776 — every block and template as a send would draw it, for the editor's preview. */
+  previewEmbeds: (query: EmailEmbedPreviewQuery): Promise<EmailEmbedPreview> => {
+    const params = new URLSearchParams({ language: query.language });
+    if (query.salesChannelId) params.set('salesChannelId', query.salesChannelId);
+    if (query.fallbackLanguage) params.set('fallbackLanguage', query.fallbackLanguage);
+    return unwrap(apiClient.get<Wrap<EmailEmbedPreview>>(`${BASE}/embeds?${params.toString()}`));
+  },
+
   // Branding (read + write)
   branding: (salesChannelId: string | null): Promise<EmailBranding> =>
     unwrap(apiClient.get<Wrap<EmailBranding>>(`${BASE}/branding${scopeQs(salesChannelId)}`)),
   putBranding: (salesChannelId: string | null, body: PutEmailBrandingRequest): Promise<EmailBranding> =>
     unwrap(apiClient.put<Wrap<EmailBranding>>(`${BASE}/branding${scopeQs(salesChannelId)}`, body)),
+  /** Issue #1588 — the channel inherits the all-channels value of each field again. */
+  resetBranding: (salesChannelId: string, fields: readonly EmailBrandingField[]): Promise<EmailBranding> => {
+    const params = new URLSearchParams({ salesChannelId, fields: fields.join(',') });
+    return unwrap(apiClient.delete<Wrap<EmailBranding>>(`${BASE}/branding?${params.toString()}`));
+  },
 
   // Blocks
   listBlocks: (salesChannelId?: string): Promise<{ items: EmailBlockSummary[] }> =>

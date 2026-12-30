@@ -37,6 +37,7 @@ import { main } from '../src/bin/endora.js';
 import { buildArgFlags, buildInputsFor } from '../src/lib/instance-build-inputs.js';
 import { DECLARATION_FILE } from '../src/inputs/declaration.js';
 import { resolveStorefrontSource, runNewStorefront } from '../src/new-storefront/index.js';
+import { SUPERVISOR_SCRIPT } from '../src/new-storefront/dockerfile.js';
 import {
   addressVariables,
   declaredVariablesOf,
@@ -966,6 +967,44 @@ describe('the scaffolded Dockerfile builds in the scaffolded tree', () => {
     expect(passed).toEqual([...buildArgFlags('storefront')]);
   });
 
+  /**
+   * Issue #152: the image's command is the supervising parent, which the run
+   * stage copies out of the build stage — so it has to be a file the scaffold
+   * writes, or the image builds and the container cannot start.
+   */
+  it('runs the supervising parent the scaffold writes, with the standalone server as its child', () => {
+    const plan = planned();
+    const dockerfile = fileOf(plan, 'Dockerfile');
+    expect(plan.files.map((file) => file.path)).toContain(SUPERVISOR_SCRIPT);
+    expect(dockerfile).toContain(
+      `COPY --from=build /app/storefront/${SUPERVISOR_SCRIPT} ./storefront/${SUPERVISOR_SCRIPT}\n`,
+    );
+    const commands = dockerfile.split('\n').filter((line) => /^CMD\s/.test(line));
+    expect(commands).toEqual([`CMD ["node", "storefront/${SUPERVISOR_SCRIPT}", "storefront/server.js"]`]);
+    // The reference image runs the same command, so the two cannot drift apart.
+    const reference = readFileSync(join(REPO_ROOT, 'storefront', 'Dockerfile'), 'utf8');
+    expect(reference.split('\n').filter((line) => /^CMD\s/.test(line))).toEqual(commands);
+  });
+
+  it('runs the server as the image\'s `node` user, which owns what Next.js writes at run time', () => {
+    const dockerfile = fileOf(planned(), 'Dockerfile');
+    const run = dockerfile
+      .slice(dockerfile.indexOf('FROM base AS run'))
+      .split('\n')
+      .filter((line) => line !== '' && !line.startsWith('#'));
+    expect(run.filter((line) => line.startsWith('USER '))).toEqual(['USER node']);
+    expect(run.indexOf('USER node')).toBeLessThan(run.findIndex((line) => line.startsWith('CMD ')));
+    // The standalone server writes its cache under `.next`, so that tree is the user's.
+    for (const tree of ['/app/storefront/.next/standalone', '/app/storefront/.next/static']) {
+      const copy = run.find((line) => line.includes(`--from=build ${tree}`) || line.includes(tree));
+      expect(copy, `the run stage copies ${tree}`).toBeDefined();
+      expect(copy).toContain('--chown=node:node');
+    }
+    // The reference image does the same, so the two cannot drift apart.
+    const reference = readFileSync(join(REPO_ROOT, 'storefront', 'Dockerfile'), 'utf8');
+    expect(reference.split('\n').filter((line) => /^USER\s/.test(line))).toEqual(['USER node']);
+  });
+
   it('keeps the environment file and installed trees out of the build context', () => {
     const ignore = fileOf(planned(), '.dockerignore').split('\n');
     // `.env` holds this storefront's REVALIDATE_SECRET: in the context, it would be in the image.
@@ -998,6 +1037,11 @@ describe('the scaffolded storefront keeps its secrets out of git', () => {
       await runNewStorefront({ dir: target, cwd: REPO_ROOT, inputs: REFERENCE_INPUTS });
       // The secret really is on disk, so the assertions below are about a real hazard.
       expect(readFileSync(join(target, '.env'), 'utf8')).toContain('REVALIDATE_SECRET=');
+      // The cookie key is the storefront's own and two correct values are
+      // interchangeable, so the run generates one rather than asking for it.
+      const cookieKey = /^STOREFRONT_COOKIE_SECRET=(.*)$/m.exec(readFileSync(join(target, '.env'), 'utf8'))?.[1] ?? '';
+      expect(Buffer.byteLength(cookieKey, 'utf8')).toBeGreaterThanOrEqual(32);
+      expect(cookieKey.startsWith('change-me')).toBe(false);
       expect(git(target, 'init', '-q').status).toBe(0);
 
       const probes = ['.env', '.env.local', 'node_modules/x', '.next/x', 'tsconfig.tsbuildinfo'];
@@ -1053,17 +1097,40 @@ describe('the scaffolded storefront keeps its secrets out of git', () => {
 
   it('reports no rewrite in a file it omits', () => {
     // A file left out is not written, so the report naming a rewrite inside it
-    // contradicted itself: `test/tailwind-module-package-sources.test.ts` had a
-    // glob retargeted and was then omitted for the script it imports.
+    // contradicted itself: a test had a glob retargeted and was then omitted for
+    // the script it imports.
+    const root = fixtureRepo({
+      storefrontFiles: {
+        'package.json': MANIFEST,
+        'app/page.tsx': 'export default () => null;\n',
+        'vitest.config.mts': "export default { test: { include: ['test/**/*.test.ts'] } };\n",
+        'test/repo-shape.test.ts':
+          "import { scan } from '../../scripts/scan.js';\n// @source '../../packages/**'\nscan();\n",
+        'test/kept.test.ts': "// @source '../../packages/**'\nexport {};\n",
+      },
+    });
+    try {
+      for (const repoRoot of [root, REPO_ROOT]) {
+        const reference = resolveReference(repoRoot);
+        const plan = planStorefront(reference, memberDirectories(reference.repoRoot), '/tmp/a');
+        const omitted = new Set(plan.omitted.map((entry) => entry.path));
+        if (repoRoot === root) expect([...omitted]).toEqual(['test/repo-shape.test.ts']);
+        expect(plan.rewrites.length).toBeGreaterThan(0);
+        expect(plan.rewrites.filter((rewrite) => omitted.has(rewrite.file)).map((rewrite) => rewrite.file)).toEqual([]);
+        // And every rewrite it does report is in a file it writes.
+        const written = new Set(plan.files.map((file) => file.path));
+        expect(plan.rewrites.filter((rewrite) => !written.has(rewrite.file)).map((rewrite) => rewrite.file)).toEqual([]);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves out no file of the reference storefront (issue #3234)', () => {
+    // A test there that imports a file from outside `storefront/` would be left out of every shop.
     const reference = resolveReference(REPO_ROOT);
     const plan = planStorefront(reference, memberDirectories(reference.repoRoot), '/tmp/a');
-    const omitted = new Set(plan.omitted.map((entry) => entry.path));
-    expect(omitted.size).toBeGreaterThan(0);
-    expect(plan.rewrites.length).toBeGreaterThan(0);
-    expect(plan.rewrites.filter((rewrite) => omitted.has(rewrite.file)).map((rewrite) => rewrite.file)).toEqual([]);
-    // And every rewrite it does report is in a file it writes.
-    const written = new Set(plan.files.map((file) => file.path));
-    expect(plan.rewrites.filter((rewrite) => !written.has(rewrite.file)).map((rewrite) => rewrite.file)).toEqual([]);
+    expect(plan.omitted).toEqual([]);
   });
 
   it('keeps every entry of the reference storefront\'s own `.gitignore`', () => {

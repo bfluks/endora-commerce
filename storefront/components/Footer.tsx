@@ -1,4 +1,10 @@
 import type { ReactNode } from 'react';
+import { LocalizedAnchor } from '../lib/i18n/localized-link';
+import type { FooterLinks, FooterPageSlug } from '../lib/footer-links';
+import { tForLocale, type MessageKey } from '../lib/i18n/messages';
+import type { ModulePresenceSet } from '../lib/api/module-presence';
+import { format } from '../lib/i18n/format';
+import { REFERENCE_BRAND_MARK, REFERENCE_BRAND_NAME } from '../lib/theme/reference-brand';
 
 /**
  * Industria-themed footer. Five-column dark layout with brand panel,
@@ -11,6 +17,19 @@ import type { ReactNode } from 'react';
 const COL_HEADING =
   'mb-[14px] font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#fafafa]';
 const COL_LINK = 'block py-[5px] text-[13px] text-[#a1a1aa] hover:text-white';
+
+/** The information pages of the "Support" column and of the legal row, each with its label. */
+const SUPPORT_PAGES = [
+  ['reklamacje', 'chrome.footer.support.returns'],
+  ['dostawa', 'chrome.footer.support.delivery'],
+  ['certyfikaty', 'chrome.footer.support.certificates'],
+  ['pomoc', 'chrome.footer.support.help'],
+] as const;
+const LEGAL_PAGES = [
+  ['regulamin', 'chrome.footer.terms'],
+  ['polityka-prywatnosci', 'chrome.footer.privacy'],
+  ['cookies', 'chrome.footer.cookies'],
+] as const;
 
 /**
  * Where the "Built with … Endora Commerce" credit points. The UTM parameters
@@ -51,106 +70,116 @@ function EndoraCommerceMark(props: { className?: string }): ReactNode {
 }
 
 export function Footer(props: {
-  cmsLinks?: Array<{ path: string; title: string }>;
+  /** The page's locale; the footer's copy is rendered in it. */
+  locale: string;
+  /**
+   * The request's effective enabled-set. Required, so no caller can render the
+   * module-owned links without asking: a module that is off contributes no
+   * footer link (Constitution XVII item 5, issue #666).
+   */
+  modules: ModulePresenceSet;
+  /** The links the shop's data decides (`getFooterLinks`). Required, so no caller renders a guess. */
+  links: FooterLinks;
+  /** The newsletter sign-up (`NewsletterSignup`, `place="footer"`). Without it the column is left out. */
+  newsletter?: ReactNode;
   top?: ReactNode;
   bottom?: ReactNode;
   copyright?: ReactNode;
 }): ReactNode {
-  const supportLinks = props.cmsLinks && props.cmsLinks.length > 0
-    ? props.cmsLinks
-    : [
-        { path: 'kontakt', title: 'Kontakt' },
-        { path: 'reklamacje', title: 'Reklamacje i zwroty' },
-        { path: 'dostawa', title: 'Dostawa i płatności' },
-        { path: 'certyfikaty', title: 'Certyfikaty i zgodność' },
-        { path: 'pomoc', title: 'Centrum pomocy' },
-      ];
+  const t = tForLocale(props.locale);
+  const linksTo = (entries: ReadonlyArray<readonly [FooterPageSlug, MessageKey]>) =>
+    entries.flatMap(([slug, label]) => {
+      const href = props.links.pages[slug];
+      return href === undefined ? [] : [{ href, label: t(label) }];
+    });
+  const { support: chosenSupport = null, legal: chosenLegal = [] } = props.links.chosen ?? {};
+  // One page, one place: a default link gives way to the same page in the operator's legal row.
+  const notChosenAsLegal = ({ href }: { href: string }): boolean => !chosenLegal.some((page) => page.href === href);
+  const supportPages = chosenSupport ?? linksTo(SUPPORT_PAGES).filter(notChosenAsLegal);
+  // The shop owes its visitors these pages, so a choice adds to them and never removes one.
+  const legalPages = [...chosenLegal, ...linksTo(LEGAL_PAGES).filter(notChosenAsLegal)];
+  const [builtWithBefore, builtWithAfter] = t('chrome.footer.builtWith').split('{heart}');
 
   return (
     <footer className="mt-[64px] bg-[#18181b] pt-[56px] pb-[28px] text-[#d4d4d8] dark:bg-[#050507]">
       <div className="mx-auto max-w-[1360px] px-[24px]">
         {props.top}
-        <div className="grid grid-cols-[2fr_repeat(4,1fr)] gap-8 border-b border-white/8 pb-9 max-[920px]:grid-cols-2">
+        <div className={`grid gap-8 border-b border-white/8 pb-9 max-[920px]:grid-cols-2 ${props.newsletter ? 'grid-cols-[2fr_repeat(4,1fr)]' : 'grid-cols-[2fr_repeat(3,1fr)]'}`}>
           <div>
             <div className="flex items-center gap-2.5">
-              <span className="industria-header__mark bg-white text-[var(--ink-900)]">IN</span>
-              <strong className="text-[16px] text-white">Industria</strong>
+              <span className="industria-header__mark bg-white text-[#18181b]">{REFERENCE_BRAND_MARK}</span>
+              <strong className="text-[16px] text-white">{REFERENCE_BRAND_NAME}</strong>
             </div>
             <p className="mt-[14px] max-w-[280px] leading-[1.5] text-[#a1a1aa]">
-              Hurtownia B2B komponentów przemysłowych. Łożyska, napędy, automatyka, elektryka,
-              pneumatyka i narzędzia. Wysyłka tego samego dnia, faktura z odroczonym terminem
-              płatności i pełna dokumentacja techniczna.
+              {t('chrome.footer.about')}
             </p>
           </div>
 
           <div>
-            <h5 className={COL_HEADING}>Sklep</h5>
-            <a className={COL_LINK} href="/catalog">Katalog</a>
-            <a className={COL_LINK} href="/c/fasteners">Łączniki</a>
-            <a className={COL_LINK} href="/c/tools">Narzędzia</a>
-            <a className={COL_LINK} href="/c/electronics">Elektronika</a>
-            <a className={COL_LINK} href="/c/safety">BHP</a>
-            <a className={COL_LINK} href="/quick-order">Quick Order</a>
+            <h5 className={COL_HEADING}>{t('chrome.footer.shop')}</h5>
+            <LocalizedAnchor className={COL_LINK} href="/catalog">{t('nav.catalog')}</LocalizedAnchor>
+            {props.links.categories.map(({ path, name }) => (
+              <LocalizedAnchor key={path} className={COL_LINK} href={path}>{name}</LocalizedAnchor>
+            ))}
+            {props.modules.isPresent('quick_order') ? (
+              <LocalizedAnchor className={COL_LINK} href="/quick-order">{t('nav.quickOrder')}</LocalizedAnchor>
+            ) : null}
           </div>
 
           <div>
-            <h5 className={COL_HEADING}>Konto B2B</h5>
-            <a className={COL_LINK} href="/account">Moje konto</a>
-            <a className={COL_LINK} href="/orders">Zamówienia</a>
-            <a className={COL_LINK} href="/invoices">Faktury</a>
-            <a className={COL_LINK} href="/quote-requests">RFQ — zapytania ofertowe</a>
-            <a className={COL_LINK} href="/shopping-lists">Listy zakupowe</a>
-            <a className={COL_LINK} href="/credit-limit">Limit kredytowy</a>
+            <h5 className={COL_HEADING}>{t('chrome.footer.account')}</h5>
+            <LocalizedAnchor className={COL_LINK} href="/account">{t('chrome.footer.myAccount')}</LocalizedAnchor>
+            <LocalizedAnchor className={COL_LINK} href="/orders">{t('chrome.footer.orders')}</LocalizedAnchor>
+            {props.modules.isPresent('quote_requests') ? (
+              <LocalizedAnchor className={COL_LINK} href="/quote-requests">
+                {t('chrome.footer.quoteRequests')}
+              </LocalizedAnchor>
+            ) : null}
+            {props.modules.isPresent('shopping_lists') ? (
+              <LocalizedAnchor className={COL_LINK} href="/shopping-lists">
+                {t('chrome.footer.shoppingLists')}
+              </LocalizedAnchor>
+            ) : null}
           </div>
 
           <div>
-            <h5 className={COL_HEADING}>Wsparcie</h5>
-            {supportLinks.map((l) => (
-              <a key={l.path} className={COL_LINK} href={`/${l.path}`}>
-                {l.title}
-              </a>
+            <h5 className={COL_HEADING}>{t('chrome.footer.support')}</h5>
+            <LocalizedAnchor className={COL_LINK} href="/kontakt">{t('chrome.footer.support.contact')}</LocalizedAnchor>
+            {props.links.consumers && props.modules.isPresent('returns') ? (
+              <LocalizedAnchor className={COL_LINK} href="/withdraw">{t('account.withdraw.here')}</LocalizedAnchor>
+            ) : null}
+            {supportPages.map(({ href, label }) => (
+              <LocalizedAnchor key={href} className={COL_LINK} href={href}>{label}</LocalizedAnchor>
             ))}
           </div>
 
-          <div>
-            <h5 className={COL_HEADING}>Newsletter techniczny</h5>
-            <p className="mb-3 text-[12px] text-[#a1a1aa]">
-              Nowości katalogowe, promocje cenowe i raporty dostępności.
-            </p>
-            <form action="/newsletter" method="POST">
-              <input
-                className="mb-2 w-full rounded-md border border-white/12 bg-white/4 px-2.5 py-2 text-[13px] text-white placeholder:text-[#71717a]"
-                type="email"
-                name="email"
-                placeholder="adres@firma.pl"
-                required
-              />
-              <button type="submit" className="btn btn--primary btn--block btn--sm">
-                Zapisz się
-              </button>
-            </form>
-          </div>
+          {props.newsletter ? (
+            <div className="max-[920px]:col-span-2">
+              <h5 className={COL_HEADING}>{t('chrome.footer.newsletter.heading')}</h5>
+              <p className="mb-3 text-[12px] text-[#a1a1aa]">{t('chrome.footer.newsletter.intro')}</p>
+              {props.newsletter}
+            </div>
+          ) : null}
         </div>
 
         {props.bottom}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-[22px] text-[12px] text-[#71717a]">
-          <span>
-            &copy; {new Date().getFullYear()} Industria B2B Sp. z o.o. · NIP 7251234567 · KRS
-            0000987654
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-[22px] text-[12px] text-[#a1a1aa]">
+          <span>{format(t('chrome.footer.legal'), { year: String(new Date().getFullYear()) })}</span>
           {props.copyright}
-          <span className="inline-flex gap-4">
-            <a className="text-[#a1a1aa] hover:text-white" href="/regulamin">Regulamin</a>
-            <a className="text-[#a1a1aa] hover:text-white" href="/polityka-prywatnosci">
-              Polityka prywatności
-            </a>
-            <a className="text-[#a1a1aa] hover:text-white" href="/cookies">Cookies</a>
-          </span>
+          {legalPages.length > 0 ? (
+            <span className="inline-flex gap-4">
+              {legalPages.map(({ href, label }) => (
+                <LocalizedAnchor key={href} className="text-[#a1a1aa] hover:text-white" href={href}>{label}</LocalizedAnchor>
+              ))}
+            </span>
+          ) : null}
         </div>
 
-        <p className="mt-[22px] flex flex-wrap items-center justify-center gap-x-2.5 gap-y-2 border-t border-white/8 pt-[22px] text-[12px] text-[#71717a]">
+        <p className="mt-[22px] flex flex-wrap items-center justify-center gap-x-2.5 gap-y-2 border-t border-white/8 pt-[22px] text-[12px] text-[#a1a1aa]">
           <span>
-            Built with <span aria-hidden="true">❤️</span> using
+            {builtWithBefore}
+            <span aria-hidden="true">❤️</span>
+            {builtWithAfter}
           </span>
           <a
             className="inline-flex items-center gap-2 text-[15px] font-semibold text-[#d4d4d8] hover:text-white"
@@ -159,7 +188,7 @@ export function Footer(props: {
             rel="noopener"
           >
             <EndoraCommerceMark className="h-7 w-7 shrink-0" />
-            Endora Commerce
+            {t('chrome.footer.builtWithProduct')}
           </a>
         </p>
       </div>

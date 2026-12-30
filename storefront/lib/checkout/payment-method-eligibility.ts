@@ -1,3 +1,4 @@
+import type { CheckoutPayer } from '@endora-commerce/contracts';
 import type { PaymentMethodSummary } from '../api/methods';
 
 /**
@@ -32,8 +33,8 @@ export function selectablePaymentMethods(
   buyer: {
     /** The organization's granted credit, or `null` when it holds no grant. */
     creditAvailable: number | null;
-    /** What the buyer would spend, in the same currency the limit is held in. */
-    cartTotal: number;
+    /** Optional confirmed amount to compare, in the same currency the limit is held in. */
+    cartTotal?: number | undefined;
   },
 ): PaymentMethodSummary[] {
   return methods.filter((m) => {
@@ -47,6 +48,19 @@ export function selectablePaymentMethods(
     // credit. The backend rejects an over-limit reservation anyway, but a
     // friendlier UX is to drop the option early.
     if (buyer.creditAvailable === null) return false;
-    return buyer.creditAvailable >= buyer.cartTotal;
+    return buyer.cartTotal === undefined || buyer.creditAvailable >= buyer.cartTotal;
   });
+}
+
+/**
+ * `specs/182-related-payers/` RP-16 (c) — the methods offered when a related payer pays: the
+ * payer's catalogue under the very rule {@link selectablePaymentMethods} applies to the buyer,
+ * fed the **payer's** available credit (`null` without a grant hides the credit-limit method).
+ */
+export function payerSelectablePaymentMethods(
+  methods: readonly PaymentMethodSummary[],
+  payer: Pick<CheckoutPayer, 'creditAvailable'>,
+  cartTotal?: number,
+): PaymentMethodSummary[] {
+  return selectablePaymentMethods(methods, { creditAvailable: payer.creditAvailable, cartTotal });
 }

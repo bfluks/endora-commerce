@@ -254,6 +254,8 @@ export type PushSubscriptionStats = z.infer<typeof PushSubscriptionStatsSchema>;
 /** Admin-readable PWA config. Secrets are reported as `*IsSet` flags only. */
 export const PwaAdminConfigSchema = z.object({
   salesChannelId: z.string().uuid().nullable(), // null = global scope
+  /** The channels with a value of their own for any PWA setting; a global save leaves those alone. */
+  channelsWithOwnValues: z.array(z.string().uuid()),
   appName: z.string(),
   shortName: z.string(),
   themeColor: z.string(),
@@ -369,4 +371,52 @@ export interface PushProviderRegistryPort {
   register(provider: PushProvider): void;
   get(key: string): PushProvider | undefined;
   resolveDefault(salesChannelId: string): Promise<PushProvider>;
+}
+
+// ---------------------------------------------------------------------------
+// (5) Internal port — `customerPushPort` (`specs/179-rfq-and-customer-notifications/`)
+// ---------------------------------------------------------------------------
+
+/** The automatic push category a producer pushes under; `order` stays on pwa's own subscription. */
+export type CustomerPushCategory = 'quote';
+
+export interface CustomerPushInput {
+  organizationId: string;
+  customerAccountId: string;
+  /** The channel whose push settings apply; `null` = the system default channel. */
+  salesChannelId: string | null;
+  category: CustomerPushCategory;
+  /** Already rendered by the caller in the language it chose. */
+  title: string;
+  body: string;
+  /** Storefront-relative path the notification opens. */
+  url: string;
+  /** Idempotency key; becomes `push_messages.source_event_id` under trigger `quote_request`. */
+  sourceKey: string;
+}
+
+export type CustomerPushOutcome =
+  | 'enqueued'
+  /** `pwa.push_enabled` or the category's setting is off on the channel. */
+  | 'skipped:switched_off'
+  /** The account's preference for the category is off. */
+  | 'skipped:customer_preference'
+  /** The account is deleted or anonymised. */
+  | 'skipped:no_account'
+  /** The account has no active device subscription. */
+  | 'skipped:no_subscription';
+
+/**
+ * Container name: `customerPushPort`. Owner: `pwa`
+ * (`specs/179-rfq-and-customer-notifications/` WP-10). Owner off: fails
+ * closed; callers decide presence first (D-60).
+ *
+ * Producer only: it writes the push message and enqueues pwa's own delivery
+ * worker; it never sends inline (Principle X). Gates, in order: channel →
+ * `pwa.push_enabled` and the category setting → account live → preference →
+ * subscriptions → enqueue. A repeated `sourceKey` answers `enqueued` and writes
+ * nothing (`push_messages_trigger_event_uniq`).
+ */
+export interface CustomerPushPort {
+  push(input: CustomerPushInput): Promise<CustomerPushOutcome>;
 }

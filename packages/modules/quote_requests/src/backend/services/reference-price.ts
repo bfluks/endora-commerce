@@ -1,4 +1,4 @@
-import { ERROR_CODES, type BuyerLinePricePort } from '@endora-commerce/contracts';
+import { ERROR_CODES, QUOTE_REQUEST_LINE_ITEMS_MAX, unitPriceHalfUp, type BuyerLinePricePort } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
 import { rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 
@@ -37,15 +37,27 @@ export interface ReferencePriceRequest {
   lines: readonly ReferencePriceLine[];
   /** Index-aligned with `lines`; a non-`null` entry is used as is and not resolved. */
   supplied?: ReadonlyArray<LineReference | null>;
+  /**
+   * Feature 160 — the currency the request's lines are priced in. Omitted, the
+   * reference is in the channel's default currency, which is a new request's
+   * currency. A caller whose lines carry another currency passes it: a quote
+   * based on another one keeps the base's currency on the base's channel
+   * (`specs/219-quote-base-document/`, research R-08), even after that channel's
+   * default has changed.
+   */
+  currencyCode?: string;
 }
 
 /**
- * How many lines one port call carries (threat model T11). An in-process
- * caller — cart conversion, quick order, a shopping list — is not bound by the
- * HTTP schema's 200-line cap, so a large request becomes several bounded
- * queries rather than one unbounded `IN` list.
+ * How many lines one port call carries (threat model T11): as many as one quote
+ * request holds (issue #943). The port resolves the buyer's pricing context once
+ * per call and reads the products in bounded chunks of its own, so a quote is one
+ * call — it was one call per 100 lines, each resolving the context again. An
+ * in-process caller — cart conversion, quick order, a shopping list — is not
+ * bound by the HTTP schema's cap, so a larger request still becomes several
+ * bounded calls.
  */
-export const REFERENCE_PRICE_CHUNK_SIZE = 100;
+export const REFERENCE_PRICE_CHUNK_SIZE = QUOTE_REQUEST_LINE_ITEMS_MAX;
 
 /**
  * One reference per line, index-aligned with `request.lines`; `null` = no
@@ -86,6 +98,7 @@ export async function resolveReferencePrices(
           organizationId: request.owner.organizationId,
         },
         salesChannelId: request.salesChannelId,
+        ...(request.currencyCode ? { currencyCode: request.currencyCode } : {}),
         lines: chunk.map(({ line, index }) => ({
           key: String(index),
           productId: line.productId,
@@ -95,12 +108,15 @@ export async function resolveReferencePrices(
       });
       for (const answer of answers) {
         if (!answer.price) continue;
-        const amount = Number(answer.price.amount);
-        if (!Number.isFinite(amount) || amount < 0) continue;
-        // What `numeric(12,2)` holds, checked on the stored text: a larger
+        // The resolver's decimal string at its four places, unrounded (owner
+        // ruling of 2026-10-25) — never through a JS number (review 2,
+        // finding 1 of release 0.108.0). Anything but a non-negative decimal
+        // stores no reference.
+        if (!RESOLVER_AMOUNT.test(answer.price.amount)) continue;
+        // What `numeric(14,4)` holds, checked on the stored text: a larger
         // amount would fail the insert. Such a line stores no reference
         // (research R2) rather than failing the customer's request.
-        const stored = amount.toFixed(2);
+        const stored = unitPriceHalfUp(answer.price.amount);
         if (!AMOUNT_PATTERN.test(stored)) continue;
         resolved.set(Number(answer.key), {
           amount: stored,
@@ -120,8 +136,11 @@ export async function resolveReferencePrices(
   return out;
 }
 
-/** At most ten integer digits — what `numeric(12,2)` holds — and at most two decimals. */
-const AMOUNT_PATTERN = /^\d{1,10}(\.\d{1,2})?$/;
+/** A non-negative decimal string, as a resolver answers an amount. */
+const RESOLVER_AMOUNT = /^\d+(?:\.\d+)?$/;
+
+/** At most ten integer digits — what `numeric(14,4)` holds — and at most four decimals. */
+const AMOUNT_PATTERN = /^\d{1,10}(\.\d{1,4})?$/;
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
 
 /**
@@ -130,7 +149,7 @@ const CURRENCY_PATTERN = /^[A-Z]{3}$/;
  *
  * Only a composed module can reach it (the HTTP body cannot), so a violation is
  * a programming error in that module, answered as one: a 500, not a 400 the
- * buyer could act on. It also keeps a value out of a `numeric(12,2)` column
+ * buyer could act on. It also keeps a value out of a `numeric(14,4)` column
  * that would otherwise fail half-way through the write.
  */
 export function assertValidSuppliedReferences(
@@ -150,7 +169,7 @@ export function assertValidSuppliedReferences(
   supplied.forEach((entry, index) => {
     if (entry === null) return;
     if (typeof entry.amount !== 'string' || !AMOUNT_PATTERN.test(entry.amount)) {
-      refuse(`[${index}].amount is not a non-negative decimal with at most two decimals`);
+      refuse(`[${index}].amount is not a non-negative decimal with at most four decimals`);
     }
     if (!Number.isFinite(Number(entry.amount))) {
       refuse(`[${index}].amount is not finite`);

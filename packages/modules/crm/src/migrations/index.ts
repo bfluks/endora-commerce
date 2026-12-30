@@ -15,6 +15,14 @@ import { Migration20261005T215329CrmOpportunityCustomFieldValues } from './20261
 import { Migration20261007T180600CrmOpportunityReferenceAdminUser } from './20261007T180600_crm_opportunity_reference_admin_user.js';
 import { Migration20261008T135701CrmOpportunityEvents } from './20261008T135701_crm_opportunity_events.js';
 import { Migration20261009T163307CrmOpportunityMessageReads } from './20261009T163307_crm_opportunity_message_reads.js';
+import { Migration20261027T020030CrmOpportunityReferenceDocuments } from './20261027T020030_crm_opportunity_reference_documents.js';
+import { Migration20261028T143444CrmOpportunityReferenceKinds } from './20261028T143444_crm_opportunity_reference_kinds.js';
+import { Migration20261109T163616CrmOpportunityValueChanges } from './20261109T163616_crm_opportunity_value_changes.js';
+import { Migration20261122T074243CrmOpportunityListSavedViews } from './20261122T074243_crm_opportunity_list_saved_views.js';
+import { Migration20261127T091624CrmOpportunityCommentCustomFieldValues } from './20261127T091624_crm_opportunity_comment_custom_field_values.js';
+import { Migration20261208T130308CrmQuoteLedMode } from './20261208T130308_crm_quote_led_mode.js';
+import { Migration20261227T120509CrmCommentsNotesWalkIndex } from './20261227T120509_crm_comments_notes_walk_index.js';
+import { Migration20261227T170946CrmOpportunityStalls } from './20261227T170946_crm_opportunity_stalls.js';
 
 export const migrations = [
   Migration20261005T132439CrmInit,
@@ -22,6 +30,14 @@ export const migrations = [
   Migration20261007T180600CrmOpportunityReferenceAdminUser,
   Migration20261008T135701CrmOpportunityEvents,
   Migration20261009T163307CrmOpportunityMessageReads,
+  Migration20261027T020030CrmOpportunityReferenceDocuments,
+  Migration20261028T143444CrmOpportunityReferenceKinds,
+  Migration20261109T163616CrmOpportunityValueChanges,
+  Migration20261122T074243CrmOpportunityListSavedViews,
+  Migration20261127T091624CrmOpportunityCommentCustomFieldValues,
+  Migration20261208T130308CrmQuoteLedMode,
+  Migration20261227T120509CrmCommentsNotesWalkIndex,
+  Migration20261227T170946CrmOpportunityStalls,
 ];
 
 export {
@@ -30,4 +46,12 @@ export {
   Migration20261007T180600CrmOpportunityReferenceAdminUser,
   Migration20261008T135701CrmOpportunityEvents,
   Migration20261009T163307CrmOpportunityMessageReads,
+  Migration20261027T020030CrmOpportunityReferenceDocuments,
+  Migration20261028T143444CrmOpportunityReferenceKinds,
+  Migration20261109T163616CrmOpportunityValueChanges,
+  Migration20261122T074243CrmOpportunityListSavedViews,
+  Migration20261127T091624CrmOpportunityCommentCustomFieldValues,
+  Migration20261208T130308CrmQuoteLedMode,
+  Migration20261227T120509CrmCommentsNotesWalkIndex,
+  Migration20261227T170946CrmOpportunityStalls,
 };

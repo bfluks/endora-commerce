@@ -1,12 +1,17 @@
-import { randomBytes } from 'crypto';
+import { randomUUID } from 'crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import { ERROR_CODES, WEBHOOK_BUILT_IN_EVENT_TYPES } from '@endora-commerce/contracts';
-import { HttpError } from '@endora-commerce/platform/http';
+import { ERROR_CODES, WEBHOOK_BUILT_IN_EVENT_TYPES, isUuidShape } from '@endora-commerce/contracts';
+import { HttpError, assertOutboundDestination, type OutboundGuardOptions } from '@endora-commerce/platform/http';
 import { Webhook } from '../entities/webhook.entity.js';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import { WebhookDelivery } from '../entities/webhook-delivery.entity.js';
 import { subscriptionReceivesOrganization } from './event-bridge.js';
+import {
+  makeCreateWebhookCommand,
+  makeDeleteWebhookCommand,
+  makeUpdateWebhookCommand,
+  type WebhookChange,
+} from '../commands/webhook.commands.js';
 
 /**
  * WebhookService (T229) — admin CRUD over Webhook subscriptions plus
@@ -14,11 +19,15 @@ import { subscriptionReceivesOrganization } from './event-bridge.js';
  *
  * Each created Webhook gets a freshly minted 64-char hex secret; the worker
  * uses the same secret to HMAC-sign each outbound POST.
+ *
+ * The subscription writes are Commands (issue #2474): the Command Bus runs
+ * each one and records its one audit entry in the write's own transaction.
  */
 export class WebhookService {
   constructor(
     private readonly emFactory: () => EntityManager,
-    private readonly auditLog?: AuditPort,
+    /** Issue #2474 — runs the subscription Commands, which record each write's audit entry. */
+    private readonly commandBus: Pick<CommandBus, 'run'>,
     /**
      * Every event type a subscription can receive at this moment — the built-in
      * ones and the contributed ones whose owner is present. Asked per write, so
@@ -27,7 +36,23 @@ export class WebhookService {
      * less, never more.
      */
     private readonly deliverableEventTypes: () => readonly string[] = () => WEBHOOK_BUILT_IN_EVENT_TYPES,
+    /**
+     * How a target URL is judged on save: resolved, and refused unless every
+     * address is public or allow-listed. Injected so a test resolves from a
+     * table; the default is the deployment's resolver and allow-list.
+     */
+    private readonly destination: OutboundGuardOptions = {},
   ) {}
+
+  /**
+   * A target URL must be a public address. Judged on create and when an update
+   * changes it — a URL the row already carries is not judged again, so a
+   * webhook saved before the rule can still be renamed or paused; its
+   * deliveries are refused at send time all the same.
+   */
+  async #assertDestination(url: string): Promise<void> {
+    await assertOutboundDestination(url, { ...this.destination, field: 'url' });
+  }
 
   /**
    * Refuse event types nothing delivers (issue #173).
@@ -55,12 +80,6 @@ export class WebhookService {
     );
   }
 
-  #audit(em: EntityManager, action: string, objectId: string, stateBefore: Record<string, unknown> | null, stateAfter: Record<string, unknown> | null): void {
-    if (this.auditLog) {
-      recordAuditFromContext(this.auditLog, em, { action, objectType: 'webhook', objectId, stateBefore, stateAfter });
-    }
-  }
-
   async list(): Promise<Webhook[]> {
     const em = this.emFactory();
     return em.find(Webhook, {}, { orderBy: { createdAt: 'desc' } });
@@ -68,11 +87,17 @@ export class WebhookService {
 
   async getById(id: string): Promise<Webhook> {
     const em = this.emFactory();
+    if (!isUuidShape(id)) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Webhook not found.');
     const webhook = await em.findOne(Webhook, { id });
     if (!webhook) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Webhook not found.');
     return webhook;
   }
 
+  /**
+   * Runs `webhook.create`. Event types nothing delivers (422) and a target URL
+   * that is not public are refused before it, so a refusal writes and records
+   * nothing.
+   */
   async create(input: {
     name: string;
     url: string;
@@ -82,62 +107,45 @@ export class WebhookService {
     createdByAdminUserId?: string;
   }): Promise<Webhook> {
     this.#assertDeliverable(input.eventTypes);
-    const em = this.emFactory();
-    const webhook = em.create(Webhook, {
-      name: input.name,
-      url: input.url,
-      eventTypes: input.eventTypes,
-      secret: randomBytes(32).toString('hex'),
-      organizationId: input.organizationId ?? null,
-      ...(input.createdByAdminUserId !== undefined
-        ? { createdByAdminUserId: input.createdByAdminUserId }
-        : {}),
-    });
-    em.persist(webhook);
-    this.#audit(em, 'webhook.create', webhook.id, null, {
-      name: webhook.name,
-      url: webhook.url,
-      organizationId: webhook.organizationId ?? null,
-    });
-    await em.flush();
-    return webhook;
+    await this.#assertDestination(input.url);
+    return this.commandBus.run(
+      makeCreateWebhookCommand(
+        {
+          name: input.name,
+          url: input.url,
+          eventTypes: input.eventTypes,
+          organizationId: input.organizationId ?? null,
+          ...(input.createdByAdminUserId !== undefined
+            ? { createdByAdminUserId: input.createdByAdminUserId }
+            : {}),
+        },
+        randomUUID(),
+      ),
+    );
   }
 
-  async update(
-    id: string,
-    patch: {
-      name?: string | undefined;
-      url?: string | undefined;
-      eventTypes?: string[] | undefined;
-      status?: 'active' | 'paused' | undefined;
-      /** Feature 062 — set to bind, null to make platform-wide. */
-      organizationId?: string | null | undefined;
-    },
-  ): Promise<Webhook> {
-    const em = this.emFactory();
-    const webhook = await em.findOne(Webhook, { id });
-    if (!webhook) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Webhook not found.');
-    if (patch.eventTypes !== undefined) this.#assertDeliverable(patch.eventTypes, webhook.eventTypes);
-    if (patch.name !== undefined) webhook.name = patch.name;
-    if (patch.url !== undefined) webhook.url = patch.url;
-    if (patch.eventTypes !== undefined) webhook.eventTypes = patch.eventTypes;
-    if (patch.status !== undefined) webhook.status = patch.status;
-    if (patch.organizationId !== undefined) webhook.organizationId = patch.organizationId;
-    this.#audit(em, 'webhook.update', webhook.id, null, {
-      name: webhook.name,
-      status: webhook.status,
-      organizationId: webhook.organizationId ?? null,
-    });
-    await em.flush();
-    return webhook;
+  /**
+   * Runs `webhook.update`. A malformed or unknown id is refused (404) first;
+   * then the change is judged against the stored row — added event types must
+   * be deliverable (422) and a changed target URL public (422) — **before** the
+   * Command runs, so the URL's DNS lookup never holds a transaction open and a
+   * refusal opens no Command, writing and recording nothing. A URL the row
+   * already carries is not judged again. The Command re-reads the row and
+   * refuses a webhook removed in between (404).
+   */
+  async update(id: string, patch: WebhookChange): Promise<Webhook> {
+    if (!isUuidShape(id)) throw notFound();
+    const stored = await this.emFactory().findOne(Webhook, { id });
+    if (!stored) throw notFound();
+    if (patch.eventTypes !== undefined) this.#assertDeliverable(patch.eventTypes, stored.eventTypes);
+    if (patch.url !== undefined && patch.url !== stored.url) await this.#assertDestination(patch.url);
+    return this.commandBus.run(makeUpdateWebhookCommand({ notFound }, id, patch));
   }
 
+  /** Runs `webhook.delete`. A malformed or unknown id is refused (404). */
   async remove(id: string): Promise<void> {
-    const em = this.emFactory();
-    const webhook = await em.findOne(Webhook, { id });
-    if (!webhook) throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Webhook not found.');
-    this.#audit(em, 'webhook.delete', webhook.id, { name: webhook.name }, null);
-    await em.removeAndFlush(webhook);
+    if (!isUuidShape(id)) throw notFound();
+    await this.commandBus.run(makeDeleteWebhookCommand({ notFound }, id));
   }
 
   /**
@@ -153,6 +161,9 @@ export class WebhookService {
     // command-coverage-ignore: delivery execution/bookkeeping — the config write
     // is audited separately; this is provider dispatch state.
     const em = this.emFactory();
+    if (!isUuidShape(deliveryId)) {
+      throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Webhook delivery not found.');
+    }
     const source = await em.findOne(WebhookDelivery, { id: deliveryId });
     if (!source) {
       throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Webhook delivery not found.');
@@ -172,7 +183,7 @@ export class WebhookService {
       status: 'pending',
       attemptCount: 0,
     });
-    await em.persistAndFlush(copy);
+    await em.persist(copy).flush();
     return copy;
   }
 
@@ -243,7 +254,11 @@ export class WebhookService {
         : {}),
       ...(input.lastError !== undefined ? { lastError: input.lastError } : {}),
     });
-    await em.persistAndFlush(row);
+    await em.persist(row).flush();
     return row;
   }
+}
+
+function notFound(): HttpError {
+  return new HttpError(404, ERROR_CODES.NOT_FOUND, 'Webhook not found.');
 }
