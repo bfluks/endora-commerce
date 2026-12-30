@@ -608,8 +608,8 @@ describe('tasks schema (163 init + 165 task management)', () => {
       return found;
     }
 
-    async function runOne(Migration: MigrationClass, direction: 'up' | 'down'): Promise<void> {
-      const migration = new Migration(orm.em.getDriver(), orm.config);
+    async function runOne(migrationClass: MigrationClass, direction: 'up' | 'down'): Promise<void> {
+      const migration = new migrationClass(orm.em.getDriver(), orm.config);
       await migration[direction]();
       for (const query of migration.getQueries()) await orm.em.getConnection().execute(query as string);
       migration.reset();

@@ -38,6 +38,12 @@ export interface OwnedRecordLabel {
   label: string;
   /** A second, quieter line — a title. */
   sublabel?: string;
+  /**
+   * The Organization an Opportunity or a Quote Request belongs to, by id only —
+   * what a new Task is prefilled with (`specs/226-department-tasks/` FR-005).
+   * Never shown as it is: its name is read through `OrganizationLinkReader`.
+   */
+  organizationId?: string;
 }
 
 export interface TaskRecordOwners {
@@ -83,7 +89,12 @@ export function createTaskRecordOwners(ports: TaskRecordOwnerPorts): TaskRecordO
       if (unique.length === 0) return out;
       if (kind === 'opportunity') {
         for (const record of await ports.opportunities.findByIds(unique)) {
-          out.set(record.id, { id: record.id, label: record.number, sublabel: record.title });
+          out.set(record.id, {
+            id: record.id,
+            label: record.number,
+            sublabel: record.title,
+            organizationId: record.organizationId,
+          });
         }
       } else if (kind === 'project') {
         // A Project merged into another one is named by its survivor, under
@@ -102,7 +113,7 @@ export function createTaskRecordOwners(ports: TaskRecordOwnerPorts): TaskRecordO
         // The quote desk's port reads one at a time; a text names a few.
         for (const id of unique) {
           const record = await ports.quoteRequests.findById(id);
-          if (record) out.set(record.id, { id: record.id, label: record.businessId });
+          if (record) out.set(record.id, { id: record.id, label: record.businessId, organizationId: record.organizationId });
         }
       }
       return out;

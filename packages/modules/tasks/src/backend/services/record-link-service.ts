@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import {
   ERROR_CODES,
+  TASK_LINKS_MAX,
   type OrderListPort,
   type OrderReadPort,
   type TaskLink,
@@ -11,7 +12,8 @@ import {
 } from '@endora-commerce/contracts';
 import { withCallerOptions, type CallerOptions, type CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
-import type { OrganizationLinkReader } from './organization-link-reader.js';
+import { assertMergeWritable } from '@endora-commerce/platform/tenancy';
+import type { OrganizationLinkOption, OrganizationLinkReader } from './organization-link-reader.js';
 import type { OwnerReadChecks } from './owner-read-permissions.js';
 import type { OwnedRecordLabel, SwitchableRecordKind, TaskRecordOwners } from './record-owners.js';
 import type { TaskReferenceService } from './reference-service.js';
@@ -63,6 +65,16 @@ function lookupOption(record: OwnedRecordLabel): TaskLookupOption {
   return { id: record.id, label: record.label, ...(record.sublabel ? { sublabel: record.sublabel } : {}) };
 }
 
+/** An Organization as the picker offers it: its name, and whether it is a private customer's (226 FR-060). */
+function organizationOption(organization: OrganizationLinkOption): TaskLookupOption {
+  return { id: organization.id, label: organization.label, personal: organization.personal };
+}
+
+/** Where the admin application shows an Organization. */
+function organizationUrl(id: string): string {
+  return `/organizations/${id}`;
+}
+
 /** A link as its audit states name it: the record, never its number. */
 function audited(target: { kind: TaskLinkKind; id: string }): { kind: TaskLinkKind; recordId: string } {
   return { kind: target.kind, recordId: target.id };
@@ -89,14 +101,18 @@ interface LinkRow {
 /**
  * A Task's links to the Opportunities, Orders and Quote Requests it is about
  * (`specs/165-task-management/` User Story 6, FR-031 – FR-033, research R-16),
- * kept in `task_record_links` by value.
+ * and to Organizations (`specs/226-department-tasks/` User Story 1, R13), kept
+ * in `task_record_links` by value, at most `TASK_LINKS_MAX` per Task.
  *
  * - **Validated when made, never after.** The record's owner is present, the
  *   caller holds that owner's read code (`crm:read`, `orders:read`; for a
  *   Quote Request `rfqs:handle`, issue #3238) and the owner's port finds the record — otherwise 422
  *   `TASK_LINK_INVALID`, the three alike. Presence is decided before the port
  *   is asked; nothing is caught. Removing a link is never validated: a link of
- *   a module that is off can be removed.
+ *   a module that is off can be removed. An Organization is linkable, named
+ *   and offered through `OrganizationLinkReader` alone: `customers:read` or
+ *   `customers:manage`, within the caller's reach, live — and missing, merged
+ *   away, out of reach and unreadable answer alike.
  * - **No effect on who sees the Task** (owner ruling Q2 = A). A link is a
  *   reference: shown to each reader through the same resolver as a reference
  *   to the record (`TaskReferenceService.resolveTargets`), *unavailable* to a
@@ -142,13 +158,33 @@ export class TaskRecordLinkService {
       [taskId],
     )) as LinkRow[];
     if (rows.length === 0) return [];
+    // An Organization is named by this module's one reader of Organizations
+    // (226 R13), every other kind as a reference to its record is.
+    const organizationRows = rows.filter((row) => row.record_kind === 'organization');
+    const organizations =
+      organizationRows.length > 0
+        ? await this.deps.organizations.readable(organizationRows.map((row) => row.record_id))
+        : new Map<string, OrganizationLinkOption>();
     const referenced = rows.filter((row) => row.record_kind !== 'organization');
-    const resolved = await this.deps.references.resolveTargets(
-      referenced.map((row) => ({ type: row.record_kind as Exclude<TaskLinkKind, 'organization'>, id: row.record_id })),
-    );
+    const resolved =
+      referenced.length > 0
+        ? await this.deps.references.resolveTargets(
+            referenced.map((row) => ({ type: row.record_kind as Exclude<TaskLinkKind, 'organization'>, id: row.record_id })),
+          )
+        : [];
     return rows.map((row) => {
-      const index = referenced.indexOf(row);
-      const reference = index === -1 ? undefined : resolved[index];
+      if (row.record_kind === 'organization') {
+        const organization = organizations.get(row.record_id);
+        return {
+          id: row.id,
+          kind: row.record_kind,
+          recordId: row.record_id,
+          available: organization !== undefined,
+          label: organization?.label ?? null,
+          url: organization ? organizationUrl(organization.id) : null,
+        };
+      }
+      const reference = resolved[referenced.indexOf(row)];
       return {
         id: row.id,
         kind: row.record_kind,
@@ -193,7 +229,21 @@ export class TaskRecordLinkService {
           // Unreachable past the check above, and kept: the column is not null.
           throw new Error('tasks: a record is linked by an administrator; the ambient actor is none.');
         }
-        const inserted = (await (em as EntityManager).execute(
+        const tx = em as EntityManager;
+        // The Task's row lock orders concurrent links of one Task, so its
+        // count of links is read once and the limit holds (226 FR-001).
+        await tx.execute(`select 1 from "tasks" where "id" = ? for update`, [task.id]);
+        const [held] = (await tx.execute(
+          `select count(*)::int as "links",
+                  count(*) filter (where "record_kind" = ? and "record_id" = ?)::int as "same"
+             from "task_record_links" where "task_id" = ?`,
+          [target.kind, target.id, task.id],
+        )) as Array<{ links: number; same: number }>;
+        if ((held?.same ?? 0) > 0) return { result: false, skipAudit: true };
+        if ((held?.links ?? 0) >= TASK_LINKS_MAX) throw linkInvalid();
+        // `specs/192-organization-merge/` FR-047: SQL the flush guard cannot see.
+        if (target.kind === 'organization') assertMergeWritable('organization', target.id);
+        const inserted = (await tx.execute(
           `insert into "task_record_links" ("task_id", "record_kind", "record_id", "linked_by_admin_user_id", "created_at")
              values (?, ?, ?, ?, now())
            on conflict do nothing returning "id"`,
@@ -240,16 +290,35 @@ export class TaskRecordLinkService {
    * `GET /tasks/lookups/records?kind=&id=` — one record as the pickers name it,
    * for a filter that arrived in an address (issue #502). The same two questions
    * as a search, by the same `purpose`: nothing for a kind the caller may not
-   * read — or, for `link`, not link — or whose owner is off.
+   * read — or, for `link`, not link — or whose owner is off. One Order, Quote
+   * Request or Opportunity also carries its Organization, when the caller may
+   * read that (`specs/226-department-tasks/` FR-005); the server never links it.
    */
   async record(kind: TaskLinkKind, id: string, purpose: TaskRecordLookupPurpose = 'link'): Promise<TaskLookupOption[]> {
+    if (kind === 'organization') return [...(await this.deps.organizations.readable([id])).values()].map(organizationOption);
+    let found: Array<{ option: TaskLookupOption; organizationId: string | undefined }>;
     if (kind === 'order') {
       if (!(await this.deps.mayRead.orders())) return [];
-      return (await this.deps.orders.findByIds([id])).map((order) => ({ id: order.id, label: order.businessId }));
+      found = (await this.deps.orders.findByIds([id])).map((order) => ({
+        option: { id: order.id, label: order.businessId },
+        organizationId: order.organizationId,
+      }));
+    } else {
+      if (!(await this.#mayReadSwitchable(kind, purpose))) return [];
+      found = [...(await this.deps.owners.labels(kind, [id])).values()].map((record) => ({
+        option: lookupOption(record),
+        organizationId: record.organizationId,
+      }));
     }
-    if (kind === 'organization') return [];
-    if (!(await this.#mayReadSwitchable(kind, purpose))) return [];
-    return [...(await this.deps.owners.labels(kind, [id])).values()].map(lookupOption);
+    // The record's Organization, which a new Task is prefilled with (226 FR-005,
+    // Q10) — named only to a reader who may read it, through the one reader.
+    const organizationIds = found.flatMap((entry) => (entry.organizationId ? [entry.organizationId] : []));
+    const organizations =
+      organizationIds.length > 0 ? await this.deps.organizations.readable(organizationIds) : new Map<string, OrganizationLinkOption>();
+    return found.map(({ option, organizationId }) => {
+      const organization = organizationId ? organizations.get(organizationId) : undefined;
+      return organization ? { ...option, organization: { ...organization } } : option;
+    });
   }
 
   /**
@@ -273,7 +342,7 @@ export class TaskRecordLinkService {
       });
       return page.rows.map((row) => ({ id: row.id, label: row.businessId }));
     }
-    if (kind === 'organization') return [];
+    if (kind === 'organization') return (await this.deps.organizations.search(typed, RECORD_LOOKUP_LIMIT)).map(organizationOption);
     if (!(await this.#mayReadSwitchable(kind, purpose))) return [];
     const found = await this.deps.owners.search(kind, typed, RECORD_LOOKUP_LIMIT);
     return found.map(lookupOption);
@@ -285,7 +354,7 @@ export class TaskRecordLinkService {
       if (!(await this.deps.mayRead.orders())) return new Set();
       return new Set((await this.deps.orders.findByIds([...ids])).map((order) => order.id));
     }
-    if (kind === 'organization') return new Set();
+    if (kind === 'organization') return new Set((await this.deps.organizations.readable(ids)).keys());
     if (!(await this.#mayReadSwitchable(kind, 'link'))) return new Set();
     return new Set((await this.deps.owners.labels(kind, ids)).keys());
   }

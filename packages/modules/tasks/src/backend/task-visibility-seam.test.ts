@@ -217,8 +217,9 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   // #502 — `tasks` by Creator, `task_assignees` joined to `tasks`: the pre-filter over each.
   'services/person-lookup-service.ts': 3,
   'services/priority-service.ts': 2,
-  // + `linkRecord`'s id of the link it wrote, keyed by the Task `loadVisible` handed out (186 R-23.5).
-  'services/record-link-service.ts': 4,
+  // + `linkRecord`'s id of the link it wrote, keyed by the Task `loadVisible` handed out (186 R-23.5);
+  // + its lock of that Task and its count of the Task's links, inside the link Command (226 FR-001).
+  'services/record-link-service.ts': 6,
   'services/relation-service.ts': 2,
   // #2535 — the relative reminders of the locked Task read first, then each moved or removed by its id.
   'services/reminder-schedule.ts': 4,

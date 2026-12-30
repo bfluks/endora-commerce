@@ -14,6 +14,7 @@ import {
 import { recordAuditFromContext, type Command } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
+import { assertMergeWritable } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 import { Task } from '../entities/task.entity.js';
 import { TaskAssignee } from '../entities/task-assignee.entity.js';
@@ -250,6 +251,11 @@ export function createTaskCommand(context: TaskContext | null, input: NewTaskFie
         });
         for (const tagId of tagIds) scoped.create(TaskTagAssignment, { taskId: id, tagId });
         for (const row of references) scoped.create(TaskReference, row);
+        // `specs/192-organization-merge/` FR-047: refused before the flush guard would be asked.
+        assertMergeWritable(
+          'organization',
+          links.filter((link) => link.kind === 'organization').map((link) => link.id),
+        );
         for (const link of links) {
           scoped.create(TaskRecordLink, {
             taskId: id,

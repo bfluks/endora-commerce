@@ -68,21 +68,21 @@ Q1 ──> 6
 
 ### Phase 1.2 — Linking, listing, prefilling
 
-- [ ] T007 [US1] Failing cases in `BT/integration/tasks/record-links.test.ts`: linking an Organization twice leaves one link and
+- [x] T007 [US1] Failing cases in `BT/integration/tasks/record-links.test.ts`: linking an Organization twice leaves one link and
   one history entry; the same `422` for missing, merged-away, out-of-reach and unreadable; the 21st link is refused; a reader
   without the read right gets `available: false` and no name, while a control reader gets the name; unlinking works for one who
   cannot read it; the audit entry of link and unlink names the kind and id and no Organization name; for a sales representative and three
   Organizations a link has a name exactly when `GET /admin/organizations/:id` answers them `200`.
-- [ ] T008 [US1] Implement in `TK/backend/services/record-link-service.ts`: `assertLinkable`, `linksOf`, `records`, `record` for the
+- [x] T008 [US1] Implement in `TK/backend/services/record-link-service.ts`: `assertLinkable`, `linksOf`, `records`, `record` for the
   kind `organization`; exclude it from `SWITCHABLE_CHECK`; do not touch `reference-service.ts`.
-- [ ] T009 [US1] Failing cases in `BT/contract/tasks/tasks-count.contract.test.ts`: tasks filtered by an Organization are
+- [x] T009 [US1] Failing cases in `BT/contract/tasks/tasks-count.contract.test.ts`: tasks filtered by an Organization are
   exactly the directly linked ones, not that of its order or branch; a task in a project the reader may not see is neither
   listed nor counted, and a control reader gets it.
-- [ ] T010 [US1] Make the filter accept the kind in `TK/backend/services/task-service.ts` and the routes, if T009 still fails.
-- [ ] T011 [US1] Failing cases in `BT/integration/tasks/record-links.test.ts`: the lookup of one order, quote request and
+- [x] T010 [US1] Make the filter accept the kind in `TK/backend/services/task-service.ts` and the routes, if T009 still fails.
+- [x] T011 [US1] Failing cases in `BT/integration/tasks/record-links.test.ts`: the lookup of one order, quote request and
   opportunity by id answers its Organization to a reader who may read it, and leaves it out for one who may not; with CRM off
   the lookup answers nothing.
-- [ ] T012 [US1] Implement the `organization` part of `record()` in `record-link-service.ts` and `record-owners.ts`.
+- [x] T012 [US1] Implement the `organization` part of `record()` in `record-link-service.ts` and `record-owners.ts`.
 
 **Verification**: T007, T011 (integration, real database), T009 (contract).
 

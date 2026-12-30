@@ -14,6 +14,7 @@ import { setupBackendServer, teardownBackendServer, type BackendServerHandle } f
 import { withModuleOff } from '../../helpers/off-state.js';
 import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { OrganizationSalesRepAssignment } from '../../helpers/package-entities.js';
+import { insertCompanyOrganization } from '../../helpers/organization-merge-conformance.js';
 import {
   createCrmOpportunity,
   restoreDefaultCrmWorkflow,
@@ -340,6 +341,223 @@ describe('tasks — links to Opportunities, Orders and Quote Requests (US6)', ()
     expect(await storedLinks(one.id)).toEqual([`order:${order.id}`]);
   });
 
+  // `specs/226-department-tasks/` User Story 1, FR-001 – FR-003, FR-060, R13 — an
+  // Organization is linked and named only to a reader holding `customers:read` or
+  // `customers:manage` who reaches it, while it is live; every other case answers
+  // alike, and its name reaches nobody else: not the answer, the error, the
+  // history or the audit row.
+  describe('links to an Organization (226 User Story 1)', () => {
+    const sql = <T = unknown>(statement: string, params: unknown[] = []) =>
+      h.em().fork().getConnection().execute(statement, params) as Promise<T>;
+    const nameOf = async (id: string): Promise<string> =>
+      (await sql<Array<{ name: string }>>(`select "name" from "organizations" where "id" = ?`, [id]))[0]!.name;
+    const auditRows = async (taskId: string): Promise<string[]> =>
+      (
+        await sql<Array<{ action: string; state: string }>>(
+          `select "action", coalesce("state_before"::text, '') || coalesce("state_after"::text, '') as "state"
+             from "audit_log_entries" where "object_id" = ? order by "acted_at", "id"`,
+          [taskId],
+        )
+      ).map((row) => `${row.action} ${row.state}`);
+
+    let customerReader: Person;
+    let customerWriter: Person;
+
+    beforeAll(async () => {
+      customerReader = await seedCrmAdmin(h.em(), 'links-customers-read', ['tasks:read', 'customers:read']);
+      customerWriter = await seedCrmAdmin(h.em(), 'links-customers-manage', ['tasks:read', 'tasks:write', 'customers:manage']);
+    });
+
+    afterAll(() => {
+      for (const person of [customerReader, customerWriter]) person?.undo();
+    });
+
+    it('links an Organization once — a second link changes nothing — and names it with its address', async () => {
+      const organization = await insertCompanyOrganization(h, 'Linked customer');
+      const name = await nameOf(organization);
+      const task = await create({ title: 'Call the customer' });
+      const first = await link(task.id, 'organization', organization);
+      expect(first.status).toBe(201);
+      expect(first.link).toMatchObject({
+        kind: 'organization',
+        recordId: organization,
+        available: true,
+        label: name,
+        url: `/organizations/${organization}`,
+      });
+      const again = await link(task.id, 'organization', organization);
+      expect(again.status).toBe(200);
+      expect(again.link.id).toBe(first.link.id);
+      expect(await storedLinks(task.id)).toEqual([`organization:${organization}`]);
+      const linkEntries = (await history(task.id)).filter((entry) => entry.action === 'tasks.task.link');
+      expect(linkEntries.map((entry) => [entry.before, entry.after])).toEqual([
+        [{ link: null }, { link: { kind: 'organization', recordId: organization } }],
+      ]);
+
+      // Created with the link: one link, named, and the create entry names it by kind and id.
+      const created = await create({
+        title: 'Created on the customer',
+        links: [
+          { kind: 'organization', id: organization },
+          { kind: 'organization', id: organization },
+        ],
+      });
+      expect(created.links.map((l) => [l.kind, l.recordId, l.available, l.label])).toEqual([
+        ['organization', organization, true, name],
+      ]);
+      expect((await history(created.id)).find((entry) => entry.action === 'tasks.task.create')?.after).toMatchObject({
+        links: [{ kind: 'organization', recordId: organization }],
+      });
+      for (const id of [task.id, created.id]) {
+        const rows = await auditRows(id);
+        expect(rows.some((row) => row.includes(organization))).toBe(true);
+        expect(rows.filter((row) => row.includes(name))).toEqual([]);
+      }
+    });
+
+    it('answers the same 422 for a missing, a deleted, a merged-away, an out-of-reach and an unreadable Organization — and writes nothing', async () => {
+      const codes = ['tasks:read', 'tasks:write', 'customers:read'];
+      const live = await insertCompanyOrganization(h, 'Reachable');
+      const deleted = await insertCompanyOrganization(h, 'Deleted');
+      await sql(`update "organizations" set "deleted_at" = now() where "id" = ?`, [deleted]);
+      const merged = await insertCompanyOrganization(h, 'Merged away');
+      await sql(
+        `update "organizations" set "deleted_at" = now(), "merged_into_organization_id" = ?, "merged_at" = now() where "id" = ?`,
+        [live, merged],
+      );
+      // Somebody else looks after this one, so a representative does not reach it.
+      const elsewhere = await seedCrmOrganization(h.em(), 'links org elsewhere');
+      const own = await insertCompanyOrganization(h, 'Rep own');
+      const rep = await seedCrmSalesRep(h.em(), [own], codes);
+      try {
+        const cases: Array<[string, string, Person['cookies']]> = [
+          ['missing', randomUUID(), admin],
+          ['deleted', deleted, admin],
+          ['merged away', merged, admin],
+          ['out of reach', elsewhere, rep.cookies],
+          ['unreadable', live, noCrm.cookies],
+        ];
+        // Everything but the request's own id.
+        const answerOf = (response: Awaited<ReturnType<typeof call>>) => {
+          const { requestId: _requestId, ...rest } = (response.json() as { error: Record<string, unknown> }).error;
+          return rest;
+        };
+        const answers: unknown[] = [];
+        for (const [label, id, cookies] of cases) {
+          const task = await create({ title: `Not linkable: ${label}` }, cookies);
+          const linked = await call('POST', `/${task.id}/links`, { kind: 'organization', id }, cookies);
+          refusal(linked, 422, 'TASK_LINK_INVALID');
+          answers.push(answerOf(linked));
+          const before = await sql(`select count(*)::int as n from "tasks"`);
+          const created = await call('POST', '', { title: `Never made: ${label}`, links: [{ kind: 'organization', id }] }, cookies);
+          refusal(created, 422, 'TASK_LINK_INVALID');
+          answers.push(answerOf(created));
+          expect(await sql(`select count(*)::int as n from "tasks"`), label).toEqual(before);
+          expect(await storedLinks(task.id), label).toEqual([]);
+          expect(linked.body, label).not.toContain(await nameOf(id).catch(() => '\u0000'));
+        }
+        expect(new Set(answers.map((answer) => JSON.stringify(answer))).size).toBe(1);
+
+        // The controls: each of them links what they may read.
+        const forRep = await create({ title: 'The representative’s own' }, rep.cookies);
+        expect((await link(forRep.id, 'organization', own, rep.cookies)).status).toBe(201);
+        const forWriter = await create({ title: 'The customer manager’s' }, customerWriter.cookies);
+        expect((await link(forWriter.id, 'organization', live, customerWriter.cookies)).status).toBe(201);
+      } finally {
+        rep.undo();
+        await h.em().nativeDelete(OrganizationSalesRepAssignment, { adminUserId: rep.adminUserId });
+      }
+    });
+
+    it('refuses the 21st link of a Task and still answers a record it already holds', async () => {
+      const organizations: string[] = [];
+      for (let n = 0; n < 21; n += 1) organizations.push(await insertCompanyOrganization(h, `Twenty ${n}`));
+      const task = await create({
+        title: 'Linked to twenty',
+        links: organizations.slice(0, 20).map((id) => ({ kind: 'organization', id })),
+      });
+      expect(task.links).toHaveLength(20);
+      refusal(await call('POST', `/${task.id}/links`, { kind: 'organization', id: organizations[20] }), 422, 'TASK_LINK_INVALID');
+      refusal(await call('POST', `/${task.id}/links`, { kind: 'order', id: order.id }), 422, 'TASK_LINK_INVALID');
+      expect((await link(task.id, 'organization', organizations[0]!)).status).toBe(200);
+      expect(await storedLinks(task.id)).toHaveLength(20);
+    });
+
+    it('shows a link unavailable, without the name, to a reader who may not read the Organization; a reader who may sees it', async () => {
+      const organization = await insertCompanyOrganization(h, 'Private customer name');
+      const name = await nameOf(organization);
+      const task = await create({ title: 'About a customer', links: [{ kind: 'organization', id: organization }] });
+      const response = await call('GET', `/${task.id}`, undefined, reader.cookies);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(TaskDetailResponseSchema.parse(response.json()).data.links).toEqual([unavailable('organization', organization)]);
+      expect(response.body).not.toContain(name);
+      for (const person of [customerReader, customerWriter]) {
+        expect((await read(task.id, person.cookies)).links).toEqual([
+          expect.objectContaining({ kind: 'organization', recordId: organization, available: true, label: name }),
+        ]);
+      }
+    });
+
+    it('lets one who cannot read the Organization remove its link, and records the kind and id without the name', async () => {
+      const organization = await insertCompanyOrganization(h, 'Unlinked customer');
+      const name = await nameOf(organization);
+      const task = await create({ title: 'Unlink me', links: [{ kind: 'organization', id: organization }] }, admin);
+      const [only] = (await read(task.id)).links;
+      const removed = await call('DELETE', `/${task.id}/links/${only!.id}`, undefined, noCrm.cookies);
+      expect(removed.statusCode, removed.body).toBe(204);
+      expect(await storedLinks(task.id)).toEqual([]);
+      const unlinkEntries = (await history(task.id)).filter((entry) => entry.action === 'tasks.task.unlink');
+      expect(unlinkEntries.map((entry) => [entry.before, entry.after])).toEqual([
+        [{ link: { kind: 'organization', recordId: organization } }, { link: null }],
+      ]);
+      expect((await auditRows(task.id)).filter((row) => row.includes(name))).toEqual([]);
+    });
+
+    it('offers a personal Organization in the picker, marked as a private customer, only to a reader who may read it (FR-060)', async () => {
+      const personal = await insertCompanyOrganization(h, 'Private customer');
+      // The fixture writes the row straight to its table, so the search column is filled here.
+      await sql(
+        `update "organizations" set "is_personal" = true, "tax_id" = null, "personal_account_id" = ?, "name_search" = lower("name") where "id" = ?`,
+        [randomUUID(), personal],
+      );
+      const name = await nameOf(personal);
+      const offered = async (cookies: Person['cookies']) => {
+        const response = await call('GET', `/lookups/records?kind=organization&q=${encodeURIComponent(name)}`, undefined, cookies);
+        expect(response.statusCode, response.body).toBe(200);
+        return TaskRecordLookupResponseSchema.parse(response.json()).data;
+      };
+      expect(await offered(customerReader.cookies)).toEqual([{ id: personal, label: name, personal: true }]);
+      expect(await offered(reader.cookies)).toEqual([]);
+      const task = await create({ title: 'For a private customer', links: [{ kind: 'organization', id: personal }] });
+      expect(task.links).toEqual([expect.objectContaining({ kind: 'organization', recordId: personal, available: true, label: name })]);
+    });
+
+    it('names an Organization to a sales representative exactly when GET /organizations/:id answers them 200', async () => {
+      const own = await insertCompanyOrganization(h, 'Rep book');
+      const nobodys = await insertCompanyOrganization(h, 'Nobody’s');
+      const elsewhere = await seedCrmOrganization(h.em(), 'links rep elsewhere');
+      const rep = await seedCrmSalesRep(h.em(), [own], ['tasks:read', 'customers:read']);
+      try {
+        const ids = [own, nobodys, elsewhere];
+        const task = await create({ title: 'Three customers', links: ids.map((id) => ({ kind: 'organization', id })) });
+        const links = (await read(task.id, rep.cookies)).links;
+        const answered: Record<string, number> = {};
+        for (const id of ids) {
+          const screen = await h.app.inject({ method: 'GET', url: `/api/v1/admin/organizations/${id}`, cookies: rep.cookies });
+          answered[id] = screen.statusCode;
+          const shown = links.find((l) => l.recordId === id);
+          expect(shown?.available, id).toBe(screen.statusCode === 200);
+          expect(shown?.label ?? null, id).toBe(screen.statusCode === 200 ? await nameOf(id) : null);
+        }
+        // Both outcomes occur: two are in the representative's reach, one is not.
+        expect(Object.values(answered).sort()).toEqual([200, 200, 404]);
+      } finally {
+        rep.undo();
+        await h.em().nativeDelete(OrganizationSalesRepAssignment, { adminUserId: rep.adminUserId });
+      }
+    });
+  });
+
   describe('the link picker — GET /tasks/lookups/records', () => {
     const records = async (kind: string, q: string, cookies = admin) => {
       const response = await call('GET', `/lookups/records?kind=${kind}&q=${encodeURIComponent(q)}`, undefined, cookies);
@@ -416,6 +634,38 @@ describe('tasks — links to Opportunities, Orders and Quote Requests (US6)', ()
       } finally {
         for (const person of [owner, rep]) person.undo();
         await h.em().nativeDelete(OrganizationSalesRepAssignment, { adminUserId: owner.adminUserId });
+      }
+    });
+
+    // `specs/226-department-tasks/` FR-005, Q10 — the form opened from an Order, a
+    // Quote Request or an Opportunity is prefilled with its Organization, which the
+    // lookup of that one record answers to a reader who may read the Organization.
+    it.each(KINDS)('answers the Organization of one %s by id to a reader who may read it, and leaves it out for one who may not', async (kind) => {
+      const { id } = target(kind);
+      const table = { opportunity: 'crm_opportunities', order: 'orders', quote_request: 'quote_requests' }[kind];
+      const [row] = (await h
+        .em()
+        .getConnection()
+        .execute(`select o."id", o."name" from "${table}" r join "organizations" o on o."id" = r."organization_id" where r."id" = ?`, [
+          id,
+        ])) as Array<{ id: string; name: string }>;
+      const mayRead = await seedCrmAdmin(h.em(), `links-prefill-${kind}`, ['tasks:read', READ_CODE[kind], 'customers:read']);
+      const mayNot = await seedCrmAdmin(h.em(), `links-prefill-not-${kind}`, ['tasks:read', READ_CODE[kind]]);
+      try {
+        expect(await byId(kind, id, mayRead.cookies)).toEqual([
+          expect.objectContaining({ id, organization: { id: row!.id, label: row!.name, personal: false } }),
+        ]);
+        const [withheld] = await byId(kind, id, mayNot.cookies);
+        expect(withheld).toMatchObject({ id });
+        expect(withheld).not.toHaveProperty('organization');
+        if (kind === 'opportunity') {
+          await withModuleOff('crm', 'deactivated', async () => {
+            expect(await byId(kind, id, mayRead.cookies)).toEqual([]);
+          });
+        }
+      } finally {
+        mayRead.undo();
+        mayNot.undo();
       }
     });
 
