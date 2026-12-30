@@ -1,8 +1,16 @@
+import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { CALENDAR_VIEWS, CalendarFrame, type CalendarFrameProps } from '@endora-commerce/admin-kit/components';
+import {
+  CALENDAR_VIEWS,
+  CalendarFrame,
+  type CalendarFrameProps,
+  type CalendarView,
+  type DayKey,
+} from '@endora-commerce/admin-kit/components';
 import { AppLanguageContext } from '@endora-commerce/admin-kit/i18n';
+import { useNarrowScreen } from '@endora-commerce/admin-kit/lib';
 import { renderWithI18n } from '../helpers/render-with-i18n';
 import { shippedCoreBundle } from '../helpers/core-bundle';
 
@@ -24,10 +32,14 @@ const GIVEN_TODAY = '2027-03-15';
 
 const MESSAGES = { loading: 'Reading the days', empty: 'Nothing on these days', error: 'The days could not be read' };
 
-function show(overrides: Partial<CalendarFrameProps> = {}): { onNavigate: ReturnType<typeof vi.fn>; onRetry: ReturnType<typeof vi.fn> } {
+function show(overrides: Partial<CalendarFrameProps> = {}): {
+  onNavigate: ReturnType<typeof vi.fn>;
+  onRetry: ReturnType<typeof vi.fn>;
+  unmount: () => void;
+} {
   const onNavigate = vi.fn();
   const onRetry = vi.fn();
-  renderWithI18n(
+  const { unmount } = renderWithI18n(
     <AppLanguageContext.Provider value={{ language: 'en', setLanguage: (): void => {} }}>
       <CalendarFrame
         views={['month', 'week']}
@@ -46,8 +58,45 @@ function show(overrides: Partial<CalendarFrameProps> = {}): { onNavigate: Return
     </AppLanguageContext.Provider>,
     EN,
   );
-  return { onNavigate, onRetry };
+  return { onNavigate, onRetry, unmount };
 }
+
+/** A caller that holds the view and the date, as a screen does, and records every move. */
+function Controlled(props: { onNavigate: (view: CalendarView, date: DayKey) => void }): ReactNode {
+  const [at, setAt] = useState<{ view: 'month' | 'week'; date: DayKey }>({ view: 'week', date: '2027-03-01' });
+  return (
+    <CalendarFrame
+      views={['month', 'week']}
+      view={at.view}
+      date={at.date}
+      today={GIVEN_TODAY}
+      onNavigate={(view, date): void => {
+        props.onNavigate(view, date);
+        setAt({ view, date });
+      }}
+      state="ready"
+      hasEntries
+      messages={MESSAGES}
+      onRetry={(): void => undefined}
+    >
+      <p>drawn days</p>
+    </CalendarFrame>
+  );
+}
+
+function showControlled(): ReturnType<typeof vi.fn> {
+  const onNavigate = vi.fn();
+  renderWithI18n(
+    <AppLanguageContext.Provider value={{ language: 'en', setLanguage: (): void => {} }}>
+      <Controlled onNavigate={onNavigate} />
+    </AppLanguageContext.Provider>,
+    EN,
+  );
+  return onNavigate;
+}
+
+const goToDateField = (): HTMLInputElement =>
+  screen.getByRole('textbox', { name: core('calendar.goToDate') }) as HTMLInputElement;
 
 describe('CalendarFrame — today is what it is told', () => {
   beforeEach(() => {
@@ -78,6 +127,18 @@ describe('CalendarFrame — today is what it is told', () => {
     expect(status).toHaveTextContent(MESSAGES.empty);
     expect(within(status).queryByRole('button')).toBeNull();
   });
+
+  it('marks the given today in the calendar of Go to date, not the browser’s', () => {
+    // The browser's day and the given one in the same month, so the grid shows both.
+    show({ date: '2026-10-01', today: '2026-10-20' });
+    fireEvent.click(within(goToDateField().parentElement as HTMLElement).getByRole('button'));
+    const grid = within(screen.getByRole('dialog')).getByRole('grid');
+    const marked = within(grid)
+      .getAllByRole('gridcell')
+      .filter((cell) => cell.getAttribute('aria-current') === 'date');
+    expect(marked).toEqual([within(grid).getByRole('gridcell', { name: 'Tuesday, October 20, 2026' })]);
+    expect(within(grid).getByRole('gridcell', { name: 'Thursday, October 8, 2026' }).getAttribute('aria-current')).toBeNull();
+  });
 });
 
 describe('CalendarFrame — Go to date', () => {
@@ -106,6 +167,100 @@ describe('CalendarFrame — Go to date', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenCalledWith('week', '2027-12-24');
   });
+
+  it('does not navigate to a year paused half-typed, and goes once the year is whole', () => {
+    const { onNavigate } = show();
+    const field = goToDateField();
+    // A year typed over a padded one passes through 0202 on its way to 2027: a whole date, not the one meant.
+    fireEvent.change(field, { target: { value: '12/24/0202' } });
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(onNavigate).not.toHaveBeenCalled();
+    // Control: the same field, the year finished, navigates.
+    fireEvent.change(field, { target: { value: '12/24/2027' } });
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('week', '2027-12-24');
+  });
+
+  it('starts an emptied field at the given today with an arrow key, and goes there', () => {
+    const { onNavigate } = show();
+    const field = goToDateField();
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.keyDown(field, { key: 'ArrowUp' });
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('week', GIVEN_TODAY);
+  });
+
+  it('goes to the typed date in the view switched to before its pause ended', () => {
+    const onNavigate = showControlled();
+    fireEvent.change(goToDateField(), { target: { value: '12/24/2027' } });
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+    fireEvent.click(screen.getByRole('radio', { name: core('calendar.view.month') }));
+    expect(onNavigate).toHaveBeenLastCalledWith('month', '2027-03-01');
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(onNavigate).toHaveBeenCalledTimes(2);
+    expect(onNavigate).toHaveBeenLastCalledWith('month', '2027-12-24');
+  });
+});
+
+describe('CalendarFrame — moving keeps the place', () => {
+  it('keeps the focus on Next once the date it moved to is drawn', async () => {
+    const onNavigate = showControlled();
+    const next = screen.getByRole('button', { name: core('calendar.next.week') });
+    const before = screen.getByRole('heading').textContent;
+    await userEvent.click(next);
+    expect(onNavigate).toHaveBeenCalledWith('week', '2027-03-08');
+    // The new range is drawn — its title is another — and the same button still has the focus.
+    expect(screen.getByRole('heading').textContent).not.toBe(before);
+    expect(next.isConnected).toBe(true);
+    expect(document.activeElement).toBe(next);
+  });
+});
+
+describe('CalendarFrame — before its days are known', () => {
+  it('disables Today, Previous, Next, Go to date and the switch, and says it is loading', () => {
+    show({ date: null, today: null, state: 'loading' });
+    expect(screen.getByRole('button', { name: core('calendar.today') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: core('calendar.previous.week') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: core('calendar.next.week') })).toBeDisabled();
+    expect(goToDateField()).toBeDisabled();
+    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent(MESSAGES.loading);
+  });
+
+  it('enables them all once it is given its days', () => {
+    show({ state: 'loading' });
+    expect(screen.getByRole('button', { name: core('calendar.today') })).toBeEnabled();
+    expect(screen.getByRole('button', { name: core('calendar.previous.week') })).toBeEnabled();
+    expect(screen.getByRole('button', { name: core('calendar.next.week') })).toBeEnabled();
+    expect(goToDateField()).toBeEnabled();
+    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeEnabled();
+  });
+
+  it('disables only Today when only today is unknown', () => {
+    show({ today: null });
+    expect(screen.getByRole('button', { name: core('calendar.today') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: core('calendar.next.week') })).toBeEnabled();
+  });
+
+  it('says it failed, and Retry calls back', async () => {
+    const { onRetry, onNavigate } = show({ date: null, today: null, state: 'error' });
+    const alert = screen.getByText(MESSAGES.error).closest('[role="alert"]') as HTMLElement;
+    await userEvent.click(within(alert).getByRole('button', { name: EN.core!['common.action.retry']! }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
 });
 
 describe('CalendarFrame — its states, in words', () => {
@@ -119,6 +274,20 @@ describe('CalendarFrame — its states, in words', () => {
     show({ hasEntries: true });
     expect(screen.getByRole('status')).toHaveTextContent(/^$/);
     expect(screen.getByText('drawn days').closest('[aria-busy="true"]')).toBeNull();
+  });
+
+  it('says a notice once the range is read, and not while loading or in error', () => {
+    const notice = 'Only part of the range is shown';
+    const ready = show({ notice });
+    expect(screen.getByRole('status')).toHaveTextContent(notice);
+    ready.unmount();
+    const loading = show({ notice, state: 'loading' });
+    expect(screen.getByRole('status')).toHaveTextContent(MESSAGES.loading);
+    expect(screen.getByRole('status')).not.toHaveTextContent(notice);
+    loading.unmount();
+    show({ notice, state: 'error' });
+    expect(screen.getByText(MESSAGES.error)).toBeInTheDocument();
+    expect(screen.getByRole('status')).not.toHaveTextContent(notice);
   });
 
   it('says it failed, and Retry calls back', async () => {
@@ -141,5 +310,58 @@ describe('CalendarFrame — the words of every view', () => {
         expect(PL.core![`${family}${view}`], `pl ${family}${view}`).toBeTruthy();
       }
     }
+  });
+});
+
+describe('useNarrowScreen', () => {
+  /** A window whose width can change, answering `max-width` queries and telling their listeners. */
+  function resizableWindow(initial: number): (width: number) => void {
+    let width = initial;
+    const lists: { query: string; listeners: Set<() => void> }[] = [];
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: (query: string): MediaQueryList => {
+        const max = Number(/max-width:\s*([\d.]+)px/.exec(query)?.[1] ?? Number.POSITIVE_INFINITY);
+        const entry = { query, listeners: new Set<() => void>() };
+        lists.push(entry);
+        return {
+          get matches(): boolean {
+            return width <= max;
+          },
+          media: query,
+          onchange: null,
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          addEventListener: (_type: string, listener: () => void): void => {
+            entry.listeners.add(listener);
+          },
+          removeEventListener: (_type: string, listener: () => void): void => {
+            entry.listeners.delete(listener);
+          },
+          dispatchEvent: () => false,
+        } as unknown as MediaQueryList;
+      },
+    });
+    return (next: number): void => {
+      width = next;
+      act(() => {
+        for (const entry of lists) for (const listener of entry.listeners) listener();
+      });
+    };
+  }
+
+  function Probe(): ReactNode {
+    return <p>{useNarrowScreen() ? 'narrow' : 'wide'}</p>;
+  }
+
+  it('follows the window as it is resized across 640 px, both ways', () => {
+    const resize = resizableWindow(1024);
+    render(<Probe />);
+    expect(screen.getByText('wide')).toBeInTheDocument();
+    resize(390);
+    expect(screen.getByText('narrow')).toBeInTheDocument();
+    resize(800);
+    expect(screen.getByText('wide')).toBeInTheDocument();
   });
 });

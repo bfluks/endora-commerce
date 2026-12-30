@@ -26,14 +26,21 @@ function isPlausibleDay(value: string): value is DayKey {
  * its own draft and navigates once the typing has paused — one move and at
  * most one read, instead of a calendar that jumps under the fingers.
  */
-function GoToDate(props: { id: string; label: string; date: DayKey; onGo: (date: DayKey) => void }): ReactNode {
-  const { id, label, date, onGo } = props;
-  const [draft, setDraft] = useState<string>(date);
+function GoToDate(props: {
+  id: string;
+  label: string;
+  /** Where the calendar is; `null` while it is not known, which disables the field. */
+  date: DayKey | null;
+  today: DayKey | null;
+  onGo: (date: DayKey) => void;
+}): ReactNode {
+  const { id, label, date, today, onGo } = props;
+  const [draft, setDraft] = useState<string>(date ?? '');
   const onGoRef = useRef(onGo);
   onGoRef.current = onGo;
 
   // The calendar moved by other means: the field follows.
-  useEffect(() => setDraft(date), [date]);
+  useEffect(() => setDraft(date ?? ''), [date]);
 
   useEffect(() => {
     if (draft === date || !isPlausibleDay(draft)) return undefined;
@@ -50,10 +57,13 @@ function GoToDate(props: { id: string; label: string; date: DayKey; onGo: (date:
         id={id}
         className="h-11 w-auto sm:h-9"
         value={draft}
+        // The arrow keys on an emptied field, and the calendar's mark, count the frame's today.
+        today={today ?? undefined}
+        disabled={date === null}
         onChange={(picked): void => setDraft(picked)}
         // An emptied or half-typed field left behind shows where the calendar is.
         onBlur={(): void => {
-          if (!isPlausibleDay(draft)) setDraft(date);
+          if (!isPlausibleDay(draft)) setDraft(date ?? '');
         }}
       />
     </div>
@@ -74,13 +84,20 @@ export interface CalendarFrameProps<V extends CalendarView = CalendarView> {
   view: V;
   /** The view drawn, when it is not the one asked for (CRM's agenda under 640 px). Defaults to `view`. */
   drawnView?: CalendarView | undefined;
-  /** The anchor day, controlled. */
-  date: DayKey;
+  /**
+   * The anchor day, controlled. `null` while the caller does not know it yet —
+   * a calendar whose first read answers its days is loading, or that read
+   * failed: *Previous*, *Next*, *Go to date* and the switch are disabled and no
+   * range title is drawn; the states and *Retry* work as ever.
+   */
+  date: DayKey | null;
   /**
    * The day it is, **as the caller counts it**. The frame never asks the
-   * browser: a calendar of tasks counts days in the server's zone.
+   * browser: a calendar of tasks counts days in the server's zone. `null`
+   * while it is not known: *Today* is disabled and no way back to today is
+   * offered.
    */
-  today: DayKey;
+  today: DayKey | null;
   onNavigate: (view: V, date: DayKey) => void;
   state: 'loading' | 'ready' | 'error';
   /** Whether anything is drawn in the range: an empty range is said, and the skip link needs a target. */
@@ -93,7 +110,10 @@ export interface CalendarFrameProps<V extends CalendarView = CalendarView> {
   toolbarExtra?: ReactNode;
   /** The line under the toolbar that names the zone the days and times are in. */
   timeZoneNote?: ReactNode;
-  /** The level of the range title; a day is one under it. */
+  /**
+   * The level of the range title. The frame draws no day headings; a caller
+   * that heads its days (CRM's agenda) puts them one level under this.
+   */
   titleHeading?: 'h2' | 'h3' | undefined;
   /** What is drawn: a month table, a week, a list of days. */
   children: ReactNode;
@@ -126,7 +146,7 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
   const drawn = props.drawnView ?? props.view;
   const loading = state === 'loading';
   const empty = state === 'ready' && !hasEntries;
-  const title = rangeTitle(drawn, date, language);
+  const title = date === null ? null : rangeTitle(drawn, date, language);
 
   // What the live region says. It is mounted before it has anything to say.
   const status = loading
@@ -134,7 +154,7 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
     : [...(empty ? [messages.empty] : []), ...(notice && state === 'ready' ? [notice] : [])].join(' ');
 
   return (
-    <section aria-labelledby={titleId} className="min-w-0 space-y-3">
+    <section aria-labelledby={title === null ? undefined : titleId} className="min-w-0 space-y-3">
       <div
         role="toolbar"
         aria-label={t('calendar.toolbar')}
@@ -143,7 +163,10 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
         <Button
           variant="outline"
           className="min-h-11 sm:min-h-9"
-          onClick={(): void => onNavigate(props.view, today)}
+          disabled={today === null}
+          onClick={(): void => {
+            if (today !== null) onNavigate(props.view, today);
+          }}
         >
           {t('calendar.today')}
         </Button>
@@ -152,7 +175,10 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
           size="icon"
           className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9"
           aria-label={t(`calendar.previous.${drawn}`)}
-          onClick={(): void => onNavigate(props.view, shiftDate(drawn, date, -1))}
+          disabled={date === null}
+          onClick={(): void => {
+            if (date !== null) onNavigate(props.view, shiftDate(drawn, date, -1));
+          }}
         >
           <ChevronLeft aria-hidden="true" />
         </Button>
@@ -161,22 +187,31 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
           size="icon"
           className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9"
           aria-label={t(`calendar.next.${drawn}`)}
-          onClick={(): void => onNavigate(props.view, shiftDate(drawn, date, 1))}
+          disabled={date === null}
+          onClick={(): void => {
+            if (date !== null) onNavigate(props.view, shiftDate(drawn, date, 1));
+          }}
         >
           <ChevronRight aria-hidden="true" />
         </Button>
         {/* Polite: moving announces the range that is now shown. */}
-        <TitleHeading
-          id={titleId}
-          aria-live="polite"
-          className="m-0 mr-auto min-w-0 text-lg font-semibold [overflow-wrap:anywhere] first-letter:uppercase"
-        >
-          {title}
-        </TitleHeading>
+        {title === null ? (
+          // No range yet: an empty heading would be announced as one; the space it takes is kept.
+          <span aria-hidden="true" className="mr-auto" />
+        ) : (
+          <TitleHeading
+            id={titleId}
+            aria-live="polite"
+            className="m-0 mr-auto min-w-0 text-lg font-semibold [overflow-wrap:anywhere] first-letter:uppercase"
+          >
+            {title}
+          </TitleHeading>
+        )}
         <GoToDate
           id={`${groupName}-goto`}
           label={t('calendar.goToDate')}
           date={date}
+          today={today}
           onGo={(next): void => onNavigate(props.view, next)}
         />
         {views.length > 1 ? (
@@ -185,7 +220,10 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
             name={`${groupName}-view`}
             value={props.view}
             options={views.map((option) => ({ value: option, label: t(`calendar.view.${option}`) }))}
-            onChange={(next): void => onNavigate(next, date)}
+            disabled={date === null}
+            onChange={(next): void => {
+              if (date !== null) onNavigate(next, date);
+            }}
           />
         ) : null}
         {toolbarExtra}
@@ -214,7 +252,7 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
       >
         {status ? <CalendarDays aria-hidden="true" className="size-4 shrink-0" /> : null}
         <span>{status}</span>
-        {empty && date !== today ? (
+        {empty && today !== null && date !== today ? (
           <Button
             variant="outline"
             size="sm"
