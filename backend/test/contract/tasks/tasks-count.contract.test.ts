@@ -96,7 +96,7 @@ describe('tasks (contract) — GET /tasks/count (spec 183)', () => {
     // A context type whose owner lets the caller see one record and not another.
     seer = await seedCrmAdmin(h.em(), 'tasks-count-seer', ['tasks:read']);
     // The seer sees the hidden context too: the control reader of a Task in it.
-    const seen = (adminUserId: string | undefined) =>
+    const seen = (adminUserId: string | undefined): string[] =>
       adminUserId === seer.adminUserId ? [shownContext, hiddenContext] : [shownContext];
     const actor = () => {
       const current = getTenantContext()?.actor;
