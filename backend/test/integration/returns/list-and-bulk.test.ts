@@ -174,8 +174,8 @@ describe('returns — admin list, bulk, saved views (US8)', () => {
   it('refuses a body over the size caps with 400', async () => {
     for (const extra of [
       { filters: { q: 'x'.repeat(9000) } },
-      { visibleColumns: Array.from({ length: 65 }, (_, i) => `c${i}`) },
-      { visibleColumns: ['c'.repeat(65)] },
+      { visibleColumns: Array.from({ length: 101 }, (_, i) => `c${i}`) },
+      { visibleColumns: ['c'.repeat(81)] },
       { sort: { field: 'f'.repeat(65), dir: 'asc' } },
     ]) {
       const res = await createView({ name: `Caps ${run}`, ...extra });

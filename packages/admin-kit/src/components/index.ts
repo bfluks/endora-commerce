@@ -198,7 +198,7 @@ export type { KanbanBoardLabels, KanbanBoardProps, KanbanCardRenderState, Kanban
 export { ListLayoutButton } from './list-layout/ListLayoutButton.js';
 export type { ListLayoutButtonProps } from './list-layout/ListLayoutButton.js';
 export { nextStoredLayout, resolveLayout, withContextualColumn } from './list-layout/resolve-layout.js';
-export type { LayoutColumn, ListLayoutEntry, ListLayoutSource, ResolvedLayout } from './list-layout/resolve-layout.js';
+export type { LayoutColumn, ListLayoutEntry, ListLayoutSource, ListLayoutView, ResolvedLayout } from './list-layout/resolve-layout.js';
 export { useListLayout } from './list-layout/use-list-layout.js';
 export type { ListLayout, UseListLayoutOptions } from './list-layout/use-list-layout.js';
 export { ReorderAnnouncer } from './reorder/ReorderAnnouncer.js';

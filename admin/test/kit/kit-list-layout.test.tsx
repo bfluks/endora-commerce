@@ -4,7 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN_PREFERENCES_DEFAULTS, type AdminPreferences } from '@endora-commerce/contracts';
 import { AuthProvider, apiClient } from '@endora-commerce/admin-kit/lib';
-import { ListLayoutButton, useListLayout, type LayoutColumn } from '@endora-commerce/admin-kit/components';
+import {
+  ListLayoutButton,
+  useListLayout,
+  type LayoutColumn,
+  type ListLayoutView,
+} from '@endora-commerce/admin-kit/components';
 import { adminSession } from '../helpers/render-with-session';
 import { renderWithI18n } from '../helpers/render-with-i18n';
 import { shippedCoreBundle } from '../helpers/core-bundle';
@@ -39,8 +44,14 @@ const COLUMNS: LayoutColumn<Row>[] = [
   column('city', 'City', { builtIn: false }),
 ];
 
-function Harness({ columns = COLUMNS }: { columns?: LayoutColumn<Row>[] }): ReactElement {
-  const layout = useListLayout({ listId: 'organizations', columns });
+function Harness({
+  columns = COLUMNS,
+  view = null,
+}: {
+  columns?: LayoutColumn<Row>[];
+  view?: ListLayoutView | null;
+}): ReactElement {
+  const layout = useListLayout({ listId: 'organizations', columns, view });
   return (
     <div>
       <output data-testid="drawn">{layout.columns.map((c) => c.id).join(',')}</output>
@@ -76,17 +87,26 @@ function renderList(
 ) {
   server.listLayouts = structuredClone(stored);
   const session = { ...adminSession({ permissions: ['*'] }), preferences: loaded ? structuredClone(server) : null };
-  const tree = (offered: LayoutColumn<Row>[]): ReactElement => (
+  let current: { offered: LayoutColumn<Row>[]; applied: ListLayoutView | null } = { offered: columns, applied: null };
+  const tree = (): ReactElement => (
     <StrictMode>
       <AuthProvider initial={session}>
-        <Harness columns={offered} />
+        <Harness columns={current.offered} view={current.applied} />
       </AuthProvider>
     </StrictMode>
   );
-  const view = renderWithI18n(tree(columns), core);
+  const rendered = renderWithI18n(tree(), core);
   /** The screen offers other columns now (a custom field that loads late, a permission). */
-  const offer = (offered: LayoutColumn<Row>[]): void => view.rerender(tree(offered));
-  return { ...view, offer };
+  const offer = (offered: LayoutColumn<Row>[]): void => {
+    current = { ...current, offered };
+    rendered.rerender(tree());
+  };
+  /** The screen applies a saved view's columns, a new object for each view applied, or clears it. */
+  const apply = (applied: ListLayoutView | null): void => {
+    current = { ...current, applied };
+    act(() => rendered.rerender(tree()));
+  };
+  return { ...rendered, offer, apply };
 }
 
 const drawn = (): string => screen.getByTestId('drawn').textContent ?? '';
@@ -563,6 +583,64 @@ describe('ListLayoutButton', () => {
     await waitFor(() =>
       expect(server.listLayouts).toEqual({ organizations: ['name', 'cf.region', 'status', 'city'] }),
     );
+  });
+
+  describe('under an applied saved view (FR-014, Q-15)', () => {
+    it('draws the view, keeps a change in memory until the view goes, and never writes the own layout', async () => {
+      const user = userEvent.setup();
+      const { apply } = renderList({ organizations: ['status', 'vat'] });
+      apply({ columns: ['city', 'vat'], ordered: false });
+      expect(drawn()).toBe('name,vat,city');
+      await openDialog(user);
+      expect(within(dialog()).queryByRole('button', { name: say('listLayout.restore') })).toBeNull();
+      expect(dialog()).toHaveTextContent(say('listLayout.viewInUse'));
+      await user.click(checkboxOf('Status'));
+      await user.click(arrowOf('Status', 'up', 'touch'));
+      expect(drawn()).toBe('name,vat,status,city');
+      // Another view applied drops that change; so does clearing it.
+      apply({ columns: ['city', 'vat'], ordered: false });
+      expect(drawn()).toBe('name,vat,city');
+      await user.click(checkboxOf('Status'));
+      apply(null);
+      expect(drawn()).toBe('name,status,vat');
+      expect(patchSpy).not.toHaveBeenCalled();
+      expect(server.listLayouts).toEqual({ organizations: ['status', 'vat'] });
+      // Positive control: with no view applied, the same gesture is the own layout's and is written.
+      await user.click(checkboxOf('City'));
+      await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'status', 'vat', 'city'] }));
+    });
+
+    it("clearing the view during a grab ends it, cancelled, and never stores the view's columns", async () => {
+      const user = userEvent.setup();
+      const { apply } = renderList({ organizations: ['status', 'vat'] });
+      apply({ columns: ['city', 'vat', 'status'], ordered: true });
+      await openDialog(user);
+      await grabAndMove(user, 'Status', '{ArrowUp}');
+      expect(drawn()).toBe('name,city,status,vat');
+      apply(null);
+      expect(drawn()).toBe('name,status,vat');
+      expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
+      expect(status()).toBe(say('listLayout.reorder.cancelled', { label: 'Status', index: 2, total: 3 }));
+      // What would have been the drop picks the column up again; Escape lets it go.
+      await user.keyboard(' {Escape}');
+      expect(patchSpy).not.toHaveBeenCalled();
+      expect(server.listLayouts).toEqual({ organizations: ['status', 'vat'] });
+    });
+
+    it('applying a view during a grab ends it, cancelled, and stores nothing', async () => {
+      const user = userEvent.setup();
+      const { apply } = renderList({ organizations: ['status', 'vat'] });
+      await openDialog(user);
+      await grabAndMove(user, 'Status', '{ArrowDown}');
+      expect(drawn()).toBe('name,vat,status');
+      apply({ columns: ['status', 'city'], ordered: true });
+      expect(drawn()).toBe('name,status,city');
+      expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
+      await user.click(closeButton());
+      expect(drawn()).toBe('name,status,city');
+      expect(patchSpy).not.toHaveBeenCalled();
+      expect(server.listLayouts).toEqual({ organizations: ['status', 'vat'] });
+    });
   });
 
   it('axe finds nothing in the open dialog, with a column in each group', async () => {

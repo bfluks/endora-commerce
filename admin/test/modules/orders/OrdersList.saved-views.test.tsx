@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import type { SavedListView } from '@endora-commerce/contracts';
+import { ADMIN_PREFERENCES_DEFAULTS, type SavedListView } from '@endora-commerce/contracts';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, withSession } from '../../helpers/render-with-session';
 import { installOffsetParentShim } from '../../helpers/layout-shim';
@@ -49,10 +49,14 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 installOffsetParentShim();
 
 const { OrdersList } = await import('../../../../packages/modules/orders/src/admin/pages/OrdersList');
+/** The client the preferences store writes through: the kit's own, not the mocked barrel's. */
+const { apiClient: preferencesClient } = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>(
+  '@endora-commerce/admin-kit/lib',
+);
 
 const OWNER = '00000000-0000-4000-8000-0000000000a1';
 
-/** The page's default columns, in option order (`OrdersList.tsx` `DEFAULT_VISIBLE`). */
+/** The page's built-in columns, in order. */
 const DEFAULT_COLUMNS = ['order', 'placedAt', 'salesChannel', 'customer', 'org', 'status', 'payment', 'total'];
 
 function view(id: string, name: string, rest: Partial<SavedListView>): SavedListView {
@@ -146,8 +150,32 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function renderList(): Promise<ReturnType<typeof userEvent.setup>> {
+/** Every layout the preferences store sent, in order. */
+let layoutWrites: unknown[];
+
+beforeEach(() => {
+  layoutWrites = [];
+  const stored = structuredClone(ADMIN_PREFERENCES_DEFAULTS);
+  vi.spyOn(preferencesClient, 'patch').mockImplementation(async (_path: string, body: unknown) => {
+    const layouts = (body as { listLayouts?: Record<string, string[] | null> }).listLayouts;
+    if (layouts !== undefined) {
+      layoutWrites.push(layouts);
+      for (const [list, layout] of Object.entries(layouts)) {
+        if (layout === null) delete stored.listLayouts[list];
+        else stored.listLayouts[list] = layout;
+      }
+    }
+    return { data: structuredClone(stored) };
+  });
+});
+
+/**
+ * Renders the list; `ownLayout` is the order list's layout stored in the admin's
+ * preferences, which are then loaded. Without it the session carries none.
+ */
+async function renderList(ownLayout?: string[]): Promise<ReturnType<typeof userEvent.setup>> {
   const user = userEvent.setup();
+  const session = adminSession({ permissions: ['*'] });
   renderWithI18n(
     <StrictMode>
       {withSession(
@@ -155,7 +183,12 @@ async function renderList(): Promise<ReturnType<typeof userEvent.setup>> {
           <OrdersList />
         </MemoryRouter>,
         // The kit pager reads the admin's remembered page size, inside the session (issue #1500).
-        { session: adminSession({ permissions: ['*'] }) },
+        {
+          session:
+            ownLayout === undefined
+              ? session
+              : { ...session, preferences: { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: { orders: ownLayout } } },
+        },
       )}
     </StrictMode>,
     { core: en as Record<string, string> },
@@ -168,6 +201,14 @@ async function renderList(): Promise<ReturnType<typeof userEvent.setup>> {
 
 function savedViewsSelect(): HTMLSelectElement {
   return screen.getByRole('combobox', { name: 'Saved views' }) as HTMLSelectElement;
+}
+
+/** The table's column headers between the selection column, always first, and the row menu's, always last. */
+function headers(): string[] {
+  const all = within(screen.getByRole('table')).getAllByRole('columnheader');
+  expect(within(all[0]!).getByRole('checkbox')).toBeInTheDocument();
+  expect(all.at(-1)!.textContent).toBe('');
+  return all.slice(1, -1).map((header) => header.textContent ?? '');
 }
 
 function sortSelect(): HTMLSelectElement {
@@ -216,16 +257,19 @@ describe('OrdersList — saved views on the kit control (feature 147, #288)', ()
     const statuses = await openMultiSelect(user, 'Status');
     await user.click(within(statuses).getByLabelText('New (1)'));
     await user.selectOptions(sortSelect(), 'total:desc');
-    const columns = await openMultiSelect(user, 'Columns');
-    await user.click(within(columns).getByLabelText('Payment method'));
-    await user.click(within(columns).getByLabelText('Sales channel'));
+    await user.click(screen.getByRole('button', { name: 'Columns' }));
+    const columns = await screen.findByRole('dialog', { name: 'Columns' });
+    await user.click(within(columns).getByRole('checkbox', { name: 'Payment method' }));
+    await user.click(within(columns).getByRole('checkbox', { name: 'Sales channel' }));
+    await user.click(within(columns).getByRole('button', { name: 'Close' }));
 
+    // In the order drawn, and never the selection column (FR-008).
     expect(await saveAs(user, '  Mine  ')).toEqual({
       name: 'Mine',
       shared: false,
       filters: { status: ['new'] },
       sort: { field: 'total', dir: 'desc' },
-      visibleColumns: ['order', 'placedAt', 'customer', 'org', 'status', 'payment', 'paymentMethod', 'total'],
+      visibleColumns: ['order', 'placedAt', 'customer', 'org', 'status', 'payment', 'total', 'paymentMethod'],
     });
     expect(api.patch).not.toHaveBeenCalled();
   });
@@ -247,7 +291,7 @@ describe('OrdersList — saved views on the kit control (feature 147, #288)', ()
     });
   });
 
-  it('an empty column list loads the default columns, and filters are replaced rather than merged', async () => {
+  it('an empty column list leaves the layout in place, here the built-in one, and filters are replaced rather than merged', async () => {
     const user = await renderList();
     await user.selectOptions(savedViewsSelect(), NEW_BY_TOTAL.id);
     await user.selectOptions(savedViewsSelect(), OLDEST_EMPTY_COLUMNS.id);
@@ -262,7 +306,7 @@ describe('OrdersList — saved views on the kit control (feature 147, #288)', ()
     });
   });
 
-  it('a view whose sort is null loads the default sort and the default columns', async () => {
+  it('a view whose sort is null loads the default sort and leaves the built-in columns', async () => {
     const user = await renderList();
     await user.selectOptions(sortSelect(), 'total:desc');
     await user.selectOptions(savedViewsSelect(), NULL_SORT.id);
@@ -275,6 +319,63 @@ describe('OrdersList — saved views on the kit control (feature 147, #288)', ()
       filters: { status: ['pending'] },
       sort: { field: 'placedAt', dir: 'desc' },
       visibleColumns: DEFAULT_COLUMNS,
+    });
+  });
+
+  describe('a view over the own layout (spec 227 FR-014, FR-015, FR-058)', () => {
+    /** Columns saved before spec 227, so drawn in the built-in order. */
+    const COLLEAGUE_COLUMNS = view('88888888-8888-4888-8888-888888888888', 'Colleague columns', {
+      shared: true,
+      ownedByCaller: false,
+      canModify: false,
+      visibleColumns: ['payment', 'order', 'status'],
+    });
+
+    beforeEach(() => {
+      const base = api.get.getMockImplementation();
+      api.get.mockImplementation(async (path: string) => {
+        if (path.startsWith(ENDPOINT)) return { data: [...VIEWS, COLLEAGUE_COLUMNS] };
+        return base?.(path);
+      });
+    });
+
+    it("draws a view's columns while it is selected and the own layout once it is not, writing no layout", async () => {
+      const user = await renderList(['total', 'order', 'customer']);
+      expect(headers()).toEqual(['Total', 'Order', 'Customer']);
+      await user.selectOptions(savedViewsSelect(), COLLEAGUE_COLUMNS.id);
+      expect(headers()).toEqual(['Order', 'Status', 'Payment']);
+      await user.selectOptions(savedViewsSelect(), '');
+      expect(headers()).toEqual(['Total', 'Order', 'Customer']);
+      expect(layoutWrites).toEqual([]);
+    });
+
+    it('a view that names no columns changes no column', async () => {
+      const user = await renderList(['total', 'order', 'customer']);
+      await user.selectOptions(savedViewsSelect(), OLDEST_EMPTY_COLUMNS.id);
+      expect(headers()).toEqual(['Total', 'Order', 'Customer']);
+      await user.selectOptions(savedViewsSelect(), NULL_SORT.id);
+      expect(headers()).toEqual(['Total', 'Order', 'Customer']);
+      await user.selectOptions(savedViewsSelect(), ABSENT_SORT.id);
+      expect(headers()).toEqual(['Total', 'Order', 'Customer']);
+      expect(layoutWrites).toEqual([]);
+    });
+
+    it('a column changed under a view lasts until it is cleared and is not written', async () => {
+      const user = await renderList(['total', 'order', 'customer']);
+      await user.selectOptions(savedViewsSelect(), COLLEAGUE_COLUMNS.id);
+      await user.click(screen.getByRole('button', { name: 'Columns' }));
+      const columns = await screen.findByRole('dialog', { name: 'Columns' });
+      await user.click(within(columns).getByRole('checkbox', { name: 'Customer' }));
+      await user.click(within(columns).getByRole('button', { name: 'Close' }));
+      expect(headers()).toEqual(['Order', 'Status', 'Payment', 'Customer']);
+      await user.selectOptions(savedViewsSelect(), '');
+      expect(headers()).toEqual(['Total', 'Order', 'Customer']);
+      expect(layoutWrites).toEqual([]);
+      // Positive control: with no view selected the same gesture is the own layout's, and is written.
+      await user.click(screen.getByRole('button', { name: 'Columns' }));
+      await user.click(within(await screen.findByRole('dialog', { name: 'Columns' })).getByRole('checkbox', { name: 'Customer' }));
+      expect(headers()).toEqual(['Total', 'Order']);
+      await waitFor(() => expect(layoutWrites).toEqual([{ orders: ['total', 'order'] }]));
     });
   });
 

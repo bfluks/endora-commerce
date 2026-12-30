@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { ADMIN_PREFERENCES_DEFAULTS } from '@endora-commerce/contracts';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { renderWithI18n, passthroughBundle } from '../../helpers/render-with-i18n';
@@ -82,14 +83,21 @@ beforeEach(() => {
   postSpy.mockResolvedValue({ data: { changed: ['o1'], skipped: [] } });
 });
 
-function renderList(language: 'en' | 'pl' = 'en'): { container: HTMLElement } {
+/** `ownLayout`: the order list's layout stored in the admin's preferences, which are then loaded. */
+function renderList(language: 'en' | 'pl' = 'en', ownLayout?: string[]): { container: HTMLElement } {
+  const session = adminSession({ permissions: ['*'] });
   return renderWithI18n(
     withSession(
       <MemoryRouter>
         <OrdersList />
       </MemoryRouter>,
       // The kit pager reads the admin's remembered page size, inside the session (issue #1500).
-      { session: adminSession({ permissions: ['*'] }) },
+      {
+        session:
+          ownLayout === undefined
+            ? session
+            : { ...session, preferences: { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: { orders: ownLayout } } },
+      },
     ),
     BUNDLE,
     { language },
@@ -162,5 +170,89 @@ describe('OrdersList (desktop)', () => {
     renderList('pl');
     await waitFor(() => expect(screen.getAllByText('Nowy').length).toBeGreaterThan(0));
     expect(screen.queryByText('New')).toBeNull();
+  });
+
+  // Spec 227 FR-002 — an upgrade changes no screen.
+  it("with nothing stored, draws today's columns in today's order, between the selection and the row menu", async () => {
+    renderList();
+    await screen.findByText('#ORD-1');
+    const headers = within(screen.getByRole('table')).getAllByRole('columnheader');
+    expect(within(headers[0]!).getByRole('checkbox', { name: 'Select all orders on this page' })).toBeInTheDocument();
+    expect(headers.slice(1).map((header) => header.textContent)).toEqual([
+      'core.orders.column.order',
+      'core.orders.column.placedAt',
+      'core.orders.column.salesChannel',
+      'core.orders.column.customer',
+      'core.orders.column.org',
+      'core.orders.column.status',
+      'core.orders.column.payment',
+      'core.orders.column.total',
+      '',
+    ]);
+  });
+
+  // Spec 227 FR-008 — row selection and the row menu are outside the layout.
+  it('keeps row selection first and the row menu last in a reordered layout, and offers neither in the dialog', async () => {
+    renderList('en', ['total', 'status', 'order']);
+    await screen.findByText('#ORD-1');
+    const headers = within(screen.getByRole('table')).getAllByRole('columnheader');
+    expect(headers.map((header) => header.textContent)).toEqual([
+      '',
+      'core.orders.column.total',
+      'core.orders.column.status',
+      'core.orders.column.order',
+      '',
+    ]);
+    for (const [index, number] of ['ORD-1', 'ORD-2'].entries()) {
+      const cells = within(screen.getAllByRole('row')[index + 1]!).getAllByRole('cell');
+      expect(within(cells[0]!).getByRole('checkbox', { name: `Select order ${number}` })).toBeInTheDocument();
+      expect(within(cells.at(-1)!).getByRole('button', { name: `Actions for order ${number}` })).toBeInTheDocument();
+    }
+    await userEvent.click(screen.getByRole('button', { name: 'core.listLayout.button' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent?.trim())).toEqual([
+      'core.orders.column.total',
+      'core.orders.column.status',
+      'core.orders.column.order',
+      'core.orders.column.placedAt',
+      'core.orders.column.salesChannel',
+      'core.orders.column.customer',
+      'core.orders.column.org',
+      'core.orders.column.payment',
+      'core.orders.column.paymentMethod',
+      'core.orders.column.deliveryMethod',
+      'core.orders.column.shipTo',
+      'core.orders.column.billTo',
+      'External reference',
+    ]);
+  });
+
+  // Spec 227 FR-045 — each system's number, with its system.
+  it('shows the external references of an order once the column is chosen, and nothing for an order without one', async () => {
+    getSpy.mockImplementation((path: string) => {
+      if (path.startsWith('/api/v1/admin/orders/statuses')) return Promise.resolve({ data: { statuses: [] } });
+      if (path.startsWith('/api/v1/admin/orders/list-views')) return Promise.resolve({ data: [] });
+      if (path.startsWith('/api/v1/admin/orders/custom-field-filters')) return Promise.resolve({ data: [] });
+      return Promise.resolve({
+        data: [
+          {
+            ...row('o1', 'ORD-1'),
+            externalReferences: [
+              { system: 'erp_connector', reference: 'ZS/1042' },
+              { system: 'wms_connector', reference: 'WMS-7' },
+            ],
+          },
+          { ...row('o2', 'ORD-2'), externalReferences: [] },
+        ],
+        pagination: { page: 1, pageSize: 20, total: 2 },
+        counts: {},
+      });
+    });
+    renderList('en', ['order', 'externalReference']);
+    await screen.findByText('#ORD-1');
+    const [first, second] = screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[2]!);
+    expect(first!.textContent).toBe('erp_connectorZS/1042wms_connectorWMS-7');
+    expect(within(first!).getAllByRole('listitem')).toHaveLength(2);
+    expect(second!.textContent).toBe('—');
   });
 });

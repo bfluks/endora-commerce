@@ -34,7 +34,18 @@ export interface ListLayoutEntry {
   identifying: boolean;
 }
 
-export type ListLayoutSource = 'own' | 'built-in';
+export type ListLayoutSource = 'own' | 'built-in' | 'view';
+
+/**
+ * The columns of the saved view applied to the list (`specs/227-list-layouts/`
+ * FR-014 to FR-016). `ordered: false` is a view saved without a kept order: its
+ * columns are drawn in the built-in order, and `hideOnMobile` still counts for
+ * them, so an earlier view looks on a phone as it always did.
+ */
+export interface ListLayoutView {
+  columns: readonly string[];
+  ordered: boolean;
+}
 
 export interface ResolvedLayout<T> {
   /** To draw, in order. */
@@ -46,33 +57,45 @@ export interface ResolvedLayout<T> {
   entries: readonly ListLayoutEntry[];
 }
 
-function strip<T>(column: LayoutColumn<T>, ownLayout: boolean): ResponsiveColumn<T> {
+function strip<T>(column: LayoutColumn<T>, chosen: boolean): ResponsiveColumn<T> {
   const { label: _label, builtIn: _builtIn, identifying: _identifying, ...drawn } = column;
-  // In an own layout every chosen column is on the phone card: a person who
-  // added one and does not see it would take the control for broken (R2).
-  if (ownLayout && drawn.hideOnMobile) return { ...drawn, hideOnMobile: false };
+  // In a chosen order — an own layout, a view that kept its order — every
+  // column is on the phone card: a person who added one and does not see it
+  // would take the control for broken (R2).
+  if (chosen && drawn.hideOnMobile) return { ...drawn, hideOnMobile: false };
   return drawn;
 }
 
 /**
- * The layout to draw: the own one when it names at least one offered column,
- * else the built-in one (FR-002). An identifying column the stored layout
- * lacks is drawn first (FR-007).
+ * The layout to draw: an applied view's when it names at least one offered
+ * column (FR-014; one that names none adds no layer, FR-015), else the own one
+ * when it names at least one offered column, else the built-in one (FR-002).
+ * An identifying column the layout lacks is drawn first (FR-007).
  */
 export function resolveLayout<T>(
   offered: readonly LayoutColumn<T>[],
   stored: readonly string[] | null,
+  view: ListLayoutView | null = null,
 ): ResolvedLayout<T> {
   const byId = new Map(offered.map((column) => [column.id, column]));
+  const fromView = new Set((view?.columns ?? []).filter((id) => byId.has(id)));
   const fromStore = (stored ?? []).filter((id) => byId.has(id));
-  const source: ListLayoutSource = fromStore.length > 0 ? 'own' : 'built-in';
-  let shown = source === 'own' ? fromStore : offered.filter((c) => c.builtIn).map((c) => c.id);
+  const source: ListLayoutSource = fromView.size > 0 ? 'view' : fromStore.length > 0 ? 'own' : 'built-in';
+  let shown =
+    source === 'view'
+      ? view!.ordered
+        ? [...fromView]
+        : offered.filter((c) => fromView.has(c.id)).map((c) => c.id)
+      : source === 'own'
+        ? fromStore
+        : offered.filter((c) => c.builtIn).map((c) => c.id);
+  const chosenOrder = source === 'own' || (source === 'view' && view!.ordered);
   const missingIdentifying = offered
     .filter((c) => c.identifying && !shown.includes(c.id))
     .map((c) => c.id);
   shown = [...missingIdentifying, ...shown];
   const shownSet = new Set(shown);
-  const columns = shown.map((id) => strip(byId.get(id)!, source === 'own'));
+  const columns = shown.map((id) => strip(byId.get(id)!, chosenOrder));
   const entry = (column: LayoutColumn<T>, isShown: boolean): ListLayoutEntry => ({
     id: column.id,
     label: column.label,

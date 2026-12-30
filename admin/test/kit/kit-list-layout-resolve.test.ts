@@ -75,6 +75,39 @@ describe('resolveLayout (FR-002, FR-005 to FR-007)', () => {
   });
 });
 
+describe('resolveLayout with an applied saved view (FR-014 to FR-016)', () => {
+  it('draws an unordered view in built-in order over the own layout, and keeps `hideOnMobile` for it', () => {
+    const layout = resolveLayout(OFFERED, ['name', 'city'], { columns: ['address', 'vat', 'name'], ordered: false });
+    expect(layout.source).toBe('view');
+    expect(ids(layout.columns)).toEqual(['name', 'vat', 'address']);
+    expect(layout.shown).toEqual(['name', 'vat', 'address']);
+    expect(layout.columns.map((c) => Boolean(c.hideOnMobile))).toEqual([false, true, true]);
+  });
+
+  it('draws an ordered view in its own order, every column on the phone card', () => {
+    const layout = resolveLayout(OFFERED, null, { columns: ['address', 'vat', 'name'], ordered: true });
+    expect(ids(layout.columns)).toEqual(['address', 'vat', 'name']);
+    expect(layout.columns.map((c) => Boolean(c.hideOnMobile))).toEqual([false, false, false]);
+  });
+
+  it('adds no layer for a view that names no offered column', () => {
+    for (const columns of [[], ['retired', 'cf.gone']]) {
+      const layout = resolveLayout(OFFERED, ['name', 'city'], { columns, ordered: false });
+      expect(layout.source).toBe('own');
+      expect(ids(layout.columns)).toEqual(['name', 'city']);
+    }
+    expect(resolveLayout(OFFERED, null, { columns: [], ordered: true }).source).toBe('built-in');
+  });
+
+  it('draws a missing identifying column first, as for any layout', () => {
+    expect(ids(resolveLayout(OFFERED, null, { columns: ['city', 'status'], ordered: true }).columns)).toEqual([
+      'name',
+      'city',
+      'status',
+    ]);
+  });
+});
+
 describe('nextStoredLayout (FR-005)', () => {
   it('keeps an unavailable id behind the stored neighbour it followed, across a change', () => {
     // `cf.region` is off for now (module off, mark removed); the reader moves status first and shows city.

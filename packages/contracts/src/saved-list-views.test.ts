@@ -264,7 +264,7 @@ describe('write bounds on every create and update schema (S-05, S-06)', () => {
 
   it('exports the bounds', () => {
     expect(SAVED_LIST_VIEW_FILTERS_MAX_BYTES).toBe(8192);
-    expect(SAVED_LIST_VIEW_COLUMNS_MAX).toBe(64);
+    expect(SAVED_LIST_VIEW_COLUMNS_MAX).toBe(100);
     expect(SAVED_LIST_VIEW_TOKEN_MAX).toBe(64);
   });
 
@@ -303,14 +303,18 @@ describe('write bounds on every create and update schema (S-05, S-06)', () => {
       });
 
       if (!stripsListState) {
-        it('bounds visibleColumns to 64 entries of 64 characters', () => {
-          const ok = Array.from({ length: 64 }, (_, i) => `${i}`.padEnd(64, 'c'));
+        // Spec 227 R3 — the bounds of a list layout, so a `cf.<64-character key>` column fits.
+        it('bounds visibleColumns to 100 entries of 80 characters', () => {
+          const ok = Array.from({ length: 100 }, (_, i) => `${i}`.padEnd(80, 'c'));
           expect(schema.safeParse({ ...BASE_CREATE, visibleColumns: ok }).success).toBe(true);
+          expect(
+            schema.safeParse({ ...BASE_CREATE, visibleColumns: [`cf.${'k'.repeat(64)}`] }).success,
+          ).toBe(true);
           expect(
             schema.safeParse({ ...BASE_CREATE, visibleColumns: [...ok, 'extra'] }).success,
           ).toBe(false);
           expect(
-            schema.safeParse({ ...BASE_CREATE, visibleColumns: ['c'.repeat(65)] }).success,
+            schema.safeParse({ ...BASE_CREATE, visibleColumns: ['c'.repeat(81)] }).success,
           ).toBe(false);
         });
 

@@ -220,6 +220,7 @@
   "list.emptyTitle": "No orders yet",
   "list.empty": "An order appears here once a customer places it or you create one.",
   "list.emptyFiltered": "No order matches these filters.",
+  "list.column.externalReference": "External reference",
   "list.rowMenu.label": "Actions for order {number}",
   "list.rowMenu.changeStatus": "Change status…",
   "list.rowMenu.printInvoice": "Print invoice",

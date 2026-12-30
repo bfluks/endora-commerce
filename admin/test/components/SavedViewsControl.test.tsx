@@ -118,6 +118,50 @@ describe('SavedViewsControl — selector', () => {
     expect(onApply).not.toHaveBeenCalled();
   });
 
+  // Spec 227 FR-014 — the list takes its own layout back once no view is selected.
+  it('tells onClear when the selected view is unselected, and not when another view is applied', async () => {
+    const onApply = vi.fn();
+    const onClear = vi.fn();
+    const user = userEvent.setup();
+    renderControl({ onApply, onClear });
+    await screen.findByRole('option', { name: 'Unpaid EU' });
+    const select = screen.getByRole('combobox', { name: 'Saved views' });
+    await user.selectOptions(select, OWN_VIEW.id);
+    await user.selectOptions(select, COLLEAGUE_SHARED.id);
+    expect(onApply).toHaveBeenCalledTimes(2);
+    expect(onClear).not.toHaveBeenCalled();
+    await user.selectOptions(select, '');
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(onApply).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells onClear once when a reload finds the selected view gone, and not while it is still listed', async () => {
+    api.post.mockResolvedValue({ data: { ...OWN_VIEW, id: '55555555-5555-4555-8555-555555555555', name: 'Fresh' } });
+    const onClear = vi.fn();
+    const user = userEvent.setup();
+    renderControl({ onClear });
+    await screen.findByRole('option', { name: 'Unpaid EU' });
+    const select = screen.getByRole('combobox', { name: 'Saved views' });
+    await user.selectOptions(select, OWN_VIEW.id);
+    const saveFresh = async (name: string): Promise<void> => {
+      const getsBefore = api.get.mock.calls.length;
+      await user.click(screen.getByRole('button', { name: 'Save view' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Save view' });
+      await user.type(within(dialog).getByLabelText('Name'), `${name}{Enter}`);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(api.get.mock.calls.length).toBeGreaterThan(getsBefore));
+    };
+    await saveFresh('Fresh');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save view' })).toHaveFocus());
+    expect(select).toHaveValue(OWN_VIEW.id);
+    expect(onClear).not.toHaveBeenCalled();
+
+    listing([COLLEAGUE_SHARED, MODIFIABLE_SHARED]);
+    await saveFresh('Fresher');
+    await waitFor(() => expect(select).toHaveValue(''));
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
   it('issue #3238 — apply-only: lists and applies the views, and offers no Save view or Delete view', async () => {
     const onApply = vi.fn();
     const user = userEvent.setup();

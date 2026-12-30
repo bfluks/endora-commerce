@@ -29,6 +29,12 @@ export interface SavedViewsControlProps {
    * server lists are offered and applied, and neither *Save view* nor *Delete view* is drawn.
    */
   applyOnly?: boolean;
+  /**
+   * `specs/227-list-layouts/` FR-014 — the selected view was unselected, deleted, or found gone
+   * by a reload: no view decides the list now. Not called when another view is applied. A list
+   * that passes none behaves as before.
+   */
+  onClear?: () => void;
 }
 
 type OpenDialog = { kind: 'save' } | { kind: 'delete'; view: SavedListView } | null;
@@ -45,7 +51,7 @@ type OpenDialog = { kind: 'save' } | { kind: 'delete'; view: SavedListView } | n
  * not a rule re-derived here (R-8).
  */
 export function SavedViewsControl(props: SavedViewsControlProps): ReactNode {
-  const { endpoint, current, onApply, onError, applyOnly = false } = props;
+  const { endpoint, current, onApply, onError, onClear, applyOnly = false } = props;
   const t = useTranslation('core');
   const [views, setViews] = useState<SavedListView[]>([]);
   const [selectedId, setSelectedId] = useState('');
@@ -58,11 +64,24 @@ export function SavedViewsControl(props: SavedViewsControlProps): ReactNode {
   // The page's callback and `t` are read through refs so neither an inline
   // `onError` nor a bundle arriving re-creates `load` and re-requests the list.
   const onErrorRef = useRef(onError);
+  const onClearRef = useRef(onClear);
   const tRef = useRef(t);
   useEffect(() => {
     onErrorRef.current = onError;
+    onClearRef.current = onClear;
     tRef.current = t;
   });
+  // What is selected now, for a reload that settles after a change of selection.
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+
+  /** No view is selected any more: say so once, whichever way it went. */
+  const clearSelection = useCallback((): void => {
+    const hadOne = selectedIdRef.current !== '';
+    selectedIdRef.current = '';
+    setSelectedId('');
+    if (hadOne) onClearRef.current?.();
+  }, []);
 
   // Only the latest request may write: StrictMode's double mount and a reload
   // racing the first load would otherwise settle in either order.
@@ -73,12 +92,13 @@ export function SavedViewsControl(props: SavedViewsControlProps): ReactNode {
       const list = await listSavedViews(endpoint);
       if (request !== latestRequest.current) return;
       setViews(list);
-      setSelectedId((id) => (id && !list.some((view) => view.id === id) ? '' : id));
+      const id = selectedIdRef.current;
+      if (id && !list.some((view) => view.id === id)) clearSelection();
     } catch (err) {
       if (request !== latestRequest.current) return;
       onErrorRef.current(requestErrorMessage(err, tRef.current('savedViews.error.load')));
     }
-  }, [endpoint]);
+  }, [endpoint, clearSelection]);
 
   useEffect(() => {
     void load();
@@ -92,9 +112,13 @@ export function SavedViewsControl(props: SavedViewsControlProps): ReactNode {
   const canDelete = selected?.canModify === true;
 
   const choose = (id: string): void => {
-    setSelectedId(id);
     const view = views.find((candidate) => candidate.id === id);
-    if (!view) return;
+    if (!view) {
+      clearSelection();
+      return;
+    }
+    selectedIdRef.current = id;
+    setSelectedId(id);
     onApply({ filters: view.filters, sort: view.sort ?? null, visibleColumns: view.visibleColumns ?? null });
   };
 
@@ -168,14 +192,14 @@ export function SavedViewsControl(props: SavedViewsControlProps): ReactNode {
           onClose={closeDialog}
           onDeleted={(): void => {
             deleteReturnFocusRef.current = selectRef.current;
-            setSelectedId('');
+            clearSelection();
             setDialog(null);
             void load();
           }}
           onGone={(): void => {
             // *Delete view* is about to be disabled, so it cannot take focus back.
             deleteReturnFocusRef.current = selectRef.current;
-            setSelectedId('');
+            clearSelection();
             void load();
           }}
         />

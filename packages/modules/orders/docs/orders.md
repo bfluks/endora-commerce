@@ -941,6 +941,42 @@ endpoint — and sends no notification. It has no author: `systemNote` on the ad
 (`key`, `reason`, `label`) — and `body` holds an English sentence for any reader that does not
 translate it. Every other comment answers `systemNote: null`.
 
+## The list's columns
+
+The order list's **Columns** button opens a dialog where you choose which columns the list shows
+and in which order. Shown columns come first, in order; the others are listed below them. Tick or
+untick a column to show or hide it, and move it with its up and down buttons, by dragging its
+handle, or with the keyboard: press Space on the handle, move it with the arrow keys and press Space
+again; Escape puts it back. Each change applies behind the dialog at once and is said to a screen
+reader. **Order** names the order and links to it, so it cannot be hidden; it can be moved.
+
+- **Remembered for you.** Your layout is kept with your administrator preferences, without a save
+  step, and follows you to every device you sign in on. It is yours alone and is not written to the
+  audit log. **Restore default** forgets it.
+- **The default** is the layout the list always had: order, purchase date, sales channel,
+  customer, organization, status, payment and total. Until you change something, the list is
+  exactly as it was before this release.
+- **Not in the dialog**: the selection checkbox, always first, and the row menu, always last. Bulk
+  selection and the row actions work the same in any layout.
+- **On a phone** each order is a card. In the default layout the card leaves out the payment and
+  payment method, as before; in your own layout every column you chose is on the card, in your order.
+- **A column the list cannot offer you now** — a module switched off, a permission you lack — is
+  not drawn and is not lost: it comes back in its place when it is offered again. A column a later
+  release adds is offered in the dialog and not shown until you choose it.
+- **External reference** shows, for each external system that has given the order a number, the
+  system and its number, one per line (see *External system references*). It is empty until a
+  system has answered with a number.
+
+**With a saved view.** A saved view that names columns decides the columns while it is selected.
+Its columns are drawn in the default order above, whatever order they were chosen in: so are views
+saved before this release, which keep doing so. A change you make in **Columns** meanwhile lasts
+until you clear the view or choose another one, and is never written to your layout or to the
+view; the dialog says so and offers no **Restore default** then. Clearing the view, or deleting
+it, brings your layout back. A view that names no columns leaves your layout as it is.
+
+The CSV export keeps its columns, whatever the list shows. API clients read the new field
+`externalReferences` on the rows of `GET /api/v1/admin/orders` only (see *External system references*).
+
 ## Custom-field filters
 
 An order custom field whose **Use as list filter** option is on (set on **Custom fields**) is
@@ -971,7 +1007,8 @@ is **— Select a view —**, and two buttons beside it: **Save view** and
 - **What a view remembers.** Every filter on the order list — status, payment
   status, sales channel, payment method, delivery method, the date range, the
   search text, the organization and customer names, the total range and the
-  custom-field filters — plus the sort and the visible columns. A custom-field
+  custom-field filters — plus the sort and the visible columns (see *The list's columns*
+  for how they are drawn). A custom-field
   filter that is no longer available when the view is loaded is dropped, with a
   notice naming it, and the rest of the view loads. Choosing a view replaces all of them with
   the view's values: a filter the view does not hold is cleared, anything you
@@ -1027,7 +1064,8 @@ is **— Select a view —**, and two buttons beside it: **Save view** and
   characters), `shared` (boolean), `filters` (an object, at most 8192 bytes as
   UTF-8 JSON), `sort` (`{ field, dir }`, `field` at most 64 characters, `dir`
   `asc` or `desc`; required on create) and an optional `visibleColumns` (at most
-  64 ids of at most 64 characters each, or `null` for the default columns).
+  100 ids of at most 80 characters each, or `null`: the view names no columns and
+  leaves the reader's layout in place).
   Anything outside those bounds is `400 VALIDATION_FAILED`. The shapes are
   `createOrderSavedViewRequestSchema` and `updateOrderSavedViewRequestSchema` in
   `@endora-commerce/contracts`.
@@ -1524,7 +1562,15 @@ they can see. Buyers never see them.
 
 **In the orders list** the search finds an order by its reference, as it finds
 an order number: a fragment, matched case-insensitively, whichever system
-recorded it. The message is not searched.
+recorded it. The message is not searched. The list's **External reference**
+column shows each system's number for the order, with the system (see *The
+list's columns*). An API client reads the same as `externalReferences`,
+`{ system, reference }[]` ordered by system, on each row of
+`GET /api/v1/admin/orders`; an entry without a number is left out. The rows
+are read for the whole page at once, under the same reach as the orders. The
+field is answered by that route only: not by the CSV export, the buyer's own
+order history, the customer panel of the admin customer screen, or
+`orderListPort`, whose rows are unchanged.
 
 **For a module author**, an entry is written with
 `orderCommandPort.setExternalReference(orderId, system, { state, reference?, message? }, options?)`

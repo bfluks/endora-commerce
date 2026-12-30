@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Columns3, Download, ListChecks, Plus, Printer, ShoppingBag } from 'lucide-react';
+import { Download, ListChecks, Plus, Printer, ShoppingBag } from 'lucide-react';
 import { ApiError, apiBaseUrl, apiClient, formatDateTime, formatMoney, statusBadgeStyle, useAdminName, useAuth } from '@endora-commerce/admin-kit/lib';
 import { Alert, AlertDescription, Badge, Button, DateInput, EmptyState, InlineStatus, Input, Label, Select, MultiSelect, useInlineStatus, DecimalInput } from '@endora-commerce/admin-kit/ui';
 import type { MultiSelectOption } from '@endora-commerce/admin-kit/ui';
@@ -10,6 +10,7 @@ import {
   customFieldFilterChips,
   customFieldFilterRefusal,
   emptyCustomFieldFilters,
+  ListLayoutButton,
   ListPage,
   ListToolbar,
   ListToolbarSearch,
@@ -23,11 +24,19 @@ import {
   sanitizeCustomFieldFilters,
   toCustomFieldFiltersParam,
   useCustomFieldListFilterFields,
+  useListLayout,
   useListPagination,
   withCustomFieldFilter,
   writeCustomFieldFilterParams,
 } from '@endora-commerce/admin-kit/components';
-import type { AppliedFilter, ListPageLoad, ResponsiveColumn, SavedViewState } from '@endora-commerce/admin-kit/components';
+import type {
+  AppliedFilter,
+  LayoutColumn,
+  ListLayoutView,
+  ListPageLoad,
+  ResponsiveColumn,
+  SavedViewState,
+} from '@endora-commerce/admin-kit/components';
 import type { CustomFieldFilters } from '@endora-commerce/contracts';
 import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import { orderStatusName } from '../lib/status-name.js';
@@ -53,6 +62,8 @@ interface AdminOrderRow {
   paymentMethodName: string | null;
   shipToName: string | null;
   billToName: string | null;
+  /** Spec 227 FR-045 — each external system's number for the order, ordered by system. */
+  externalReferences?: Array<{ system: string; reference: string }>;
 }
 interface StatusDef {
   code: string;
@@ -85,42 +96,6 @@ interface ListResponse {
  * links now go where every `apiClient` call on this same screen already went.
  */
 const API_BASE = apiBaseUrl;
-
-// Pickable columns in display order. `select` (bulk checkbox) and the actions
-// column are structural and always rendered, so they are not in the picker.
-const COLUMN_IDS = [
-  'order',
-  'placedAt',
-  'salesChannel',
-  'customer',
-  'org',
-  'status',
-  'payment',
-  'paymentMethod',
-  'deliveryMethod',
-  'shipTo',
-  'billTo',
-  'total',
-] as const;
-type ColumnId = (typeof COLUMN_IDS)[number];
-
-// Default-visible set (the rest start hidden, toggled via the column picker).
-//
-// `payment` joined it with feature 085 (FR-023): `on_hold` now carries two
-// different situations — a payment that failed and an order fully refunded —
-// and the money axis is the only thing that tells them apart. A column an
-// operator has to go and enable does not satisfy "distinguishable without
-// opening either".
-const DEFAULT_VISIBLE: ColumnId[] = [
-  'order',
-  'placedAt',
-  'salesChannel',
-  'customer',
-  'org',
-  'status',
-  'payment',
-  'total',
-];
 
 function asStringArray(v: unknown): string[] {
   if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string');
@@ -229,7 +204,11 @@ export function OrdersList(): ReactNode {
   const [sort, setSort] = useState(DEFAULT_SORT);
   /** Prefix of the folded filters' ids, so each label names its control. */
   const filterId = useId();
-  const [visibleColumnIds, setVisibleColumnIds] = useState<ColumnId[]>(DEFAULT_VISIBLE);
+  /**
+   * The applied saved view's columns (`specs/227-list-layouts/` FR-014): they decide the
+   * columns while the view is selected; `null` when none is, or when it names none (FR-015).
+   */
+  const [appliedViewColumns, setAppliedViewColumns] = useState<ListLayoutView | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   /** The orders the status dialog is open for: the selection, or the one row its menu was opened on. */
   const [statusDialogIds, setStatusDialogIds] = useState<string[] | null>(null);
@@ -408,6 +387,149 @@ export function OrdersList(): ReactNode {
     [statuses],
   );
 
+  const paymentStatusLabel = useCallback(
+    (code: string): string => t(paymentStatusLabelKey(code)),
+    [t],
+  );
+
+  /**
+   * `specs/227-list-layouts/` — the columns a layout of this list may hold, in today's order,
+   * which is also the order a saved view without a kept order draws in (FR-016); the built-in
+   * layout is today's default set (FR-002). Nothing structural: row selection and the row menu
+   * are composed around what the layout answers (FR-008). Stable between renders.
+   *
+   * `payment` is built in since feature 085 (FR-023): `on_hold` carries two situations — a
+   * payment that failed and an order fully refunded — and the money axis alone tells them apart.
+   */
+  const layoutColumns = useMemo<LayoutColumn<AdminOrderRow>[]>(
+    () => [
+      {
+        id: 'order',
+        label: t('orders.column.order'),
+        builtIn: true,
+        identifying: true,
+        header: t('orders.column.order'),
+        primary: true,
+        render: (o) => (
+          <Link to={`/orders/${o.id}`} className="font-mono text-xs underline underline-offset-2">
+            #{o.businessId}
+          </Link>
+        ),
+        meta: (o) => formatDateTime(o.placedAt, language),
+      },
+      {
+        id: 'placedAt',
+        label: t('orders.column.placedAt'),
+        builtIn: true,
+        header: t('orders.column.placedAt'),
+        render: (o) => formatDateTime(o.placedAt, language),
+      },
+      {
+        id: 'salesChannel',
+        label: t('orders.column.salesChannel'),
+        builtIn: true,
+        header: t('orders.column.salesChannel'),
+        render: (o) => o.salesChannelName ?? '—',
+      },
+      {
+        id: 'customer',
+        label: t('orders.column.customer'),
+        builtIn: true,
+        header: t('orders.column.customer'),
+        render: (o) => o.customerName ?? '—',
+      },
+      {
+        id: 'org',
+        label: t('orders.column.org'),
+        builtIn: true,
+        header: t('orders.column.org'),
+        render: (o) => o.organizationName ?? o.organizationId.slice(0, 8),
+      },
+      {
+        id: 'status',
+        label: t('orders.column.status'),
+        builtIn: true,
+        header: t('orders.column.status'),
+        render: (o) => (
+          <Badge style={statusBadgeStyle(statusColor(o.status))}>{statusLabel(o.status)}</Badge>
+        ),
+      },
+      {
+        id: 'payment',
+        label: t('orders.column.payment'),
+        builtIn: true,
+        header: t('orders.column.payment'),
+        hideOnMobile: true,
+        // Feature 085 (FR-022). This printed the raw code — `awaiting_payment` —
+        // in a screen that is otherwise entirely in the operator's language, and
+        // the value it most needs to print now is `failed`.
+        render: (o) => paymentStatusLabel(o.paymentStatus),
+      },
+      {
+        id: 'paymentMethod',
+        label: t('orders.column.paymentMethod'),
+        builtIn: false,
+        header: t('orders.column.paymentMethod'),
+        hideOnMobile: true,
+        render: (o) => o.paymentMethodName ?? '—',
+      },
+      {
+        id: 'deliveryMethod',
+        label: t('orders.column.deliveryMethod'),
+        builtIn: false,
+        header: t('orders.column.deliveryMethod'),
+        render: (o) => o.deliveryMethodName ?? '—',
+      },
+      {
+        id: 'shipTo',
+        label: t('orders.column.shipTo'),
+        builtIn: false,
+        header: t('orders.column.shipTo'),
+        render: (o) => o.shipToName ?? '—',
+      },
+      {
+        id: 'billTo',
+        label: t('orders.column.billTo'),
+        builtIn: false,
+        header: t('orders.column.billTo'),
+        render: (o) => o.billToName ?? '—',
+      },
+      {
+        id: 'total',
+        label: t('orders.column.total'),
+        builtIn: true,
+        header: t('orders.column.total'),
+        render: (o) => (
+          <span className="tabular-nums">
+            {formatMoney(o.total, o.currency)}
+          </span>
+        ),
+      },
+      {
+        id: 'externalReference',
+        header: tOrders('list.column.externalReference'),
+        label: tOrders('list.column.externalReference'),
+        builtIn: false,
+        // Spec 227 FR-045 — each system's number, with the system it came from, as the order's own screen names it.
+        render: (o) =>
+          o.externalReferences && o.externalReferences.length > 0 ? (
+            <ul className="space-y-0.5">
+              {o.externalReferences.map((ref) => (
+                <li key={ref.system} className="flex flex-wrap items-baseline gap-x-2">
+                  <code className="font-mono text-xs text-muted-foreground">{ref.system}</code>
+                  <span className="break-all">{ref.reference}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            '—'
+          ),
+      },
+    ],
+    [t, tOrders, language, statusLabel, statusColor, paymentStatusLabel],
+  );
+  const layout = useListLayout({ listId: 'orders', columns: layoutColumns, view: appliedViewColumns });
+
   const toggleOne = (id: string): void =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -477,11 +599,12 @@ export function OrdersList(): ReactNode {
     });
     // A view need not carry a sort (feature 147: the kit hands over `sort ?? null`).
     setSort(view.sort ? `${view.sort.field}:${view.sort.dir}` : DEFAULT_SORT);
-    if (view.visibleColumns && view.visibleColumns.length) {
-      setVisibleColumnIds(view.visibleColumns.filter((c): c is ColumnId => COLUMN_IDS.includes(c as ColumnId)));
-    } else {
-      setVisibleColumnIds(DEFAULT_VISIBLE);
-    }
+    // Spec 227 FR-014, FR-015 — a view's columns are drawn while it is applied, never stored as
+    // the reader's own layout; one that names none leaves that layout in place. A view saved
+    // so far keeps no order, so its columns are drawn in the built-in order (FR-016).
+    setAppliedViewColumns(
+      view.visibleColumns && view.visibleColumns.length > 0 ? { columns: view.visibleColumns, ordered: false } : null,
+    );
   };
 
   const currentView: SavedViewState = {
@@ -501,7 +624,8 @@ export function OrdersList(): ReactNode {
       ...(Object.keys(customFieldFilters).length > 0 ? { customFields: { ...customFieldFilters } } : {}),
     },
     sort: { field: sort.split(':')[0] ?? 'placedAt', dir: sort.endsWith(':asc') ? 'asc' : 'desc' },
-    visibleColumns: visibleColumnIds,
+    // What is drawn, in order; never the selection column, which is outside the layout (FR-008).
+    visibleColumns: [...layout.shown],
   };
 
   const setText = (key: keyof typeof EMPTY_TEXT, value: string): void =>
@@ -518,20 +642,11 @@ export function OrdersList(): ReactNode {
   // The money axis (feature 085). The option set is the contract's own
   // vocabulary rather than the values present on this page: an operator looking
   // for failed payments must be able to pick `failed` on a page that has none.
-  const paymentStatusLabel = useCallback(
-    (code: string): string => t(paymentStatusLabelKey(code)),
-    [t],
-  );
   const paymentStatusOptions: MultiSelectOption[] = DISPLAYABLE_PAYMENT_STATUSES.map((code) => ({
     value: code,
     label: `${paymentStatusLabel(code)}${
       paymentStatusCounts[code] !== undefined ? ` (${paymentStatusCounts[code]})` : ''
     }`,
-  }));
-
-  const columnOptions: MultiSelectOption[] = COLUMN_IDS.map((id) => ({
-    value: id,
-    label: t(`orders.column.${id}`),
   }));
 
   // Filters that live behind *More filters* — counted on its toggle while it is
@@ -637,88 +752,6 @@ export function OrdersList(): ReactNode {
     focusResultsAfter.current = requestSequence.current;
   };
 
-  // Build the visible columns in canonical order.
-  const columnDefs: Record<ColumnId, ResponsiveColumn<AdminOrderRow>> = {
-    order: {
-      id: 'order',
-      header: t('orders.column.order'),
-      primary: true,
-      render: (o) => (
-        <Link to={`/orders/${o.id}`} className="font-mono text-xs underline underline-offset-2">
-          #{o.businessId}
-        </Link>
-      ),
-      meta: (o) => formatDateTime(o.placedAt, language),
-    },
-    placedAt: {
-      id: 'placedAt',
-      header: t('orders.column.placedAt'),
-      render: (o) => formatDateTime(o.placedAt, language),
-    },
-    salesChannel: {
-      id: 'salesChannel',
-      header: t('orders.column.salesChannel'),
-      render: (o) => o.salesChannelName ?? '—',
-    },
-    customer: {
-      id: 'customer',
-      header: t('orders.column.customer'),
-      render: (o) => o.customerName ?? '—',
-    },
-    org: {
-      id: 'org',
-      header: t('orders.column.org'),
-      render: (o) => o.organizationName ?? o.organizationId.slice(0, 8),
-    },
-    status: {
-      id: 'status',
-      header: t('orders.column.status'),
-      render: (o) => (
-        <Badge style={statusBadgeStyle(statusColor(o.status))}>{statusLabel(o.status)}</Badge>
-      ),
-    },
-    payment: {
-      id: 'payment',
-      header: t('orders.column.payment'),
-      hideOnMobile: true,
-      // Feature 085 (FR-022). This printed the raw code — `awaiting_payment` —
-      // in a screen that is otherwise entirely in the operator's language, and
-      // the value it most needs to print now is `failed`.
-      render: (o) => paymentStatusLabel(o.paymentStatus),
-    },
-    paymentMethod: {
-      id: 'paymentMethod',
-      header: t('orders.column.paymentMethod'),
-      hideOnMobile: true,
-      render: (o) => o.paymentMethodName ?? '—',
-    },
-    deliveryMethod: {
-      id: 'deliveryMethod',
-      header: t('orders.column.deliveryMethod'),
-      render: (o) => o.deliveryMethodName ?? '—',
-    },
-    shipTo: {
-      id: 'shipTo',
-      header: t('orders.column.shipTo'),
-      render: (o) => o.shipToName ?? '—',
-    },
-    billTo: {
-      id: 'billTo',
-      header: t('orders.column.billTo'),
-      render: (o) => o.billToName ?? '—',
-    },
-    total: {
-      id: 'total',
-      header: t('orders.column.total'),
-      render: (o) => (
-        <span className="tabular-nums">
-          {formatMoney(o.total, o.currency)}
-        </span>
-      ),
-    },
-  };
-
-  const visibleSet = new Set(visibleColumnIds);
   const selectColumn: ResponsiveColumn<AdminOrderRow> = {
     id: 'select',
     header: (
@@ -738,10 +771,7 @@ export function OrdersList(): ReactNode {
       />
     ),
   };
-  const tableColumns: ResponsiveColumn<AdminOrderRow>[] = [
-    selectColumn,
-    ...COLUMN_IDS.filter((id) => visibleSet.has(id)).map((id) => columnDefs[id]),
-  ];
+  const tableColumns: ResponsiveColumn<AdminOrderRow>[] = [selectColumn, ...layout.columns];
 
   const load: ListPageLoad = loading
     ? { kind: 'loading' }
@@ -834,21 +864,12 @@ export function OrdersList(): ReactNode {
             }
             actions={
               <>
-                <MultiSelect
-                  className="w-40"
-                  ariaLabel={t('orders.columns.label')}
-                  placeholder={t('orders.columns.label')}
-                  icon={<Columns3 className="size-4 opacity-70" aria-hidden="true" />}
-                  options={columnOptions}
-                  selected={visibleColumnIds}
-                  onChange={(next): void =>
-                    setVisibleColumnIds(next.filter((c): c is ColumnId => COLUMN_IDS.includes(c as ColumnId)))
-                  }
-                />
+                <ListLayoutButton layout={layout} />
                 <SavedViewsControl
                   endpoint="/api/v1/admin/orders/list-views"
                   current={currentView}
                   onApply={applyView}
+                  onClear={(): void => setAppliedViewColumns(null)}
                   onError={setError}
                 />
               </>

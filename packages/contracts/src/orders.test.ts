@@ -298,13 +298,15 @@ describe('order saved views (FR-003, R-8, S-05, S-06)', () => {
         );
       });
 
-      it('bounds visibleColumns to 64 entries of 64 characters', () => {
-        const ok = Array.from({ length: 64 }, (_, i) => `${i}`.padEnd(64, 'c'));
+      // Spec 227 R3 — the bounds of a list layout, so a `cf.<64-character key>` column fits.
+      it('bounds visibleColumns to 100 entries of 80 characters', () => {
+        const ok = Array.from({ length: 100 }, (_, i) => `${i}`.padEnd(80, 'c'));
         expect(schema.safeParse({ ...CREATE, visibleColumns: ok }).success).toBe(true);
+        expect(schema.safeParse({ ...CREATE, visibleColumns: [`cf.${'k'.repeat(64)}`] }).success).toBe(true);
         expect(schema.safeParse({ ...CREATE, visibleColumns: [...ok, 'extra'] }).success).toBe(
           false,
         );
-        expect(schema.safeParse({ ...CREATE, visibleColumns: ['c'.repeat(65)] }).success).toBe(
+        expect(schema.safeParse({ ...CREATE, visibleColumns: ['c'.repeat(81)] }).success).toBe(
           false,
         );
       });

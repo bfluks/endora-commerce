@@ -121,19 +121,19 @@ and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *Open
 
 ### Phase 2.2 — Layout and views (PR 2a, admin)
 
-- [ ] T204 In `CON/saved-list-views.test.ts`, failing first: a view column of 67 characters passes and one of 81 does not; a sort field keeps 64. Then the bounds in
+- [x] T204 In `CON/saved-list-views.test.ts`, failing first: a view column of 67 characters passes and one of 81 does not; a sort field keeps 64. Then the bounds in
   `CON/saved-list-views.ts` (FR-016). Failing cases in `AT/components/SavedViewsControl.test.tsx`: `onClear` is called when the view is unselected, deleted and found gone, and not when another is applied. FR-014
-- [ ] T205 `onClear` in `KIT/components/saved-views/SavedViewsControl.tsx`; the `view` layer in `KIT/components/list-layout/` with cases in `AT/kit/kit-list-layout-resolve.test.ts`: an unordered view is drawn in built-in order and still
+- [x] T205 `onClear` in `KIT/components/saved-views/SavedViewsControl.tsx`; the `view` layer in `KIT/components/list-layout/` with cases in `AT/kit/kit-list-layout-resolve.test.ts`: an unordered view is drawn in built-in order and still
   leaves a `hideOnMobile` column off the phone card, an ordered one does not (*defect: an earlier view changes on phones after the upgrade*); a
   change under a view leaves the own layout alone. FR-014, FR-015, FR-016
-- [ ] T206 Failing cases in `AT/modules/orders/OrdersList.saved-views.test.tsx`: a view with columns shows them and clearing brings the own layout back; a view without columns changes no column; no preference is
+- [x] T206 Failing cases in `AT/modules/orders/OrdersList.saved-views.test.tsx`: a view with columns shows them and clearing brings the own layout back; a view without columns changes no column; no preference is
   written meanwhile. *Defect: opening a colleague's view overwrites my layout.* FR-014, FR-015, FR-058
-- [ ] T207 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: with nothing stored the headers are today's; row selection and the row menu are not in the dialog and stay in place in a reordered layout; a shared or
-  saved view stores no `select`. FR-002, FR-007, FR-008
-- [ ] T208 `ORD/src/admin/pages/OrdersList.tsx`: `COLUMN_IDS`, `DEFAULT_VISIBLE` and the `MultiSelect` picker give way to `useListLayout('orders')`; the screen draws `[select, ...layout.columns]`; the external
+- [x] T207 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: with nothing stored the headers are today's; row selection and the row menu are not in the dialog and stay in place in a reordered layout; a shared or
+  saved view stores no `select` (in `AT/modules/orders/OrdersList.saved-views.test.tsx`, beside the save helper). FR-002, FR-007, FR-008
+- [x] T208 `ORD/src/admin/pages/OrdersList.tsx`: `COLUMN_IDS`, `DEFAULT_VISIBLE` and the `MultiSelect` picker give way to `useListLayout('orders')`; the screen draws `[select, ...layout.columns]`; the external
   reference column is added. `applyView` no longer falls back to the default set. FR-001, FR-002, FR-015, FR-040, FR-045
-- [ ] T209 [P] *Strings*: `ORD/i18n/`. FR-061
-- [ ] T210 [P] *Pages* of `orders`; the page says that a saved view draws its columns in the built-in order, and that views saved before PR 6b keep doing so; `UP/`: views without columns now keep the reader's
+- [x] T209 [P] *Strings*: `ORD/i18n/`. FR-061
+- [x] T210 [P] *Pages* of `orders`; the page says that a saved view draws its columns in the built-in order, and that views saved before PR 6b keep doing so; `UP/`: views without columns now keep the reader's
   layout; changesets for admin-kit, contracts, `_i18n`, `orders`. FR-062
 - [ ] T211 Walk `quickstart.md` §1 on orders, at 360 px too, and §2 steps 1, 2 and 4. FR-009, FR-014
 

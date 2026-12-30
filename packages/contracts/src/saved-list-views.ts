@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ADMIN_LIST_LAYOUT_COLUMN_ID_MAX, ADMIN_LIST_LAYOUT_COLUMNS_MAX } from './admin-preferences.js';
 import { uuidSchema } from './common.js';
 
 // Saved list views — the shapes every admin list's saved-view endpoints share
@@ -8,9 +9,14 @@ import { uuidSchema } from './common.js';
 export const SAVED_LIST_VIEW_NAME_MAX = 160;
 /** UTF-8 bytes of `JSON.stringify(filters)`. */
 export const SAVED_LIST_VIEW_FILTERS_MAX_BYTES = 8192;
-/** Entries in `visibleColumns`. */
-export const SAVED_LIST_VIEW_COLUMNS_MAX = 64;
-/** Characters per column id and per `sort.field`. */
+/**
+ * Entries in `visibleColumns`, and characters per column id: the bounds of a list
+ * layout (`specs/227-list-layouts/` research R3), so a view holds whatever a
+ * layout may, a `cf.<key>` column included. Widened from 64 and 64.
+ */
+export const SAVED_LIST_VIEW_COLUMNS_MAX = ADMIN_LIST_LAYOUT_COLUMNS_MAX;
+const SAVED_LIST_VIEW_COLUMN_ID_MAX = ADMIN_LIST_LAYOUT_COLUMN_ID_MAX;
+/** Characters per `sort.field`. */
 export const SAVED_LIST_VIEW_TOKEN_MAX = 64;
 
 const FORBIDDEN_NAME_CHARACTERS = /[\p{Cc}\p{Cf}]/u;
@@ -66,7 +72,7 @@ export const savedListViewFiltersSchema = z.record(z.string(), z.unknown()).refi
 ).describe('The filters of the list as its screen keeps them; stored and answered back unread.');
 
 export const savedListViewColumnsSchema = z
-  .array(z.string().min(1).max(SAVED_LIST_VIEW_TOKEN_MAX))
+  .array(z.string().min(1).max(SAVED_LIST_VIEW_COLUMN_ID_MAX))
   .max(SAVED_LIST_VIEW_COLUMNS_MAX);
 
 /** One list item, as every list's GET returns it. */

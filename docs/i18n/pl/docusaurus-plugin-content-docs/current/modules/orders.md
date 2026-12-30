@@ -882,6 +882,46 @@ nie wysyła powiadomień. Nie ma autora: `systemNote` w odpowiedzi z komentarzam
 (`key`, `reason`, `label`) — a `body` zawiera angielskie zdanie dla odbiorcy, który go nie tłumaczy.
 Każdy inny komentarz zwraca `systemNote: null`.
 
+## Kolumny listy
+
+Przycisk **Kolumny** na liście zamówień otwiera okno, w którym wybierasz, jakie kolumny lista
+pokazuje i w jakiej kolejności. Najpierw są kolumny pokazywane, po kolei; pozostałe są niżej.
+Zaznacz albo odznacz kolumnę, żeby ją pokazać albo ukryć, a przesuń ją jej przyciskami w górę i w
+dół, przeciągając uchwyt albo z klawiatury: naciśnij spację na uchwycie, przesuń kolumnę strzałkami
+i naciśnij spację jeszcze raz; Escape odkłada ją na miejsce. Każdą zmianę od razu widać na liście
+za oknem, a czytnik ekranu ją odczytuje. Kolumna **Zamówienie** nazywa zamówienie i do niego
+prowadzi, więc nie da się jej ukryć; można ją przesunąć.
+
+- **Zapamiętane dla Ciebie.** Twój układ zostaje w Twoich preferencjach administratora, bez
+  zapisywania, i jest taki sam na każdym urządzeniu, na którym się logujesz. Należy tylko do
+  Ciebie i nie trafia do dziennika audytu. **Przywróć domyślne** go usuwa.
+- **Układ domyślny** to ten, który lista miała zawsze: zamówienie, data zakupu, kanał sprzedaży,
+  klient, organizacja, status, płatność i kwota. Dopóki niczego nie zmienisz, lista wygląda
+  dokładnie tak jak przed tym wydaniem.
+- **Poza oknem**: pole zaznaczenia, zawsze pierwsze, i menu wiersza, zawsze ostatnie. Zaznaczanie
+  wielu zamówień i akcje wiersza działają tak samo w każdym układzie.
+- **Na telefonie** każde zamówienie jest kartą. W układzie domyślnym karta pomija płatność i metodę
+  płatności, jak dotąd; w Twoim układzie na karcie jest każda wybrana kolumna, w Twojej kolejności.
+- **Kolumna, której lista nie może Ci teraz pokazać** — moduł jest wyłączony, brakuje Ci
+  uprawnienia — nie jest rysowana i nie przepada: wraca na swoje miejsce, gdy znów jest dostępna.
+  Kolumnę dodaną w późniejszym wydaniu okno proponuje, ale lista jej nie pokazuje, dopóki jej nie
+  wybierzesz.
+- **Numer w systemie zewnętrznym** pokazuje, dla każdego systemu zewnętrznego, który nadał
+  zamówieniu numer, ten system i jego numer, każdy w osobnym wierszu (zob. *Numery z systemów
+  zewnętrznych*). Jest pusta, dopóki żaden system nie odpowiedział numerem.
+
+**Z zapisanym widokiem.** Zapisany widok, który ma kolumny, decyduje o kolumnach, dopóki jest
+wybrany. Jego kolumny są rysowane w kolejności domyślnej podanej wyżej, niezależnie od tego, w
+jakiej kolejności je wybrano; tak samo widoki zapisane przed tym wydaniem, które nadal tak działają.
+Zmiana, którą w tym czasie zrobisz w **Kolumnach**, obowiązuje do wyczyszczenia widoku albo wyboru
+innego i nigdy nie trafia do Twojego układu ani do widoku; okno to mówi i nie proponuje wtedy
+**Przywróć domyślne**. Wyczyszczenie albo usunięcie widoku przywraca Twój układ. Widok bez kolumn
+zostawia Twój układ bez zmian.
+
+Eksport CSV ma te same kolumny co dotąd, niezależnie od tego, co pokazuje lista. Klienci API
+odczytują nowe pole `externalReferences` tylko w wierszach `GET /api/v1/admin/orders` (zob. *Numery
+z systemów zewnętrznych*).
+
 ## Filtry pól niestandardowych
 
 Pole niestandardowe zamówienia z włączoną opcją **Używaj jako filtra listy** (ustawianą na ekranie
@@ -911,8 +951,8 @@ Na pasku narzędzi listy zamówień jest lista wyboru **Zapisane widoki**, któr
 
 - **Co zapamiętuje widok.** Wszystkie filtry listy zamówień — status, status płatności, kanał
   sprzedaży, metodę płatności, metodę dostawy, zakres dat, wyszukiwany tekst, nazwy organizacji i
-  klienta, zakres kwoty oraz filtry pól niestandardowych — a także sortowanie i widoczne kolumny.
-  Filtr pola niestandardowego, który przy wczytaniu widoku nie jest już dostępny, zostaje pominięty
+  klienta, zakres kwoty oraz filtry pól niestandardowych — a także sortowanie i widoczne kolumny
+  (jak są rysowane, opisuje *Kolumny listy*). Filtr pola niestandardowego, który przy wczytaniu widoku nie jest już dostępny, zostaje pominięty
   z komunikatem, który go nazywa, a reszta widoku się wczytuje. Wybranie widoku zastępuje je
   wszystkie wartościami z widoku: filtr, którego widok nie zawiera, zostaje wyczyszczony, to, co
   zmieniono i nie zapisano, przepada, a lista wraca na pierwszą stronę.
@@ -960,8 +1000,8 @@ Na pasku narzędzi listy zamówień jest lista wyboru **Zapisane widoki**, któr
 - **Treść żądania.** `name` (po przycięciu 1–160 znaków, bez znaków sterujących ani formatujących
   Unicode), `shared` (wartość logiczna), `filters` (obiekt, najwyżej 8192 bajty jako JSON w
   UTF-8), `sort` (`{ field, dir }`, `field` najwyżej 64 znaki, `dir` to `asc` albo `desc`;
-  wymagane przy tworzeniu) oraz opcjonalne `visibleColumns` (najwyżej 64 identyfikatory po
-  najwyżej 64 znaki albo `null` dla kolumn domyślnych). Wszystko poza tymi granicami to
+  wymagane przy tworzeniu) oraz opcjonalne `visibleColumns` (najwyżej 100 identyfikatorów po
+  najwyżej 80 znaków albo `null`: widok nie ma kolumn i zostawia układ czytającego bez zmian). Wszystko poza tymi granicami to
   `400 VALIDATION_FAILED`. Kształty to `createOrderSavedViewRequestSchema` i
   `updateOrderSavedViewRequestSchema` w `@endora-commerce/contracts`.
 - **Dwie flagi zależne od wywołującego.** Każdy widok w odpowiedzi ma `ownedByCaller` i
@@ -1438,7 +1478,13 @@ nie widzą.
 
 **Na liście zamówień** wyszukiwanie znajduje zamówienie po numerze z systemu zewnętrznego tak, jak
 po numerze zamówienia: po fragmencie, bez rozróżniania wielkości liter, niezależnie od tego, który
-system go zapisał. Komunikat nie jest przeszukiwany.
+system go zapisał. Komunikat nie jest przeszukiwany. Kolumna listy **Numer w systemie zewnętrznym**
+pokazuje numer zamówienia w każdym systemie, razem z systemem (zob. *Kolumny listy*). Klient API
+odczytuje to samo jako `externalReferences`, `{ system, reference }[]` uporządkowane według systemu,
+w każdym wierszu `GET /api/v1/admin/orders`; wpis bez numeru jest pomijany. Wiersze są odczytywane
+dla całej strony naraz, w tym samym zasięgu co zamówienia. Pole zwraca tylko ta trasa: nie eksport
+CSV, nie własna historia zamówień kupującego, nie panel klienta na ekranie klienta w panelu
+administracyjnym i nie `orderListPort`, którego wiersze się nie zmieniły.
 
 **Dla autora modułu** wpis zapisuje
 `orderCommandPort.setExternalReference(orderId, system, { state, reference?, message? }, options?)`

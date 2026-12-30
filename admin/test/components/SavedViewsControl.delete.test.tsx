@@ -71,13 +71,20 @@ afterEach(() => {
 async function selectView(
   view: SavedListView,
   onApply = vi.fn(),
-): Promise<{ user: ReturnType<typeof userEvent.setup>; select: HTMLElement; deleteButton: HTMLElement; onApply: typeof onApply }> {
+  onClear = vi.fn(),
+): Promise<{
+  user: ReturnType<typeof userEvent.setup>;
+  select: HTMLElement;
+  deleteButton: HTMLElement;
+  onApply: typeof onApply;
+  onClear: typeof onClear;
+}> {
   const user = userEvent.setup();
-  renderControl({ onApply });
+  renderControl({ onApply, onClear });
   await screen.findByRole('option', { name: 'Unpaid EU' });
   const select = screen.getByRole('combobox', { name: 'Saved views' });
   await user.selectOptions(select, view.id);
-  return { user, select, deleteButton: screen.getByRole('button', { name: 'Delete view' }), onApply };
+  return { user, select, deleteButton: screen.getByRole('button', { name: 'Delete view' }), onApply, onClear };
 }
 
 async function openDelete(view: SavedListView): Promise<Awaited<ReturnType<typeof selectView>> & { dialog: HTMLElement }> {
@@ -130,14 +137,17 @@ describe('SavedViewsControl — delete', () => {
       views = [COLLEAGUE_SHARED, MODIFIABLE_SHARED];
       return { data: { deleted: OWN_VIEW.id } };
     });
-    const { user, dialog, select, onApply } = await openDelete(OWN_VIEW);
+    const { user, dialog, select, onApply, onClear } = await openDelete(OWN_VIEW);
     const appliedBefore = onApply.mock.calls.length;
+    expect(onClear).not.toHaveBeenCalled();
     const getsBefore = api.get.mock.calls.length;
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(api.delete).toHaveBeenCalledWith(`${ENDPOINT}/${OWN_VIEW.id}`);
     expect(select).toHaveValue('');
     expect(onApply.mock.calls.length).toBe(appliedBefore);
+    // Spec 227 FR-014 — the list takes its own layout back.
+    expect(onClear).toHaveBeenCalledTimes(1);
     expect(api.get.mock.calls.length).toBeGreaterThan(getsBefore);
     await waitFor(() => expect(screen.queryByRole('option', { name: 'Unpaid EU' })).toBeNull());
     await waitFor(() => expect(select).toHaveFocus());
@@ -148,12 +158,13 @@ describe('SavedViewsControl — delete', () => {
       views = [COLLEAGUE_SHARED, MODIFIABLE_SHARED];
       throw new ApiError(404, { error: { code: 'NOT_FOUND', message: 'Not found.' } });
     });
-    const { user, dialog, select } = await openDelete(OWN_VIEW);
+    const { user, dialog, select, onClear } = await openDelete(OWN_VIEW);
     const getsBefore = api.get.mock.calls.length;
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(within(dialog).getByRole('alert')).toHaveTextContent('This view no longer exists.'));
     expect(api.get.mock.calls.length).toBeGreaterThan(getsBefore);
     expect(select).toHaveValue('');
+    expect(onClear).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Delete view' })).toBeDisabled();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();

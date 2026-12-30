@@ -224,6 +224,7 @@
   "list.emptyTitle": "Nie ma jeszcze zamówień",
   "list.empty": "Zamówienie pojawi się tutaj, gdy klient je złoży albo gdy je utworzysz.",
   "list.emptyFiltered": "Żadne zamówienie nie pasuje do tych filtrów.",
+  "list.column.externalReference": "Numer w systemie zewnętrznym",
   "list.rowMenu.label": "Akcje zamówienia {number}",
   "list.rowMenu.changeStatus": "Zmień status…",
   "list.rowMenu.printInvoice": "Drukuj fakturę",

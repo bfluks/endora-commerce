@@ -159,6 +159,8 @@ function ListLayoutDialog({
   };
 
   const ownLayout = layout.source === 'own';
+  // A saved view decides the columns: a change lasts until it is cleared, and there is nothing to restore.
+  const viewLayout = layout.source === 'view';
   const restore = (): void => {
     if (!ownLayout) return;
     endGrab('drop');
@@ -198,16 +200,18 @@ function ListLayoutDialog({
       onClose={close}
       footer={
         <>
-          <Button
-            type="button"
-            variant="outline"
-            className="min-h-11 sm:min-h-9"
-            aria-disabled={!ownLayout || undefined}
-            aria-describedby={ownLayout ? undefined : restoreHintId}
-            onClick={restore}
-          >
-            {t('listLayout.restore')}
-          </Button>
+          {viewLayout ? null : (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 sm:min-h-9"
+              aria-disabled={!ownLayout || undefined}
+              aria-describedby={ownLayout ? undefined : restoreHintId}
+              onClick={restore}
+            >
+              {t('listLayout.restore')}
+            </Button>
+          )}
           <Button type="button" className="min-h-11 sm:min-h-9" onClick={close}>
             {t('common.action.close')}
           </Button>
@@ -215,8 +219,9 @@ function ListLayoutDialog({
       }
     >
       <div className="space-y-4 text-sm">
-        <p className="text-muted-foreground">{t('listLayout.intro')}</p>
-        {ownLayout ? null : (
+        {/* Under a view nothing is remembered, so the view's sentence stands in for the intro. */}
+        <p className="text-muted-foreground">{t(viewLayout ? 'listLayout.viewInUse' : 'listLayout.intro')}</p>
+        {viewLayout || ownLayout ? null : (
           <p id={restoreHintId} className="text-muted-foreground">
             {t('listLayout.defaultInUse')}
           </p>

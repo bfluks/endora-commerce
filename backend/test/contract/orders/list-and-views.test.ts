@@ -329,7 +329,7 @@ describe('Order saved views — names, ownership and the gate (spec 147)', () =>
     const tooManyColumns = await createView(admin, {
       name: `Cols ${run}`,
       shared: false,
-      visibleColumns: Array.from({ length: 65 }, (_, i) => `c${i}`),
+      visibleColumns: Array.from({ length: 101 }, (_, i) => `c${i}`),
     });
     expect(tooManyColumns.statusCode).toBe(400);
 
