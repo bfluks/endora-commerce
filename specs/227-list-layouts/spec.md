@@ -26,7 +26,7 @@ code. `[instance]` is done in a deployment's own module, never in core (Constitu
   (`specs/222-quote-request-visibility/`), organization reach, or no permission to read quotes.
 - **Source quote**: the quote an order was placed from.
 
-## What exists today *(measured on `master`, 8dbd3374ed)*
+## What exists today *(measured on `master`, 8dbd3374ed; checked again on 2026-12-30, a339cef074)*
 
 | List | Has | Lacks |
 | --- | --- | --- |
@@ -45,6 +45,8 @@ code. `[instance]` is done in a deployment's own module, never in core (Constitu
 - **Orders.** An order stores at most one source quote, as an id. It stores no salesperson, only who
   placed it on the customer's behalf. It stores its goods' net value before the discount; the net
   discount is stored per line. Status counts honour the search; the CSV export uses the list's own query.
+- **An order's own screen** names its source quote and links to it. A quote hidden from the reader reads as
+  none there. The order list does neither.
 - **Account managers** of an organization can be read only with `organizations:assign-sales-rep`.
 - **Custom fields.** A field can be marked as a list filter, not as a column. A field's admin access
   (`edit`, `read`, `hidden`) says how a form offers it. It is **not** access control.
@@ -431,18 +433,19 @@ Organizations, orders, catalogue, custom fields, administrators and roles cannot
 
 - One layout per list serves all screen sizes.
 - An own layout is private: nobody else sees or edits it.
-- The order screen shows no source quote, and stays so.
+- The order screen's source quote section stays as it is.
 - Product search returns every matching quote the reader may see, also when a line's product is outside
   their product visibility: `specs/202-product-visibility-rules/` leaves lines already on a quote readable.
 - Order counts today read every matching order. The plan must not add a read per order there.
 
 ## Dependencies and parallel work
 
-Specs 223 and 225-quote-decline-reasons are not on `master` yet; they are cited by the directory they will have.
+Spec 223-project-value-and-parties is not on `master` yet; it is cited by the directory it will have. Of
+225-quote-decline-reasons only a part is.
 
 | Work | Touches | Consequence |
 | --- | --- | --- |
-| PR #3828 (open) | Organization list answer: `parentOutOfReach` | Slice 8 waits. A branch marker reads both `parentId` and `parentOutOfReach` |
+| PR #3828 (merged) | Organization list answer: `parentOutOfReach` | Slice 8 no longer waits. A branch marker reads both `parentId` and `parentOutOfReach` |
 | Issue #3659 | Quote list screen, service, contract | Slice 9 waits |
 | `specs/225-quote-decline-reasons/`, its filter PR | Quote list screen, service, contract | Slice 9 waits |
 | `specs/208-quote-line-editing/`, its screens PR | Quote screens and shared kit components | Slice 9 follows it. Its branch does not change the list screen today; check again before slice 9 |
@@ -474,7 +477,7 @@ Each is one small pull request that can ship alone. *Kit* is what it changes in 
 | 5 | Account managers on organizations; salesperson column and filter on orders | 1, 2 | Organization list route, assignment service and port, both list screens | none | No migration. New port answer, parameter and row fields |
 | 6 | Saved views on organizations; kept column order there and on orders | 1, 2 | `saved-list-views.ts`, new entity and routes in `organizations`, order views | `SavedViewsControl`: clearing a view, kept order | New table; order sign on order views and in the view contract |
 | 7 | Custom fields as columns, on organizations and orders | 1, 2 | `custom_fields` definitions and form, `custom-fields.ts`, both list screens | Cell for a custom-field value | New definition column. New option, port answer and row field |
-| 8 | Organizations: head office/branch marker | 1, PR #3828 | Organization list route, `OrganizationsList.tsx` | none | No migration. New row fields |
+| 8 | Organizations: head office/branch marker | 1 | Organization list route, `OrganizationsList.tsx` | none | No migration. New row fields |
 | 9 | Quotes: layout, created, salesperson, filters, sort, custom-field columns | 4, 6, 7, #3659, the filter PR of `225-quote-decline-reasons` | `RfqList.tsx`, `rfq-admin-service.ts`, `quote-requests.ts` | none | Order sign on quote views; indexes if measured. New parameters and row fields |
 | 10 | Quotes: product search | 9 | `rfq-admin-service.ts`, catalogue read port | none | Index if measured. New port method that finds products and variants by a fragment |
 | 11 | Projects: layout, title as a link, custom-field columns | 4, 6, 7, the computed-value PR of `223-project-value-and-parties` | `ProjectsList.tsx`, `projects.ts` | none | Order sign on project views. New row field |
@@ -493,7 +496,7 @@ changes if the answer does.
 | Q-1 | Is a layout remembered by itself, or saved on request? | **A** by itself. **B** a *Save layout* button. **C** saved views only | **A**. "Still there tomorrow" without a step to forget; *Restore default* undoes a mistake | FR-003, FR-011, FR-014 |
 | Q-2 | Who is the salesperson of an order? Only who placed it on the customer's behalf is stored | **A** the organization's account managers, now. **B** the source quote's assignee. **C** who placed it on behalf. **D** a new stored field, in its own spec | **A**. Works for every order and tells nothing about a quote. B leaks a hidden quote or must stay empty, and orders without a quote have none. C is empty for the customer's own orders. Cost of A: past orders follow a change of manager | FR-041, FR-043, FR-055 |
 | Q-3 | Who is the salesperson of a quote? Whoever approves, revises or cancels it becomes its assignee | **A** the assignee, else empty. **B** the assignee, else the creator. **C** always the creator. **D** the organization's account managers, as on orders | **A**. It is the person the platform already holds responsible. B rarely differs: an operator's new quote is assigned to its creator. If "the last person who acted" is not what sales means, choose D | FR-035, FR-036, FR-055 |
-| Q-4 | What does an order show when its source quote is hidden from the reader? | **A** nothing, as if there were none, also for a reader who may not read quotes at all. **B** "From a quote you cannot see". **C** the number, without a link. | **A**. B says the quote exists and C names it; both break the owner's constraint. | FR-051 to FR-054 |
+| Q-4 | What does an order show when its source quote is hidden from the reader? | **A** nothing, as if there were none, also for a reader who may not read quotes at all. **B** "From a quote you cannot see". **C** the number, without a link. | **A**. It is what the order's own screen does. B says the quote exists and C names it; both break the owner's constraint. | FR-051 to FR-054 |
 | Q-5 | Is a "group" of administrators a role? | **A** yes. **B** wait for staff groups (spec 226). **C** both now | **A**. Everybody has exactly one role, so there is never a conflict. Group defaults can be added later | FR-018, FR-023 |
 | Q-6 | What does a role default hold? | **A** columns and order. **B** also sort. **C** also filters | **A**. A preset filter hides records from people who did not set it. A shared saved view covers B and C | FR-010, FR-019 |
 | Q-7 | Who may set role defaults? | **A** holders of a new permission, for any role. **B** the same, only for their own role. **C** whoever may manage roles | **A**. A manager gets it without the right to change permissions, and a layout grants no access | FR-020 |
