@@ -549,25 +549,33 @@ describe('list layouts (227 R1)', () => {
     [
       'a layout stored for the list wins, and the session change is dropped',
       { orders: ['order', 'cf.region', 'status'] },
-      ['order', 'status', 'total'] as readonly string[] | null,
+      [['order', 'status', 'total']],
       { orders: ['order', 'cf.region', 'status'] },
       [],
     ],
     [
       'a list with no stored layout gets the session change',
       { organizations: ['name'] },
-      ['order', 'total'],
+      [['order', 'total']],
       { organizations: ['name'], orders: ['order', 'total'] },
       [{ listLayouts: { orders: ['order', 'total'] } }],
     ],
     [
       'a restore is written over a stored layout',
       { orders: ['order', 'cf.region', 'status'], organizations: ['name'] },
-      null,
+      [null],
       { organizations: ['name'] },
       [{ listLayouts: { orders: null } }],
     ],
-  ] as const)('a change made before preferences ever loaded, once they load: %s', async (_case, stored, change, after, bodies) => {
+    [
+      // The restore forgot the stored layout, so what follows it was not built blind.
+      'a change after a restore is written over a stored layout',
+      { orders: ['old'] },
+      [['order', 'total'], null, ['total', 'order']],
+      { orders: ['total', 'order'] },
+      [{ listLayouts: { orders: ['total', 'order'] } }],
+    ],
+  ] as const)('changes made before preferences ever loaded, once they load: %s', async (_case, stored, changes, after, bodies) => {
     server = { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: structuredClone(stored) as unknown as Record<string, string[]> };
     let loadOk = false;
     getSpy.mockImplementation(async (path: string) => {
@@ -575,9 +583,10 @@ describe('list layouts (227 R1)', () => {
       throw new Error('still down');
     });
     renderLayouts(sessionWith(null));
-    await act(async () => setOrders(change));
+    for (const change of changes) await act(async () => setOrders(change));
+    const last = changes[changes.length - 1]!;
     expect(text('availability')).toBe('unavailable');
-    expect(text('orders-layout')).toBe(change === null ? 'none' : change.join(','));
+    expect(text('orders-layout')).toBe(last === null ? 'none' : last.join(','));
     loadOk = true;
     await act(async () => window.dispatchEvent(new Event('online')));
     await waitFor(() => expect(text('availability')).toBe('available'));

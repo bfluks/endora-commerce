@@ -1,5 +1,5 @@
 import { StrictMode, type ReactElement } from 'react';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN_PREFERENCES_DEFAULTS, type AdminPreferences } from '@endora-commerce/contracts';
@@ -69,9 +69,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderList(stored: Record<string, string[]> = {}, columns: LayoutColumn<Row>[] = COLUMNS) {
+function renderList(
+  stored: Record<string, string[]> = {},
+  columns: LayoutColumn<Row>[] = COLUMNS,
+  { loaded = true }: { loaded?: boolean } = {},
+) {
   server.listLayouts = structuredClone(stored);
-  const session = { ...adminSession({ permissions: ['*'] }), preferences: structuredClone(server) };
+  const session = { ...adminSession({ permissions: ['*'] }), preferences: loaded ? structuredClone(server) : null };
   return renderWithI18n(
     <StrictMode>
       <AuthProvider initial={session}>
@@ -97,6 +101,47 @@ const arrowOf = (label: string, way: 'up' | 'down', pair: 'touch' | 'pointer'): 
   return within(rowOf(label)).getAllByRole('button', { name }).find((button) => button !== touch)!;
 };
 const restoreButton = (): HTMLElement => within(dialog()).getByRole('button', { name: say('listLayout.restore') });
+const closeButton = (): HTMLElement => within(dialog()).getByRole('button', { name: say('common.action.close') });
+const openDialog = async (user: ReturnType<typeof userEvent.setup>): Promise<void> => {
+  await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
+};
+/** Pick a column up by its handle and move it with the arrow keys, dropping nothing. */
+const grabAndMove = async (user: ReturnType<typeof userEvent.setup>, label: string, keys: string): Promise<void> => {
+  handleOf(label).focus();
+  await user.keyboard(' ');
+  await user.keyboard(keys);
+};
+/** The labels of the dialog's shown group, in order. */
+const shownInDialog = (): string[] =>
+  within(dialog())
+    .getAllByRole('listitem')
+    .filter((row) => row.hasAttribute('aria-posinset'))
+    .map((row) => within(row).getByRole('checkbox').closest('label')?.textContent?.trim() ?? '');
+const layoutPatches = (): unknown[] =>
+  (patchSpy.mock.calls as unknown[][]).map(([, body]) => (body as { listLayouts?: unknown }).listLayouts);
+
+/** The next preferences GET waits for `resolve`; it answers what the server holds then. */
+function heldLoad(): { resolve: () => Promise<void> } {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.spyOn(apiClient, 'get').mockImplementation(async () => {
+    await gate;
+    return { data: structuredClone(server) };
+  });
+  return {
+    resolve: async (): Promise<void> => {
+      await act(async () => release());
+    },
+  };
+}
+function comeToForeground(): void {
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
 
 describe('ListLayoutButton', () => {
   it('by keyboard alone: hide, show, move and restore, each step announced and drawn at once', async () => {
@@ -205,33 +250,186 @@ describe('ListLayoutButton', () => {
   });
 
   it.each([
-    ['no own layout stays none', {}, 'name,status,vat'],
-    [
-      // Rebuilding it from the drawn order would add `name` and move `cf.region`.
-      'an own layout stays exactly that one, unavailable column and all',
-      { organizations: ['status', 'cf.region', 'vat'] },
-      'name,status,vat',
-    ],
-  ] as const)('a keyboard move cancelled with Escape leaves the preference as before the grab: %s', async (_case, stored, drawnBefore) => {
+    ['no own layout', {}, 'name,status,vat'],
+    ['an own layout with an unavailable column', { organizations: ['status', 'cf.region', 'vat'] }, 'name,status,vat'],
+  ] as const)('a keyboard grab is drawn at once, stores nothing, and Escape draws the stored layout again: %s', async (_case, stored, drawnBefore) => {
     const user = userEvent.setup();
     renderList(structuredClone(stored) as Record<string, string[]>);
-    await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
+    await openDialog(user);
     const restoreWas = restoreButton().getAttribute('aria-disabled');
-    handleOf('Status').focus();
-    await user.keyboard(' ');
-    await user.keyboard('{ArrowDown}');
-    // Positive control: the grab really moved it, and that is stored at once.
-    expect(drawn()).not.toBe(drawnBefore);
-    await waitFor(() => expect(server.listLayouts).not.toEqual(stored));
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    // Positive control: the grab really moved it, in the dialog and behind it.
+    expect(drawn()).toBe('name,vat,status');
+    expect(shownInDialog()).toEqual(['Name', 'VAT', 'Status']);
     await user.keyboard('{Escape}');
-    expect(status()).toBe(
-      say('listLayout.reorder.cancelled', { label: 'Status', index: 2, total: 3 }),
-    );
+    expect(status()).toBe(say('listLayout.reorder.cancelled', { label: 'Status', index: 2, total: 3 }));
     expect(drawn()).toBe(drawnBefore);
-    await waitFor(() => expect(server.listLayouts).toEqual(stored));
+    expect(handleOf('Status')).toHaveFocus();
+    expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
     expect(restoreButton().getAttribute('aria-disabled')).toBe(restoreWas);
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(server.listLayouts).toEqual(stored);
   });
 
+  it('a drop stores the moved order exactly once, and a drop without a move stores nothing', async () => {
+    const user = userEvent.setup();
+    renderList();
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}{ArrowUp}');
+    await user.keyboard(' ');
+    expect(status()).toBe(say('listLayout.reorder.dropped', { label: 'Status', index: 2, total: 3 }));
+    expect(patchSpy).not.toHaveBeenCalled();
+    // Positive control: a drop after a real move stores it, once, though three moves led there.
+    await grabAndMove(user, 'Status', '{ArrowDown}{ArrowUp}{ArrowDown}');
+    expect(patchSpy).not.toHaveBeenCalled();
+    await user.keyboard(' ');
+    expect(drawn()).toBe('name,vat,status');
+    expect(handleOf('Status')).toHaveFocus();
+    await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'vat', 'status'] }));
+    expect(layoutPatches()).toEqual([{ organizations: ['name', 'vat', 'status'] }]);
+  });
+
+  it.each([
+    ['the load finishes before Escape', true],
+    ['the load finishes after Escape', false],
+  ] as const)('preferences unavailable, a keyboard grab never touches the stored layout: %s', async (_case, loadFirst) => {
+    const user = userEvent.setup();
+    const load = heldLoad();
+    renderList({ organizations: ['status', 'city'] }, COLUMNS, { loaded: false });
+    await openDialog(user);
+    expect(drawn()).toBe('name,status,vat');
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    expect(drawn()).toBe('name,vat,status');
+    act(() => {
+      window.dispatchEvent(new Event('online'));
+    });
+    if (loadFirst) {
+      await load.resolve();
+      // The grab was bound to the layout it started from: it ends, cancelled, at the true place.
+      expect(drawn()).toBe('name,status,city');
+      expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
+      expect(handleOf('Status')).toHaveFocus();
+      expect(status()).toBe(say('listLayout.reorder.cancelled', { label: 'Status', index: 2, total: 3 }));
+      await user.keyboard('{Escape}');
+    } else {
+      await user.keyboard('{Escape}');
+      expect(drawn()).toBe('name,status,vat');
+      expect(status()).toBe(say('listLayout.reorder.cancelled', { label: 'Status', index: 2, total: 3 }));
+      await load.resolve();
+    }
+    expect(drawn()).toBe('name,status,city');
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(server.listLayouts).toEqual({ organizations: ['status', 'city'] });
+    // Positive control: a change now is written, over the stored layout it was built from.
+    if (screen.queryByRole('dialog') === null) await openDialog(user);
+    await user.click(arrowOf('City', 'up', 'touch'));
+    await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'city', 'status'] }));
+  });
+
+  it('a stored layout that changes during a grab ends it, cancelled, and draws the stored one', async () => {
+    const user = userEvent.setup();
+    renderList({ organizations: ['status', 'vat'] });
+    vi.spyOn(apiClient, 'get').mockImplementation(async () => ({ data: structuredClone(server) }));
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    expect(drawn()).toBe('name,vat,status');
+    // Another device stores another layout; the foreground refetch brings it.
+    server.listLayouts = { organizations: ['city', 'status'] };
+    comeToForeground();
+    await waitFor(() => expect(drawn()).toBe('name,city,status'));
+    expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
+    expect(handleOf('Status')).toHaveFocus();
+    expect(status()).toBe(say('listLayout.reorder.cancelled', { label: 'Status', index: 3, total: 3 }));
+    // The arrow keys now move focus, not the column.
+    await user.keyboard('{ArrowUp}');
+    expect(handleOf('City')).toHaveFocus();
+    expect(drawn()).toBe('name,city,status');
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(server.listLayouts).toEqual({ organizations: ['city', 'status'] });
+  });
+
+  /** Status was grabbed and moved below VAT (`name,vat,status`) when each of these happens. */
+  const duringGrab: [string, (user: ReturnType<typeof userEvent.setup>) => Promise<HTMLElement | null>, string][] = [
+    ['showing a column', async (user) => { await user.click(checkboxOf('City')); return checkboxOf('City'); }, 'name,vat,status,city'],
+    ['hiding a column', async (user) => { await user.click(checkboxOf('VAT')); return checkboxOf('VAT'); }, 'name,status'],
+    ['the arrow pair of another column', async (user) => { await user.click(arrowOf('VAT', 'up', 'touch')); return arrowOf('VAT', 'up', 'touch'); }, 'vat,name,status'],
+    ['the arrow pair of the held column', async (user) => { await user.click(arrowOf('Status', 'up', 'pointer')); return arrowOf('Status', 'up', 'pointer'); }, 'name,status,vat'],
+    [
+      'dragging another column',
+      async () => {
+        fireEvent.dragStart(rowOf('VAT'));
+        fireEvent.dragOver(rowOf('Name'));
+        fireEvent.drop(rowOf('Name'));
+        return null;
+      },
+      'vat,name,status',
+    ],
+    ['grabbing another column', async (user) => { handleOf('Name').focus(); await user.keyboard(' '); await user.keyboard(' '); return handleOf('Name'); }, 'name,vat,status'],
+  ];
+
+  it.each(duringGrab)('%s during a grab keeps its move first, and a later Escape undoes only its own grab', async (_case, action, after) => {
+    const user = userEvent.setup();
+    renderList();
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    const acted = await action(user);
+    expect(drawn()).toBe(after);
+    if (acted) expect(acted).toHaveFocus();
+    expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(() => expect(server.listLayouts).toEqual({ organizations: after.split(',') }));
+    const writes = patchSpy.mock.calls.length;
+    // A later grab of the last shown column, moved and cancelled.
+    const label = shownInDialog().at(-1)!;
+    await grabAndMove(user, label, '{ArrowUp}');
+    expect(drawn()).not.toBe(after);
+    await user.keyboard('{Escape}');
+    expect(drawn()).toBe(after);
+    const total = after.split(',').length;
+    expect(status()).toBe(say('listLayout.reorder.cancelled', { label, index: total, total }));
+    expect(patchSpy).toHaveBeenCalledTimes(writes);
+    expect(server.listLayouts).toEqual({ organizations: after.split(',') });
+  });
+
+  it('Restore default during a grab forgets the own layout the grab would have stored', async () => {
+    const user = userEvent.setup();
+    renderList({ organizations: ['status', 'vat'] });
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    expect(drawn()).toBe('name,vat,status');
+    await user.click(restoreButton());
+    expect(drawn()).toBe('name,status,vat');
+    expect(restoreButton()).toHaveFocus();
+    expect(status()).toBe(say('listLayout.announce.restored'));
+    await waitFor(() => expect(server.listLayouts).toEqual({}));
+    expect(layoutPatches().at(-1)).toEqual({ organizations: null });
+    // The grab is over: Escape now closes the dialog and writes nothing more.
+    const writes = patchSpy.mock.calls.length;
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(drawn()).toBe('name,status,vat');
+    expect(patchSpy).toHaveBeenCalledTimes(writes);
+  });
+
+  it.each([
+    ['its Close button', async (user: ReturnType<typeof userEvent.setup>) => user.click(closeButton())],
+    [
+      'Escape from another control',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        checkboxOf('VAT').focus();
+        await user.keyboard('{Escape}');
+      },
+    ],
+  ] as const)('closing the dialog by %s during a grab stores the move once', async (_case, close) => {
+    const user = userEvent.setup();
+    renderList();
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    await close(user);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(drawn()).toBe('name,vat,status');
+    await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'vat', 'status'] }));
+    expect(layoutPatches()).toEqual([{ organizations: ['name', 'vat', 'status'] }]);
+  });
 
   it('the touch buttons move a column as the keyboard does, and say so', async () => {
     const user = userEvent.setup();

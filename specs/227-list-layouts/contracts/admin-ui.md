@@ -20,7 +20,8 @@ export function useListLayout<T>(options: {
   shown: readonly string[];                // what Save view stores
   change(ids: readonly string[]): void;
   restoreDefault(): void;
-  checkpoint(): () => void;                // puts the preference back exactly; Escape on a keyboard grab uses it
+  preview(ids: readonly string[] | null): void;  // draws ids, stores nothing; bound to the stored layout of its first call
+  previewing: boolean;                     // a preview is set and its stored layout has not changed since
   entries: readonly ListLayoutEntry[];     // for the button
 };
 export function ListLayoutButton(props: { layout: ReturnType<typeof useListLayout> }): ReactNode;
@@ -41,13 +42,21 @@ export function withContextualColumn<T>(columns, column, afterId: string): Respo
 **Dialog.** Title *Columns*. Shown columns first, in order; a separate group for the others. Each row: a checkbox with the label, a drag handle, up and
 down buttons. An identifying column has its checkbox ticked and disabled, with *Always shown* as its description. A change applies behind the
 dialog at once; there is no save button. Hiding a column keeps focus on its checkbox in the other group. One polite live region says every show,
-hide, move, cancel and restore, a sentence equal to the last one included. A keyboard move cancelled with Escape leaves
-the preference as it was before the grab. Targets are at least 44 px on a phone; no sideways scroll at 360 px.
+hide, move, cancel and restore, a sentence equal to the last one included. Targets are at least 44 px on a phone; no sideways scroll at 360 px.
+
+**Keyboard grab.** A column held by the keyboard is a preview: its moves are drawn at once in the dialog and in the list
+behind it, and nothing is stored. The drop stores the order once; a drop that leaves the order as it was picked up stores
+nothing. Escape drops the preview and stores nothing. If the stored layout changes during the grab (a load, a refetch),
+the preview is void: the stored layout is drawn and the grab ends as cancelled, saying where the column really is. Any
+other action in the dialog — a checkbox, an arrow pair or a drag of any column, grabbing another column, *Restore
+default*, closing it by any way — first ends the grab as a drop and then acts on that order. Focus stays on the control
+that acted.
 
 **States.** Preferences unavailable: works for the session with no notice, as every other preference does (the shared
 store raises *could not be saved* only when a write fails, and nothing is written while preferences are unavailable).
 Once they load, a layout already stored for the list wins and the session's change for that list is dropped; with none
-stored the change is written; a restore is always written (research R1). No own layout: *Restore default* is
+stored the change is written; a restore is always written, and so is any later change of a list restored in the
+session (research R1). No own layout: *Restore default* is
 `aria-disabled` and ignores the press, so focus stays on it after a restore; an arrow at an edge behaves the same way.
 
 ## 2. Kit: `SavedViewsControl` (2a, 6)
