@@ -1346,7 +1346,8 @@ export class RfqAdminService {
     const arranged = await loadArrangedQuoteLines(em, base.id);
     const separators = orderSeparators(await loadQuoteSeparators(em, base.id), arranged.groups);
     const lines = arranged.lines;
-    const [products, visible, channels, parties] = await Promise.all([
+    const [headerNoteIsOperators, products, visible, channels, parties] = await Promise.all([
+      this.deps.revisionService.headerNoteIsOperators(base),
       lines.length > 0 ? this.deps.catalogProducts.findByIds(unique(lines.map((line) => line.productId))) : [],
       this.deps.productVisibility.visibleLines(
         RfqAdminService.operatorOf(ctx),
@@ -1368,6 +1369,7 @@ export class RfqAdminService {
         salesChannelId: base.salesChannelId ?? null,
         currency: base.currency,
         headerNote: base.headerNote ?? null,
+        headerNoteIsOperators,
       },
       groups: arranged.groups.map((group) => ({ id: group.id, name: group.name })),
       lines: lines.map((line) => ({
