@@ -86,6 +86,14 @@
  * demo organisation, and they name what they are about by an id that is allowed
  * to outlive it.
  *
+ * ## What is removed from object storage after the commit
+ *
+ * The files of the demo organisation's return-case attachments (issue #2700).
+ * Their rows are deleted here, inside the reset's transaction, which object
+ * storage takes no part in. The section reads the files before the rows go and
+ * returns them (`storedFiles`), and the dispatcher hands them to the port the
+ * returns module publishes once the reset has committed.
+ *
  * ## What this cannot see
  *
  * A table of a module that is not in this repository. If it holds a
@@ -101,6 +109,7 @@ import {
   DEMO_FORCE_DELETE_FINANCIAL_RECORDS_FLAG,
   DemoResetRefusedError,
   type DemoCompositionResult,
+  type DemoStoredFiles,
 } from '@endora-commerce/platform/demo';
 
 // ── whose rows ─────────────────────────────────────────────────────────────
@@ -136,11 +145,64 @@ const USAGES = `promotion_usages redemption
    where ({redemption.order_id in ${ORDERS}} or redemption.organization_id in ${ORGANIZATIONS}
           or {redemption.customer_account_id in ${ACCOUNTS}})`;
 
+/**
+ * The Projects that are the demo organisation's alone: it is on them and no
+ * other organisation is. A Project shared with another organisation is that
+ * organisation's as much as the demo's and is never one of these; an internal
+ * Project names no organisation at all and is never found here either.
+ */
+const DEMO_PROJECTS = `(select project_id from project_organizations
+   where organization_id in ${ORGANIZATIONS}
+     and project_id not in (select project_id from project_organizations
+                             where organization_id not in ${ORGANIZATIONS}))`;
+
 /** One module's share of the withdrawal. */
 export interface DemoUsageSection {
   /** What an operator reads in the report. */
   readonly name: string;
   readonly statements: readonly string[];
+  /**
+   * The stored files the rows it is about to delete point at: a `select` run
+   * before the statements, one row per file as {@link StoredFileRow}, and the
+   * module and port that remove them after the reset has committed.
+   */
+  readonly storedFiles?: {
+    readonly moduleId: string;
+    readonly port: string;
+    readonly select: string;
+  };
+}
+
+/** One stored file, as a section's `select` answers it. */
+export interface StoredFileRow {
+  readonly backend: string;
+  readonly locator: string;
+  readonly unclaimed: boolean;
+}
+
+/**
+ * A section's name as the report prints it: the name alone when its rows
+ * pointed at no stored file, and otherwise each backend, key prefix and count.
+ */
+export function withStoredFiles(name: string, files: readonly StoredFileRow[]): string {
+  if (files.length === 0) return name;
+  const groups = new Map<string, { files: number; unclaimed: number }>();
+  for (const file of files) {
+    const key = `${file.backend} ${file.locator.slice(0, file.locator.lastIndexOf('/') + 1)}`;
+    const group = groups.get(key) ?? { files: 0, unclaimed: 0 };
+    group.files += 1;
+    if (file.unclaimed) group.unclaimed += 1;
+    groups.set(key, group);
+  }
+  const listed = [...groups].map(([key, { files: count, unclaimed }]) => {
+    const note =
+      unclaimed === 0 ? '' : ` (${unclaimed} unclaimed upload${unclaimed === 1 ? '' : 's'})`;
+    return `${key} ${count}${note}`;
+  });
+  return (
+    `${name}; ${files.length} attachment file${files.length === 1 ? '' : 's'} to remove from storage: ` +
+    listed.join(', ')
+  );
 }
 
 /**
@@ -193,10 +255,9 @@ const MONEY_MOVED = `status in ('paid', 'refunded', 'partially_refunded')`;
 /**
  * An invoice that is an accounting document, or that has left the shop.
  *
- * By kind: `invoice` and `correction`. A `proforma` is what every placement
- * issues while invoicing is on, and a `wz` is a delivery note; neither is
- * booked. **But any kind is a record once it has an external life** — a KSeF
- * reference number, an external document reference, or a row in the
+ * By kind: `invoice` and `correction`. A `proforma` is a request for
+ * payment, and a `wz` is a delivery note; neither is booked. **But any kind is
+ * a record once it has an external life** — a KSeF reference number, an external document reference, or a row in the
  * accounting-system ledger — whatever its kind says.
  */
 const ACCOUNTING_DOCUMENT =
@@ -232,8 +293,8 @@ const ACCOUNTING_DOCUMENT =
  * allocations, `credit_limit_reservations` and the limit itself, promotion
  * redemptions, return cases, carts, quote requests, addresses, accounts,
  * Sales Opportunities. So a demo on which orders were placed and nothing was
- * paid or invoiced resets as it is: the payment and the pro forma each
- * placement opens are not records of money or of a booked document.
+ * paid or invoiced resets as it is: the payment each placement
+ * opens, and a pro forma, are not records of money or of a booked document.
  *
  * The rule decides only whether the reset **asks first**. A row of these
  * tables that is not financial is deleted with its order like any other.
@@ -318,10 +379,57 @@ export const DEMO_USAGE_SECTIONS: readonly DemoUsageSection[] = [
     statements: [`delete from crm_opportunities where organization_id in ${ORGANIZATIONS}`],
   },
   {
+    // Feature 163 — a Task names its Project by a bare `uuid`, so it is found
+    // through the Projects the next section deletes, and goes first. The demo's
+    // own Project Tasks are withdrawn by id in their step; these are the ones
+    // on Projects an administrator opened since.
+    name: "Tasks of the demo organisation's Projects",
+    statements: [`delete from tasks where context_type = 'project' and context_id in ${DEMO_PROJECTS}`],
+  },
+  {
+    // Before the organisation, whose foreign key from `project_organizations`
+    // is `on delete restrict`. A Project that is the demo organisation's alone
+    // goes whole — Stages, members, links, comments and the rest through
+    // `projects`' own cascades. A Project it shares with another organisation
+    // stays: the demo organisation's links on it go, then its place on it —
+    // in that order, because a link's foreign key into
+    // `project_organizations` refuses the other.
+    name: 'Projects opened for the demo organisation',
+    statements: [
+      `delete from projects where id in ${DEMO_PROJECTS}`,
+      `delete from project_links where organization_id in ${ORGANIZATIONS}`,
+      `delete from project_organizations where organization_id in ${ORGANIZATIONS}`,
+    ],
+  },
+  {
+    // Issue #2700. An attachment's file is stored outside the database, under
+    // `returns/<organisation>/` or, for a guest's file, `returns/guest/`. The
+    // rows are deleted here, before the cases their restricting foreign key
+    // protects (#2715), so their files are read first and removed after the
+    // commit. A row with no stored locator has no file, and a legacy row linked
+    // to a media-library asset has none of this module's.
+    //
+    // A pending upload has no case for `RETURN_CASES` to find it through, so
+    // the demo organisation's are found by the organisation they carry.
     name: 'return cases of the demo organisation',
+    storedFiles: {
+      moduleId: 'returns',
+      port: 'returnStoredFilePort',
+      select: `select storage_backend as backend, storage_locator as locator,
+         return_case_id is null as unclaimed
+    from return_case_attachments
+   where (return_case_id in ${RETURN_CASES}
+          or (return_case_id is null and expires_at is not null
+              and organization_id in ${ORGANIZATIONS}))
+     and storage_locator is not null and storage_backend is not null and asset_id is null
+   order by 1, 2`,
+    },
     statements: [
       `delete from refunds where return_case_id in ${RETURN_CASES}`,
       `delete from return_case_attachments where return_case_id in ${RETURN_CASES}`,
+      `delete from return_case_attachments
+        where return_case_id is null and expires_at is not null
+          and organization_id in ${ORGANIZATIONS}`,
       `delete from return_case_comments where return_case_id in ${RETURN_CASES}`,
       `delete from return_shipments where return_case_id in ${RETURN_CASES}`,
       `delete from return_case_items where return_case_id in ${RETURN_CASES}`,
@@ -523,13 +631,11 @@ export const DEMO_USAGE_SECTIONS: readonly DemoUsageSection[] = [
     statements: [`delete from addresses where organization_id in ${ORGANIZATIONS}`],
   },
   {
-    name: "addresses saved by the demo organisation's accounts",
-    statements: [`delete from customer_addresses where customer_account_id in ${ACCOUNTS}`],
-  },
-  {
-    name: 'price lists and price display set for the demo organisation',
+    // Feature 160 — a price book naming the organisation in its audience set
+    // loses the member with it (`on delete cascade`); the display mode set for
+    // it has no foreign key and is withdrawn here.
+    name: 'price display set for the demo organisation',
     statements: [
-      `delete from price_list_assignments where organization_id in ${ORGANIZATIONS}`,
       `delete from price_display_mode_overrides
         where scope = 'organization' and target_id in ${ORGANIZATIONS}`,
     ],
@@ -606,6 +712,13 @@ export const DEMO_USAGE_SECTIONS: readonly DemoUsageSection[] = [
     ],
   },
 ];
+
+/** Every statement a section sends, its read of the stored files included. */
+export function statementsOf(section: DemoUsageSection): readonly string[] {
+  return section.storedFiles === undefined
+    ? section.statements
+    : [section.storedFiles.select, ...section.statements];
+}
 
 /** The section names, for a test that asserts the composition's shape. */
 export const DEMO_USAGE_SECTION_NAMES: readonly string[] = DEMO_USAGE_SECTIONS.map(
@@ -742,11 +855,12 @@ export async function withdrawDemoUsage(
 ): Promise<DemoCompositionResult> {
   const applied: string[] = [];
   const skipped: { step: string; reason: string }[] = [];
+  const storedFiles: DemoStoredFiles[] = [];
 
   await deps.em.transactional(async (tx) => {
     const named = [
       ...new Set([
-        ...DEMO_USAGE_SECTIONS.flatMap((section) => tablesOf(section.statements)),
+        ...DEMO_USAGE_SECTIONS.flatMap((section) => tablesOf(statementsOf(section))),
         ...DEMO_FINANCIAL_RECORDS.flatMap((kind) => tablesOf(kind.tables.map(countOf))),
       ]),
     ];
@@ -760,7 +874,7 @@ export async function withdrawDemoUsage(
 
     const running: DemoUsageSection[] = [];
     for (const section of DEMO_USAGE_SECTIONS) {
-      const missing = requiredTablesOf(section.statements).filter(
+      const missing = requiredTablesOf(statementsOf(section)).filter(
         (table) => !present.has(table),
       );
       if (missing.length === 0) running.push(section);
@@ -805,11 +919,26 @@ export async function withdrawDemoUsage(
     }
 
     for (const section of running) {
+      // Read inside the same transaction, before the rows go.
+      const files =
+        section.storedFiles === undefined
+          ? []
+          : await tx.execute<StoredFileRow[]>(
+              ...bind(settleArms(section.storedFiles.select, present), deps),
+            );
       for (const statement of section.statements) {
         await tx.execute(...bind(settleArms(statement, present), deps));
       }
-      applied.push(section.name);
+      applied.push(withStoredFiles(section.name, files));
+      if (section.storedFiles !== undefined && files.length > 0) {
+        const { moduleId, port } = section.storedFiles;
+        storedFiles.push({
+          moduleId,
+          port,
+          files: files.map(({ backend, locator }) => ({ backend, locator })),
+        });
+      }
     }
   });
-  return { applied, skipped };
+  return { applied, skipped, ...(storedFiles.length === 0 ? {} : { storedFiles }) };
 }

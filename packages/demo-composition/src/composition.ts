@@ -78,16 +78,20 @@
  * The presence oracle is a **parameter**: the dispatcher passes
  * `effectiveState.isPresent`, the conjunction of both presence axes.
  */
+import { findDemoOrganization } from './demo-organization.js';
 import type { EntityManager, Opt } from '@mikro-orm/postgresql';
 import type {
   DemoComposition,
   DemoCompositionInput,
   DemoCompositionResult,
 } from '@endora-commerce/platform/demo';
-import { SalesChannel, hashPassword } from '@endora-commerce/platform/kernel';
+import { landingFilterSignature, PRICING_SETTING_CODES } from '@endora-commerce/contracts';
+import { SalesChannel, Setting, SettingValue, hashPassword } from '@endora-commerce/platform/kernel';
 import { entityNamed } from '@endora-commerce/platform/packages';
 import { createAttributeFixture, findAttributeDefinitionByKey } from './attribute-fixtures.js';
 import { DEMO_USAGE_WITHDRAWAL_NAME, withdrawDemoUsage } from './demo-usage.js';
+import { demoProjectsStep, demoProjectTasksStep } from './projects.js';
+import { demoTasksStep } from './tasks.js';
 import { demoSalesPipelineStep } from './sales-pipeline.js';
 
 /** A sign-in detail the runner prints — the platform's own shape. */
@@ -111,6 +115,7 @@ interface CategoryRow {
 interface ProductRow {
   id: Opt<string>;
   slug: string;
+  sku: string;
 }
 interface MegamenuRow {
   id: Opt<string>;
@@ -125,6 +130,9 @@ interface MegamenuItemRow {
   kind: string;
   labels: Record<string, string>;
   target: Record<string, unknown>;
+  /** Feature 168 — set on a tab, absent below it. */
+  presentation?: string | null;
+  alignment?: string | null;
 }
 interface MegamenuBindingRow {
   id: Opt<string>;
@@ -151,7 +159,7 @@ interface CustomerAccountRow {
   passwordSetAt?: Date | null;
   firstName: string;
   lastName: string;
-  role: string;
+  organizationRoleId?: string;
   emailVerifiedAt?: Date | null;
 }
 interface OrganizationRow {
@@ -180,6 +188,28 @@ interface AttributeSetAttributeRow {
   position: number;
 }
 
+interface FilterLandingPageRow {
+  id: Opt<string>;
+  salesChannelId: string;
+  categoryId: string;
+  code: string;
+  filters: { attributeKey: string; values: string[] }[];
+  filterSignature: string;
+  version: number;
+}
+interface FilterLandingPageLanguageRow {
+  id: Opt<string>;
+  filterLandingPageId: string;
+  salesChannelId: string;
+  categoryId: string;
+  languageCode: string;
+  slug: string;
+  title: string;
+  metaDescription: Opt<string | null>;
+  heading: string;
+  contentChangedAt: Date;
+}
+
 // ── the modules, loaded when a step that names them runs ───────────────────
 
 const CATALOG = '@endora-commerce/mod-catalog/backend';
@@ -190,6 +220,7 @@ const ORGANIZATIONS = '@endora-commerce/mod-organizations/backend';
 const ADMIN_ROLES = '@endora-commerce/mod-admin-roles/backend';
 const ADMIN_USERS = '@endora-commerce/mod-admin-users/backend';
 const CREDIT_LIMITS = '@endora-commerce/mod-credit-limits/backend';
+const FILTER_LANDING_PAGES = '@endora-commerce/mod-filter-landing-pages/backend';
 
 async function catalogRows() {
   const { entities } = await import('@endora-commerce/mod-catalog/backend');
@@ -254,6 +285,18 @@ async function creditLimitRows() {
   };
 }
 
+async function filterLandingPageRows() {
+  const { entities } = await import('@endora-commerce/mod-filter-landing-pages/backend');
+  return {
+    FilterLandingPage: entityNamed<FilterLandingPageRow>(entities, 'FilterLandingPage', FILTER_LANDING_PAGES),
+    FilterLandingPageLanguage: entityNamed<FilterLandingPageLanguageRow>(
+      entities,
+      'FilterLandingPageLanguage',
+      FILTER_LANDING_PAGES,
+    ),
+  };
+}
+
 /**
  * The demo shop's own vocabulary, which is this file's to hold.
  *
@@ -272,6 +315,8 @@ async function creditLimitRows() {
 export const DEMO_BUYER_EMAIL = 'buyer@demo-org.example';
 export const DEMO_BUYER_PASSWORD = 'ChangeMe!123';
 const DEMO_ORG_TAX_ID = 'PL5210000099';
+/** The demo's customer group, by the code `customer_accounts`' demo data assigns (feature 160). */
+const DEMO_VIP_GROUP_CODE = 'demo-vip';
 /** The demo's two sales channels, by the codes the foundation step assigns. */
 const DEMO_RETAIL_CHANNEL_CODE = 'pl_retail';
 /**
@@ -281,7 +326,41 @@ const DEMO_RETAIL_CHANNEL_CODE = 'pl_retail';
  */
 const PLATFORM_FALLBACK_CHANNEL_CODE = 'default';
 const DEMO_VIP_CHANNEL_CODE = 'pl_b2b_vip';
+/**
+ * Feature 174's scope product (`specs/174-product-editor-scope-switcher/` T024),
+ * by the SKU `catalog`'s demo data assigns it, and the texts it carries above
+ * Global — which name a channel, so they are this file's (§5.1).
+ *
+ * The three states of the scope model on one product, over the demo's two
+ * channels and their two languages: an own value at Channel (VIP's name) and at
+ * Channel × language (retail × pl-PL's name and description, VIP × pl-PL's
+ * name), a deliberately empty optional field (VIP × pl-PL's description,
+ * `{"v": null}`), and inheritance, which is the absence of a row (retail
+ * en-US inherits Global, VIP en-US inherits the VIP name). The Polish name
+ * differs from the English one on purpose: a Polish shopper searching "drill"
+ * on the retail channel finds nothing (FR-033).
+ */
+const DEMO_SCOPE_PRODUCT_SKU = 'DEMO-DRILL-X';
+const DEMO_SCOPE_PRODUCT_TEXTS: readonly {
+  readonly channel: 'retail' | 'vip';
+  readonly languageCode: string | null;
+  readonly key: 'name' | 'description';
+  readonly value: string | null;
+}[] = [
+  { channel: 'retail', languageCode: 'pl-PL', key: 'name', value: 'Wiertarka X' },
+  {
+    channel: 'retail',
+    languageCode: 'pl-PL',
+    key: 'description',
+    value: 'Wiertarka akumulatorowa X: 18 V, dwa biegi, uchwyt bezkluczykowy.',
+  },
+  { channel: 'vip', languageCode: null, key: 'name', value: 'Drill X Pro' },
+  { channel: 'vip', languageCode: 'pl-PL', key: 'name', value: 'Wiertarka X Pro' },
+  { channel: 'vip', languageCode: 'pl-PL', key: 'description', value: null },
+];
 const DEMO_MENU_NAME = 'Main navigation';
+/** `catalog`'s demo root — the category the demo menu's tree expands from. */
+const DEMO_ROOT_CATEGORY_SLUG = 'catalog';
 
 /**
  * Which demo administrator holds which role (feature 113, T222).
@@ -327,6 +406,9 @@ const DEMO_PRODUCT_ATTRIBUTES: readonly Parameters<typeof createAttributeFixture
     valueType: 'enum',
     isSearchable: true,
     isFilterable: true,
+    // Feature 160 (E1): a price book may select on `color = red`, which only an
+    // attribute flagged as a price rule allows (D-287 §5.9).
+    isPriceRule: true,
     sortOrder: 0,
     options: ['red', 'green', 'blue', 'black', 'white'].map((value, index) => ({
       value,
@@ -397,6 +479,33 @@ const DEMO_PRODUCT_ATTRIBUTES: readonly Parameters<typeof createAttributeFixture
     sortOrder: 6,
   },
 ];
+
+/**
+ * The demo's filter landing page (issue #2977): the *Drills* category narrowed to `color = red`,
+ * with a version in each language of the retail channel. The URL keys differ, so the page's
+ * language alternates name two different addresses.
+ */
+const DEMO_LANDING_PAGE = {
+  code: 'demo-red-drills',
+  categorySlug: 'drills',
+  filters: [{ attributeKey: 'color', values: ['red'] }],
+  versions: [
+    {
+      languageCode: 'pl-PL',
+      slug: 'czerwone',
+      title: 'Czerwone wiertła',
+      metaDescription: 'Czerwone wiertła do zastosowań przemysłowych i rzemieślniczych.',
+      heading: 'Czerwone wiertła',
+    },
+    {
+      languageCode: 'en-US',
+      slug: 'red',
+      title: 'Red drills',
+      metaDescription: 'Red drills for industrial and trade use.',
+      heading: 'Red drills',
+    },
+  ],
+} as const;
 
 /**
  * The system Default Attribute Set, created by a migration with a fixed id.
@@ -478,21 +587,6 @@ const MENU_SECTIONS: readonly { readonly slug: string; readonly leaves: readonly
   { slug: 'electronics', leaves: ['cables', 'sensors'] },
   { slug: 'safety', leaves: ['gloves', 'helmets'] },
 ];
-
-const MENU_LABELS: Readonly<Record<string, Record<string, string>>> = {
-  fasteners: { 'pl-PL': 'Łączniki', 'en-US': 'Fasteners' },
-  tools: { 'pl-PL': 'Narzędzia', 'en-US': 'Tools' },
-  electronics: { 'pl-PL': 'Elektronika', 'en-US': 'Electronics' },
-  safety: { 'pl-PL': 'BHP', 'en-US': 'Safety equipment' },
-  screws: { 'pl-PL': 'Wkręty', 'en-US': 'Screws' },
-  bolts: { 'pl-PL': 'Śruby', 'en-US': 'Bolts' },
-  wrenches: { 'pl-PL': 'Klucze', 'en-US': 'Wrenches' },
-  drills: { 'pl-PL': 'Wiertła', 'en-US': 'Drills' },
-  cables: { 'pl-PL': 'Kable', 'en-US': 'Cables' },
-  sensors: { 'pl-PL': 'Czujniki', 'en-US': 'Sensors' },
-  gloves: { 'pl-PL': 'Rękawice', 'en-US': 'Gloves' },
-  helmets: { 'pl-PL': 'Kaski', 'en-US': 'Helmets' },
-};
 
 const MENU_LANGUAGES: readonly string[] = ['pl-PL', 'en-US'];
 
@@ -601,13 +695,6 @@ async function categoriesBySlug(em: EntityManager): Promise<Map<string, Category
   return new Map(found.map((category) => [category.slug, category]));
 }
 
-function labelFor(slug: string, category: CategoryRow): Record<string, string> {
-  const declared = MENU_LABELS[slug];
-  if (declared) return declared;
-  const english = category.name['en-US'];
-  return { 'en-US': english === undefined ? slug : english };
-}
-
 /**
  * The channel every demo product is sold through.
  *
@@ -695,7 +782,6 @@ const FOUNDATION_STEPS: readonly CompositionStep[] = [
       // the demo's own name is given only to a channel that had none of its own.
       if (retail.code === PLATFORM_FALLBACK_CHANNEL_CODE) retail.code = DEMO_RETAIL_CHANNEL_CODE;
       retail.name = { 'en-US': 'PL Retail', 'pl-PL': 'PL Retail' };
-      retail.isPublic = true;
       retail.languages = ['pl-PL', 'en-US'];
       retail.defaultLanguage = 'pl-PL';
       retail.currencies = ['PLN', 'EUR'];
@@ -712,13 +798,12 @@ const FOUNDATION_STEPS: readonly CompositionStep[] = [
         em.create(SalesChannel, {
           code: DEMO_VIP_CHANNEL_CODE,
           name: { 'en-US': 'PL B2B VIP', 'pl-PL': 'PL B2B VIP' },
-          isPublic: false,
           languages: ['pl-PL', 'en-US'],
           defaultLanguage: 'pl-PL',
           currencies: ['PLN', 'EUR'],
           defaultCurrency: 'PLN',
         });
-      await em.persistAndFlush([retail, b2bVip]);
+      await em.persist([retail, b2bVip]).flush();
     },
     async withdraw(em) {
       // **The VIP channel only, and the asymmetry is the adoption above.**
@@ -800,68 +885,64 @@ const STEPS: readonly CompositionStep[] = [
   },
   {
     // ── 1. the megamenu over the category tree ────────────────────────────
-    // A predefined navigation mirroring the seeded tree, so the storefront
-    // <Megamenu> renders real, clickable links out of the box: top level is
-    // the sections, children are their leaves, bound active for every
+    // A predefined navigation bar (feature 168): a *Wszystkie kategorie* tab
+    // opening the catalogue panel over one live category tree — the seeded
+    // tree's sections and their leaves, read from the catalogue on every
+    // resolution, so a category added later appears without a menu edit — and
+    // a Quick Order button at the end of the bar. Bound active for every
     // (channel, language) pair so the resolver always finds a menu whichever
     // scope the storefront asks for.
     name: 'megamenu over the category tree',
     modules: ['megamenu', 'catalog'],
     async apply(em) {
       const { Megamenu, MegamenuItem, MegamenuBinding } = await megamenuRows();
+      const { Category } = await catalogRows();
       // Idempotent by the name this step creates the menu under, on contract
       // §2.4's terms — a composition step is as re-runnable as a module body or
       // it is the one thing that stops a second `endora demo seed` (SC-007).
       const held = await em.findOne(Megamenu, { name: DEMO_MENU_NAME });
       if (held !== null) return;
-      const categories = await categoriesBySlug(em);
+      const root = await em.findOne(Category, { slug: DEMO_ROOT_CATEGORY_SLUG });
       const menu = em.create(Megamenu, {
         name: DEMO_MENU_NAME,
-        description: 'Predefined dev megamenu — mirrors the seeded category tree.',
+        description: 'Predefined dev megamenu — a catalogue tab over the seeded category tree.',
       });
-      await em.persistAndFlush(menu);
+      await em.persist(menu).flush();
 
-      const topItems: MegamenuItemRow[] = [];
-      for (const [index, section] of MENU_SECTIONS.entries()) {
-        const category = categories.get(section.slug);
-        if (category === undefined) continue;
-        topItems.push(
-          em.create(MegamenuItem, {
-            megamenuId: menu.id,
-            parentId: null,
-            position: index,
-            kind: 'category-link',
-            labels: labelFor(section.slug, category),
-            target: { categoryId: category.id },
-          }),
-        );
-      }
-      await em.persistAndFlush(topItems);
-
-      const childItems: MegamenuItemRow[] = [];
-      let topIndex = 0;
-      for (const section of MENU_SECTIONS) {
-        if (categories.get(section.slug) === undefined) continue;
-        const parentItem = topItems[topIndex]!;
-        topIndex += 1;
-        let position = 0;
-        for (const leafSlug of section.leaves) {
-          const leaf = categories.get(leafSlug);
-          if (leaf === undefined) continue;
-          childItems.push(
-            em.create(MegamenuItem, {
-              megamenuId: menu.id,
-              parentId: parentItem.id,
-              position,
-              kind: 'category-link',
-              labels: labelFor(leafSlug, leaf),
-              target: { categoryId: leaf.id },
-            }),
-          );
-          position += 1;
-        }
-      }
-      await em.persistAndFlush(childItems);
+      const catalogTab = em.create(MegamenuItem, {
+        megamenuId: menu.id,
+        parentId: null,
+        position: 0,
+        kind: 'group',
+        labels: { 'pl-PL': 'Wszystkie kategorie', 'en-US': 'All categories' },
+        target: {},
+        presentation: 'catalog',
+        alignment: 'start',
+      });
+      const quickOrder = em.create(MegamenuItem, {
+        megamenuId: menu.id,
+        parentId: null,
+        position: 1,
+        kind: 'button',
+        labels: { 'pl-PL': 'Szybkie zamówienie', 'en-US': 'Quick order' },
+        target: { url: '/quick-order', variant: 'primary' },
+        presentation: 'link',
+        alignment: 'end',
+      });
+      await em.persist([catalogTab, quickOrder]).flush();
+      await em.persist(
+        em.create(MegamenuItem, {
+          megamenuId: menu.id,
+          parentId: catalogTab.id,
+          position: 0,
+          kind: 'category-tree',
+          // No label: the tree's categories carry their own names (FR-015).
+          labels: {},
+          // The seeded root's sections and their leaves; the whole catalogue
+          // when the root is gone, so the tab never opens empty.
+          target: { rootCategoryId: root?.id ?? null, depth: 2 },
+        }),
+      ).flush();
 
       const channels = await em.find(SalesChannel, {});
       for (const channel of channels) {
@@ -950,8 +1031,28 @@ const STEPS: readonly CompositionStep[] = [
           channelParams,
         );
       }
+      // Issue #2680 — the tree on the same channel. A channel with category assignments shows
+      // only the categories assigned to it, with every ancestor assigned too, and a category
+      // created through the admin is assigned to the default channel; the demo writes its rows
+      // directly, so it assigns them here, root included.
+      const { Category } = await catalogRows();
+      const root = await em.findOne(Category, { slug: DEMO_ROOT_CATEGORY_SLUG });
+      const treeIds = [...(root ? [root.id] : []), ...[...categories.values()].map((category) => category.id)];
+      if (treeIds.length > 0) {
+        await em.execute(
+          `insert into sales_channel_categories (sales_channel_id, category_id)
+            values ${treeIds.map(() => '(?, ?)').join(', ')}
+            on conflict do nothing`,
+          treeIds.flatMap((id) => [channel.id, id]),
+        );
+      }
     },
     async withdraw(em) {
+      await em.execute(
+        `delete from sales_channel_categories where category_id in
+           (select id from categories where slug = any(?::text[]))`,
+        [`{${[DEMO_ROOT_CATEGORY_SLUG, ...MENU_SECTIONS.flatMap((section) => [section.slug, ...section.leaves])].join(',')}}`],
+      );
       await em.execute(
         `delete from product_categories where product_id in
            (select id from products where slug like ?)`,
@@ -965,32 +1066,172 @@ const STEPS: readonly CompositionStep[] = [
     },
   },
   {
-    // ── 3. the price-list backfill ────────────────────────────────────────
-    // The Default price list is created by a migration and gets a bracket per
-    // currency from each product's `attributeValues.defaultPrice`. Re-running
-    // the migrator picks up whatever the demo just created, so the storefront
-    // resolver always finds a Base bracket. It is idempotent, and it asks
-    // `catalog` for its products over the published read port rather than
-    // importing the entity.
-    name: 'price-list backfill over the demo catalogue',
-    modules: ['price_lists', 'catalog'],
+    // ── 2b. the scope product's texts above Global (feature 174) ──────────
+    // `product_value_overrides` is `catalog`'s table, but every row names a
+    // sales channel — the kernel's — so the step is the composition's, as the
+    // bridges above are. The scope product is sold on the VIP channel as well,
+    // so both channels' texts are reachable. `on conflict do nothing` on the
+    // stores' own unique indexes: a text an operator has since edited is theirs.
+    name: "the scope product's Channel and Channel × language texts",
+    modules: ['catalog'],
     async apply(em) {
-      const [{ DefaultPriceListMigrator }, { CatalogProductReadService }] = await Promise.all([
-        import('@endora-commerce/mod-price-lists/backend'),
-        import('@endora-commerce/mod-catalog/backend'),
-      ]);
-      await new DefaultPriceListMigrator(() => em).run(new CatalogProductReadService(() => em));
+      const { Product } = await catalogRows();
+      const product = await em.findOne(Product, { sku: DEMO_SCOPE_PRODUCT_SKU }, { fields: ['id'] });
+      const vip = await em.findOne(SalesChannel, { code: DEMO_VIP_CHANNEL_CODE });
+      if (product === null || vip === null) return;
+      const retail = await systemDefaultChannel(em);
+      await em.execute(
+        `insert into sales_channel_products (sales_channel_id, product_id)
+          values (?, ?)
+          on conflict do nothing`,
+        [vip.id, product.id],
+      );
+      const rows: string[] = [];
+      const params: unknown[] = [];
+      for (const text of DEMO_SCOPE_PRODUCT_TEXTS) {
+        rows.push('(?, ?, ?, ?, ?, ?::jsonb, now(), now())');
+        params.push(
+          crypto.randomUUID(),
+          product.id,
+          text.key,
+          text.channel === 'retail' ? retail.id : vip.id,
+          text.languageCode,
+          JSON.stringify({ v: text.value }),
+        );
+      }
+      await em.execute(
+        `insert into product_value_overrides
+           (id, product_id, attribute_key, channel_id, language_code, value, created_at, updated_at)
+          values ${rows.join(', ')}
+          on conflict do nothing`,
+        params,
+      );
     },
     async withdraw(em) {
       await em.execute(
-        `delete from price_list_price_brackets where product_id in
+        `delete from product_value_overrides where product_id in
            (select id from products where slug like ?)`,
         [`${DEMO_PRODUCT_SLUG_PREFIX}%`],
       );
+    },
+  },
+  {
+    // ── 3a. the demo organisation joins the VIP customer group ────────────
+    // Feature 160 (FR-044, E3): *Acme B2B (demo)* is in *VIP*. The group is
+    // `customer_accounts`' demo data and the organisation `organizations'`; the
+    // membership is the organisation's column naming the group, so it is two
+    // modules' rows and this step's (§5.1).
+    name: 'demo organisation joins the VIP customer group',
+    modules: ['organizations', 'customer_accounts'],
+    async apply(em) {
       await em.execute(
-        `delete from price_list_products where product_id in
-           (select id from products where slug like ?)`,
-        [`${DEMO_PRODUCT_SLUG_PREFIX}%`],
+        `update organizations set customer_group_id = (select id from customer_groups where code = ?)
+          where tax_id = ? and customer_group_id is null`,
+        [DEMO_VIP_GROUP_CODE, DEMO_ORG_TAX_ID],
+      );
+    },
+    async withdraw(em) {
+      await em.execute(
+        `update organizations set customer_group_id = null
+          where tax_id = ? and customer_group_id in (select id from customer_groups where code = ?)`,
+        [DEMO_ORG_TAX_ID, DEMO_VIP_GROUP_CODE],
+      );
+    },
+  },
+  {
+    // ── 3b. the demo's prices ──────────────────────────────────────────────
+    // Feature 160 (FR-044, N12): a base price for every demo product in the
+    // PLN base book, and the price books of the owner's scenarios E1–E3 on the
+    // demo channel (E3's active, E1's and E2's drafts). Every row names a demo
+    // product, the *Screws* category, the demo organisation or the VIP group,
+    // so the step is the composition's; the writing is `price_lists`' own,
+    // through the install surface it publishes, over the ids resolved here.
+    // A product carries no price of its own any more, so nothing is read off
+    // the catalogue but the products' SKUs.
+    name: 'base prices and price books over the demo catalogue',
+    modules: ['price_lists', 'catalog', 'organizations', 'customer_accounts'],
+    async apply(em) {
+      const [{ seedDemoPriceBooks }, { Product }, { Organization }] = await Promise.all([
+        import('@endora-commerce/mod-price-lists/backend'),
+        catalogRows(),
+        organizationRows(),
+      ]);
+      const channel = await systemDefaultChannel(em);
+      const products = await em.find(
+        Product,
+        { slug: { $like: `${DEMO_PRODUCT_SLUG_PREFIX}%` } },
+        { fields: ['id', 'sku'] },
+      );
+      const screws = (await categoriesBySlug(em)).get('screws');
+      const organization = await findDemoOrganization(em, Organization, DEMO_ORG_TAX_ID);
+      const [group] = await em.execute<Array<{ id: string }>>(
+        `select id from customer_groups where code = ?`,
+        [DEMO_VIP_GROUP_CODE],
+      );
+      if (screws === undefined || organization === null || group === undefined) return;
+      await seedDemoPriceBooks(em, {
+        channelId: channel.id,
+        products: products.map((product) => ({ id: product.id, sku: product.sku })),
+        screwsCategoryId: screws.id,
+        acmeOrganizationId: organization.id,
+        vipCustomerGroupId: group.id,
+      });
+    },
+    async withdraw(em) {
+      const [{ withdrawDemoPriceBooks }, { Product }] = await Promise.all([
+        import('@endora-commerce/mod-price-lists/backend'),
+        catalogRows(),
+      ]);
+      const products = await em.find(
+        Product,
+        { slug: { $like: `${DEMO_PRODUCT_SLUG_PREFIX}%` } },
+        { fields: ['id'] },
+      );
+      await withdrawDemoPriceBooks(
+        em,
+        products.map((product) => product.id),
+      );
+    },
+  },
+  {
+    // ── 3c. the VIP channel hides prices until sign-in ────────────────────
+    // Issue #492. The VIP channel used to be created as a non-public channel,
+    // a flag that withheld prices from its signed-in B2B buyers as well as
+    // from anonymous visitors. That flag is retired; "hide prices until
+    // sign-in" is the display-mode chain's `pricing.unauthenticated_display_mode
+    // = none`, set for this channel only, so its buyers see their prices and
+    // the retail channel keeps publishing prices to everyone.
+    //
+    // A composition step rather than part of the foundation: the setting is
+    // `price_lists`' declaration, so the step is guarded on that module like
+    // any other. The rows are the kernel's (`settings`, `setting_values`), the
+    // same two `PriceListService.setSettingsDisplayMode` writes. A value the
+    // channel already carries is an operator's and is left alone.
+    name: 'the VIP channel hides prices until sign-in',
+    modules: ['price_lists'],
+    async apply(em) {
+      const channel = await em.findOne(SalesChannel, { code: DEMO_VIP_CHANNEL_CODE });
+      const setting = await em.findOne(Setting, {
+        code: PRICING_SETTING_CODES.UNAUTHENTICATED_DISPLAY_MODE,
+      });
+      if (channel === null || setting === null) return;
+      const existing = await em.findOne(SettingValue, {
+        setting: setting.id,
+        salesChannel: channel.id,
+      });
+      if (existing !== null) return;
+      em.create(SettingValue, { setting, salesChannel: channel, value: 'none' });
+      await em.flush();
+    },
+    async withdraw(em) {
+      // The foundation's withdrawal deletes the channel later, and its values
+      // with it (`on delete cascade`). Removed here as well, so this step's
+      // withdrawal does not depend on another step having run.
+      await em.execute(
+        `delete from setting_values
+          where setting_id in (select id from settings where code = ?)
+            and sales_channel_id in (select id from sales_channels where code = ?)`,
+        [PRICING_SETTING_CODES.UNAUTHENTICATED_DISPLAY_MODE, DEMO_VIP_CHANNEL_CODE],
       );
     },
   },
@@ -1076,11 +1317,33 @@ const STEPS: readonly CompositionStep[] = [
         organizationRows(),
         customerAccountRows(),
       ]);
-      const organization = await em.findOne(Organization, { taxId: DEMO_ORG_TAX_ID });
+      const organization = await findDemoOrganization(em, Organization, DEMO_ORG_TAX_ID);
       if (organization === null) return;
+      // Feature 154 — a buyer may shop only on the sales channels its
+      // Organization is assigned, so the demo organisation is assigned the
+      // system-default channel the retail store adopts. A bridge row like the
+      // channel↔product ones above, and idempotent the same way.
+      await em.execute(
+        `insert into sales_channel_organizations (sales_channel_id, organization_id)
+           select id, ? from sales_channels where system_default = true
+           on conflict do nothing`,
+        [organization.id],
+      );
+      // The buyer administers the demo organisation (`specs/170-organization-roles/`):
+      // its predefined Administrator role, which the organisation's own insert
+      // created. The role is written with the Organization — the composite
+      // foreign key refuses a role of any other one.
+      const [administrator] = (await em.execute(
+        `select id from organization_roles where organization_id = ? and kind = 'administrator'`,
+        [organization.id],
+      )) as Array<{ id: string }>;
+      if (administrator === undefined) {
+        throw new Error('The demo organisation has no Administrator role — migration M2 has not run.');
+      }
       const existing = await em.findOne(CustomerAccount, { email: DEMO_BUYER_EMAIL });
       if (existing !== null) {
         existing.organizationId = organization.id;
+        existing.organizationRoleId = administrator.id;
         await em.flush();
         return;
       }
@@ -1095,19 +1358,27 @@ const STEPS: readonly CompositionStep[] = [
         passwordSetAt: new Date(),
         firstName: 'Demo',
         lastName: 'Buyer',
-        role: 'organization_admin',
+        organizationRoleId: administrator.id,
         emailVerifiedAt: new Date(),
       });
-      await em.persistAndFlush(buyer);
+      await em.persist(buyer).flush();
     },
     async withdraw(em) {
       // The buyer this step created, and only that one. Whoever joined the
       // demo organisation since, and everything any of its accounts was used
       // to create, is withdrawn before any step (`demo-usage.ts`).
+      const { Organization } = await organizationRows();
+      const organization = await findDemoOrganization(em, Organization, DEMO_ORG_TAX_ID);
+      if (organization !== null) {
+        await em.execute(
+          `delete from sales_channel_organizations where organization_id = ?`,
+          [organization.id],
+        );
+      }
       const { CustomerAccount } = await customerAccountRows();
       const buyer = await em.findOne(CustomerAccount, { email: DEMO_BUYER_EMAIL });
       if (buyer === null) return;
-      await em.removeAndFlush(buyer);
+      await em.remove(buyer).flush();
     },
   },
   {
@@ -1182,6 +1453,61 @@ const STEPS: readonly CompositionStep[] = [
         `delete from custom_field_definitions where entity_type = 'product'
             and key in (${placeholders(keys.length)})`,
         keys,
+      );
+    },
+  },
+  {
+    // ── 6b. one filter landing page ───────────────────────────────────────
+    // Issue #2977. The page is `filter_landing_pages`' row, on the kernel's channel, over
+    // `catalog`'s category and an attribute the step above creates, so it is a composition step.
+    // A page with the same code or the same filters is left as it is.
+    name: 'a filter landing page over the demo catalogue',
+    modules: ['filter_landing_pages', 'catalog', 'custom_fields'],
+    async apply(em) {
+      const { FilterLandingPage, FilterLandingPageLanguage } = await filterLandingPageRows();
+      const channel = await systemDefaultChannel(em);
+      const category = (await categoriesBySlug(em)).get(DEMO_LANDING_PAGE.categorySlug);
+      if (category === undefined) return;
+      const filters = DEMO_LANDING_PAGE.filters.map((filter) => ({
+        attributeKey: filter.attributeKey,
+        values: [...filter.values],
+      }));
+      const filterSignature = landingFilterSignature(filters);
+      const held = await em.findOne(FilterLandingPage, {
+        salesChannelId: channel.id,
+        $or: [{ code: DEMO_LANDING_PAGE.code }, { categoryId: category.id, filterSignature }],
+      });
+      if (held !== null) return;
+      const page = em.create(FilterLandingPage, {
+        salesChannelId: channel.id,
+        categoryId: category.id,
+        code: DEMO_LANDING_PAGE.code,
+        filters,
+        filterSignature,
+        version: 1,
+      });
+      await em.persist(page).flush();
+      const contentChangedAt = new Date();
+      for (const version of DEMO_LANDING_PAGE.versions) {
+        em.persist(
+          em.create(FilterLandingPageLanguage, {
+            ...version,
+            filterLandingPageId: page.id,
+            salesChannelId: channel.id,
+            categoryId: category.id,
+            contentChangedAt,
+          }),
+        );
+      }
+      await em.flush();
+    },
+    async withdraw(em) {
+      // By the code this step gives it, on a demo category; its versions go with it
+      // (`on delete cascade`).
+      await em.execute(
+        `delete from filter_landing_pages where code = ?
+            and category_id in (select id from categories where slug = ?)`,
+        [DEMO_LANDING_PAGE.code, DEMO_LANDING_PAGE.categorySlug],
       );
     },
   },
@@ -1397,7 +1723,7 @@ const STEPS: readonly CompositionStep[] = [
         organizationRows(),
         creditLimitRows(),
       ]);
-      const organization = await em.findOne(Organization, { taxId: DEMO_ORG_TAX_ID });
+      const organization = await findDemoOrganization(em, Organization, DEMO_ORG_TAX_ID);
       if (organization === null) return;
       const existing = await em.findOne(CreditLimit, { organizationId: organization.id });
       // One row per organisation is a unique index on that table, so a second
@@ -1432,6 +1758,16 @@ const STEPS: readonly CompositionStep[] = [
   // before `organizations`' own `reset`, the order the foreign key on
   // `crm_opportunities.organization_id` (`on delete restrict`) needs.
   demoSalesPipelineStep,
+  // The demo Projects and their Template (`projects.ts`): after the pipeline,
+  // and their Tasks after them. On the way out the Tasks go first, then the
+  // Projects — before `organizations`' own reset, which the foreign key on
+  // `project_organizations.organization_id` (`on delete restrict`) needs.
+  demoProjectsStep,
+  demoProjectTasksStep,
+  // The Tasks of no Project (`tasks.ts`, `specs/165-task-management/` R-23):
+  // they name no other step's rows, so their place is only by kind, after the
+  // Project Tasks. On the way out they go first, before `admin_users`' reset.
+  demoTasksStep,
 ];
 
 /**
@@ -1512,6 +1848,7 @@ export function createDemoComposition(deps: DemoCompositionDeps): DemoCompositio
       return {
         applied: [...usage.applied, ...steps.applied],
         skipped: [...usage.skipped, ...steps.skipped],
+        ...(usage.storedFiles === undefined ? {} : { storedFiles: usage.storedFiles }),
       };
     },
     // §5.5a. Declared rather than omitted even though `FOUNDATION_STEPS` holds

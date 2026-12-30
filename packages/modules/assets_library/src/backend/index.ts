@@ -1,18 +1,48 @@
+import { randomUUID } from 'node:crypto';
 import type { EntityManager } from '@mikro-orm/postgresql';
+import {
+  ASSET_CHANGED_EVENT,
+  configuredStorefrontAddress,
+  type AssetChangedEvent,
+} from '@endora-commerce/contracts';
 import type {
+  AdminI18nTranslatePort,
+  AdminUserReadPort,
   AssetReadPort,
   AssetsLibraryPort,
   ObjectStoragePort,
+  PermissionReadPort,
+  ReportingTimeZonePort,
+  SettingWriteValidatorRegistryPort,
 } from '@endora-commerce/contracts';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
-import { resolvePublicApiBaseUrl } from '@endora-commerce/platform/kernel';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import type { EventBase, EventBus } from '@endora-commerce/platform/events';
+import {
+  effectiveState,
+  lazyPort,
+  resolvePublicApiBaseUrl,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
+import type {
+  RequireAdminFactory,
+  SalesChannelResolutionPort,
+  SettingsReadPort,
+} from '@endora-commerce/platform/kernel';
 import { assetsLibraryModule } from './plugin.js';
+import { reportingTimeZoneOf } from './services/reporting-time-zone.js';
 import { AssetReadService } from './services/asset-read-port.js';
 import { ObjectStorageAdapter } from './services/storage/object-storage-port.js';
 import { AssetFolder } from './entities/asset-folder.entity.js';
 import { Asset } from './entities/asset.entity.js';
+import { AssetObjectCleanup } from './entities/asset-object-cleanup.entity.js';
+import { AssetAccessDay } from './entities/asset-access-day.entity.js';
+import { AssetQrCode } from './entities/asset-qr-code.entity.js';
+import { AssetPermalinkRelease } from './entities/asset-permalink-release.entity.js';
+import { startAssetRetentionSweep } from './workers/retention-sweep-worker.js';
+import { createRetentionDaysValidator } from './services/storage/retention-days-validator.js';
+import type { Redis } from 'ioredis';
+import { runBootStorageCheck } from './services/storage/boot-storage-check.js';
 
 /**
  * `assets_library` — the module whose permission gate defaulted to open
@@ -43,21 +73,36 @@ import { Asset } from './entities/asset.entity.js';
  * because the factory returns two things that look independent.
  */
 
+/** The address of a channel's shop, owned by `sales_channels` and read through the kernel. */
+const STOREFRONT_URL_SETTING = 'sales_channels.storefront_url';
+
 type AssetsLibraryResult = ReturnType<typeof assetsLibraryModule>;
 
 export interface AssetsLibraryCradle {
   readonly emFactory: () => EntityManager;
-  readonly auditLogService: AuditPort;
+  /** Runs every asset and folder write as a Command, which records its audit entry (issue #2474). */
+  readonly commandBus: CommandBus;
+  /** The host's in-process bus — where a committed asset write is announced (issue #363). */
+  readonly eventBus: EventBus<Record<string, EventBase>>;
   readonly requireAdmin: RequireAdminFactory;
   readonly assetsLibrary: AssetsLibraryResult;
+  /** Whether this process consumes queues (a `BACKEND_ROLE=worker` process does). */
+  readonly processRunsWorkers: boolean;
+  /** The connection module queues are built on, when the composition offers one. */
+  readonly moduleQueueRedis: Redis | undefined;
 }
 
 export function registerModule(ctx: ModuleContext): void {
   ctx.di.register({
     assetsLibrary: ctx
-      .asFunction(({ emFactory, auditLogService }: AssetsLibraryCradle) =>
+      .asFunction(({ emFactory, commandBus }: AssetsLibraryCradle) =>
         assetsLibraryModule({
           emFactory,
+          // Issue #333 — every `assets.*` setting through the platform's read,
+          // platform-wide, so the value an operator saves in Admin Settings is
+          // the value used. Resolved per call: `settingsReadPort` is kernel-owned
+          // and needs no manifest edge.
+          settings: lazyPort<SettingsReadPort>(ctx, 'settingsReadPort'),
           // D-223 — this module resolves the deployment's public API origin
           // itself, the idiom `payu`, `tpay` and `inpost` already use for their
           // callback origins, and every URL it produces is built on it when the
@@ -71,9 +116,55 @@ export function registerModule(ctx: ModuleContext): void {
           // right to: a captured guard keeps admitting requests after `auth`
           // goes away. This indirection is what the gate being non-optional
           // buys — there is one guard, and it is always the live one.
-          requireAdmin: (permission) => async (req, reply) =>
-            ctx.cradle<AssetsLibraryCradle>().requireAdmin(permission)(req, reply),
-          auditLog: auditLogService,
+          requireAdmin: deferRequireAdmin(() => ctx.cradle<AssetsLibraryCradle>().requireAdmin),
+          commandBus,
+          logError: (message, context) => ctx.log.error(context, message),
+          // Who replaced an asset's previous version (feature 156, research
+          // R-14). Resolved per call, so a later `admin_users` composition is
+          // seen; the manifest declares the edge.
+          adminUserReadPort: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
+          // Issue #363 — announce, do not call. Whoever caches an answer that
+          // embeds an asset (`cms`) subscribes and drops its own; this module
+          // does not learn who they are. Dispatched in a bus scope and awaited,
+          // so the write answers once every subscriber has dropped its entries
+          // and the next request reads the new asset. The bus is read per write.
+          announceAssetsChanged: async (assetIds) => {
+            const bus = ctx.cradle<AssetsLibraryCradle>().eventBus;
+            const payload: EventBase & AssetChangedEvent = {
+              eventId: randomUUID(),
+              occurredAt: new Date().toISOString(),
+              assetIds,
+            };
+            await bus.run(async () => {
+              bus.emit(ASSET_CHANGED_EVENT, payload);
+            });
+          },
+          log: ctx.log,
+          // Which assets a reader may see (`specs/166-asset-reference-visibility/`
+          // research R-3, R-4): presence is read per evaluation, so an owner
+          // switched off and on again is answered without a restart, and the
+          // permission read is `admin_roles`' port, resolved per call — the
+          // manifest declares the edge, and `admin_roles` cannot be switched off.
+          isModulePresent: (moduleId) => effectiveState.isPresent(moduleId),
+          permissions: () => lazyPort<PermissionReadPort>(ctx, 'permissionService'),
+          // The domains a QR code can be printed with (`specs/225-asset-qr-codes/`). Both reads are
+          // kernel-owned; `sales_channels` declares this module, so nothing here may need it.
+          channels: lazyPort<SalesChannelResolutionPort>(ctx, 'salesChannelResolutionPort'),
+          shopAddress: async (channelId) => {
+            const read = await lazyPort<SettingsReadPort>(ctx, 'settingsReadPort').getMany([STOREFRONT_URL_SETTING], channelId);
+            const setting = read.get(STOREFRONT_URL_SETTING);
+            return configuredStorefrontAddress({
+              setting: setting?.ok === true && typeof setting.value === 'string' ? setting.value : null,
+              env: process.env['STOREFRONT_BASE_URL'],
+            });
+          },
+          reportingTimeZone: reportingTimeZoneOf({
+            present: () => effectiveState.isPresent('analytics'),
+            port: lazyPort<ReportingTimeZonePort>(ctx, 'reportingTimeZonePort'),
+          }),
+          logWarn: ctx.log,
+          // Issue #2730 — words a reference in the reader's language, from its owner's bundle.
+          translate: lazyPort<AdminI18nTranslatePort>(ctx, 'adminI18nService'),
         }),
       )
       .singleton(),
@@ -105,6 +196,60 @@ export function registerModule(ctx: ModuleContext): void {
       .singleton(),
   });
 
+  /**
+   * Feature 171 (US6, research R9) — an administrator's author avatar is a use of the
+   * asset. `admin_users` cannot contribute the descriptor itself: this module depends
+   * on it, so the edge would be a cycle. The descriptor is registered here and reads
+   * through the port `admin_users` publishes; `admin_users` is non-deactivatable, and a
+   * deleted administrator holds no avatar.
+   */
+  ctx.onBoot(() => {
+    ctx.cradle<AssetsLibraryCradle>().assetsLibrary.handle.referenceRegistry.register({
+      ownerModuleId: 'admin_users',
+      async findReferences(assetIds: string[]) {
+        if (assetIds.length === 0) return [];
+        const admins = await lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort').findByAvatarAssetIds(assetIds);
+        return admins.map((admin) => {
+          const name = `${admin.firstName} ${admin.lastName}`.trim() || admin.email;
+          return {
+            assetId: admin.avatarAssetId!,
+            kind: 'admin_user_avatar',
+            entityId: admin.id,
+            label: `Administrator "${name}"`,
+            message: { key: 'assetReferences.administrator', params: { name } },
+          };
+        });
+      },
+    });
+  });
+
+  /**
+   * Issue #332 — `assets.soft_delete_retention_days` is held to 1–3650 whole
+   * days at every write path, through `settings`' validator registry. A
+   * **contribution** hook and unprobed, in the `admin_search` / `cms` shape:
+   * the registry itself skips a validator whose contributor is absent.
+   */
+  ctx.onBoot(() => {
+    lazyPort<SettingWriteValidatorRegistryPort>(ctx, 'settingWriteValidatorRegistry').register(
+      createRetentionDaysValidator(),
+    );
+  });
+
+  /**
+   * Issue #2619 — whether the local assets directory can be written, checked
+   * once per process start (API and worker). A work hook, so it asks first
+   * whether this module is present. It only ever logs: a deployment that
+   * cannot store new files still serves the rest, and a throwing boot hook
+   * would stop the process.
+   */
+  ctx.onBoot(async () => {
+    if (!effectiveState.isPresent('assets_library')) return;
+    await runBootStorageCheck({
+      getActive: () => ctx.cradle<AssetsLibraryCradle>().assetsLibrary.handle.adapters.getActive(),
+      log: ctx.log,
+    });
+  });
+
   // ---------------------------------------------------------------------------
   // Feature 075, Phase P — the published surface.
   //
@@ -115,7 +260,9 @@ export function registerModule(ctx: ModuleContext): void {
   // `pim_ergonode` uses during an import — upload, read, patch the alternate
   // text, soft-delete what an item stopped pointing at. Since T118c it is also
   // what `cms` resolves to turn an embedded asset id into the detail a
-  // storefront response carries.
+  // storefront response carries. Since issue #694 it also replaces a file in
+  // place, for a module keeping an asset in step with an external source —
+  // the service's own `replace`, under the same gate as the other four.
   //
   // **Phase C has retired the root's entry** (`specs/110-instance-repository/`
   // T118c). This note used to read *"the existing `assetsLibraryService` name is
@@ -177,7 +324,12 @@ export function registerModule(ctx: ModuleContext): void {
           // The registry is read per call, never captured: it is rebuilt when
           // the active-backend setting changes, and a URL built by yesterday's
           // adapter points at a bucket this deployment no longer writes to.
-          new AssetReadService(emFactory, () => assetsLibrary.handle.adapters),
+          new AssetReadService(
+            emFactory,
+            () => assetsLibrary.handle.adapters,
+            () => assetsLibrary.handle.visibility,
+            () => assetsLibrary.handle.loadRetentionDays(),
+          ),
       )
       .singleton(),
   );
@@ -200,7 +352,25 @@ export function registerModule(ctx: ModuleContext): void {
   );
 
   ctx.routes(async (app) => {
-    await ctx.cradle<AssetsLibraryCradle>().assetsLibrary.plugin(app);
+    const cradle = ctx.cradle<AssetsLibraryCradle>();
+    await cradle.assetsLibrary.plugin(app);
+
+    // The clock of the retention sweep (specs/156-asset-stable-url/): a Job
+    // Scheduler and its consumer. Until this call nothing ran the hard-delete
+    // worker at all — see `workers/retention-sweep-worker.ts`. `ctx.worker`
+    // stops the consumer with the module. Built only where the host says this
+    // process consumes queues and offers a connection; the shared test server
+    // says neither, and drives `sweep()` directly.
+    await startAssetRetentionSweep({
+      processRunsWorkers: cradle.processRunsWorkers,
+      moduleQueueRedis: cradle.moduleQueueRedis,
+      sweeper: cradle.assetsLibrary.handle.sweeper,
+      log: ctx.log,
+      attach: (worker) => ctx.worker(worker, { logger: app.log }),
+      onClose: (close) => {
+        app.addHook('onClose', close);
+      },
+    });
   });
 }
 
@@ -218,4 +388,8 @@ export function registerModule(ctx: ModuleContext): void {
 export const entities = [
   AssetFolder,
   Asset,
+  AssetPermalinkRelease,
+  AssetObjectCleanup,
+  AssetQrCode,
+  AssetAccessDay,
 ];

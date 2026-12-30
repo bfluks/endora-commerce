@@ -1,9 +1,9 @@
 ---
-title: PWA (Progressive Web App)
+title: PWA (progressive web app)
 description: Progressive-Web-App capabilities for the storefront and admin — installability, opt-in asset caching, a controlled update path and opt-in push
 ---
 
-# PWA (Progressive Web App)
+# PWA (progressive web app)
 
 The `pwa` module adds Progressive-Web-App capabilities to the
 storefront and admin: home-screen installability, a Settings-driven per-Sales-
@@ -19,25 +19,45 @@ abstraction.
 - **Configure from Settings** — set the app name, short name, theme/background
   color, upload an icon, and turn caching and push on/off in **Settings → PWA**.
   Each value can be global or overridden per Sales Channel. Changes apply within
-  about a minute, no deploy needed.
+  about a minute, no deploy needed. Under *Global (all channels)* the screen shows
+  and saves the global values only, and names the channels that keep settings of
+  their own; the subscribed devices counted there are those of all channels.
+  The app's name, colours and icons can be read without signing in, also on a
+  channel closed to anonymous visitors: a browser needs them to install the app.
 - **Faster, offline-resilient storefront** — with caching on, repeat visits load
-  the shell from the device and a clear offline page shows when the network drops.
-  Prices, stock and cart are never cached — they always reflect live data.
+  the shop's script and style files from the device. Pages always come from the
+  shop while there is a connection, so prices, stock and cart are live. When the
+  network drops, the home page, listings, product pages and search results seen
+  before without signing in are shown as they were then, public prices included;
+  any other page is replaced by a page that says it cannot be shown without a
+  connection. This holds in every language of the channel. That one page is stored
+  once, in the language the visitor had then; it stays in it after they choose
+  another. A page seen by a signed-in
+  customer is never kept on the device, and neither is any page of a channel
+  closed to anonymous visitors.
 - **Push notifications** — when enabled, buyers can opt in to notifications.
-  You can send a broadcast or targeted message from the admin. On top of that,
-  customers are notified automatically about their own orders and quotes:
+  You can send a broadcast or targeted message from the admin; the admin asks
+  for confirmation first, with the number of subscribed devices for a
+  broadcast, because a sent notification cannot be recalled. On top of that,
+  customers are notified automatically about their orders and quote requests:
   - **Order status changes** — whenever one of the customer's orders moves to
     a new status. The notification names the order number and the status the
     way your shop labels it, and opens that order.
-  - **Quote status changes** — when a quote is prepared for the customer by
-    your staff, when its offer is revised, approved or cancelled, and when it
-    expires. The notification names the quote number and opens that quote. A
-    customer's own submission does not notify them.
+  - **Quote request changes** — the Quote Requests module pushes the same
+    changes it tells buyers about by e-mail and in the storefront notification
+    centre: a request submitted or re-submitted, an offer accepted or rejected,
+    a request prepared, revised, approved or cancelled by your staff, and a
+    request that expired. The notification names the request number and opens
+    that request. Nobody is notified about a change they made themselves.
 
-  Only the customer who placed the order or requested the quote is notified,
-  on the devices they subscribed on that sales channel. Notifications are
-  written in the sales channel's language (Polish or English; English for any
-  other language).
+  An order notification goes to the customer who placed the order. A quote
+  request notification goes to the requester and to the members of their
+  organization who may open the request — the same people the Quote Requests
+  module e-mails. Each is sent to the devices they subscribed on that sales
+  channel. An order notification is written in the language the order was placed
+  in, a quote request notification in the recipient's own language when the sales
+  channel offers it, else in the channel's default one; when
+  that language is not enabled on the Languages screen, both are in English.
 - **Choosing which status changes notify** — in **Settings → PWA**, under the
   push switch, *Notify on order status changes* and *Notify on quote status
   changes* each turn one category on or off, globally or per Sales Channel.
@@ -73,37 +93,44 @@ Sales Channel via the standard global + override chain:
 | `pwa.vapid_private_key` | secret | signs Web-Push (AES-256-GCM at rest) |
 | `pwa.fcm_service_account` | secret | reserved for the token-based FCM provider |
 
-### Automatic status pushes
+### Automatic order status pushes
 
-One module-private composer (`status-push-composer.ts`) serves both triggers
-and applies its gates in a fixed order: the subject (an order placed by a
-customer account, or a quote request) → its channel (a quote raised outside a
-channel uses the system default) → `pwa.push_enabled` and the category setting
+A module-private composer (`status-push-composer.ts`) handles
+`order.status_changed.v1` (`orders`) and applies its gates in a fixed order:
+the order (placed by a customer account) → its channel (the system default for
+an order with none) → `pwa.push_enabled` and `pwa.push_order_status_enabled`
 for that channel → the account (missing, deleted or anonymised accounts are
-skipped) → the customer's preference. It renders `notification.*` from this
-module's own bundle through `_i18n`, in the channel's default language, and
-enqueues one message per event with `audience.customers = [account]` and
-`sourceEventId = eventId`, so a redelivered event produces no second message.
-The whole sequence runs in a system scope: the expiry sweep emits with no
-tenant context at all.
+skipped) → the customer's preference. It renders `notification.orderStatus.*`
+from this module's own bundle through `_i18n`, in the order's language
+(`orderEmailLanguagePort` of `orders`) — the order number and the status label from
+`orderReadPort.findStatusDefinition(to)` (name in the language → name in the same primary
+language → default name → English name → code),
+opening `/orders/<id>` — and enqueues one message per event with
+`audience.customers = [account]` and `sourceEventId = eventId`, so a
+redelivered event produces no second message. The whole sequence runs in a
+system scope. A failure while producing a push is logged
+(`pwa.push_enqueue_failed`), a refusal by a switched-off owner is logged
+distinctly (`pwa.push_skipped_module_disabled`), and neither ever affects the
+status change that announced it.
 
-| Event (owner) | Notification |
-|---------------|--------------|
-| `order.status_changed.v1` (`orders`) | order number + the status label from `orderReadPort.findStatusDefinition(to)` (language name → default name → code); opens `/orders/<id>` |
-| `rfq.created_by_admin.v1` (`quote_requests`) | *prepared for you*; opens `/quote-requests/<id>` |
-| `rfq.modified.v1` | *revised offer waiting* |
-| `rfq.approved.v1` | *approved* |
-| `rfq.canceled.v1` | *cancelled* |
-| `rfq.expired.v1` | *expired* |
+### `customerPushPort` — pushes another module asks for
 
-`rfq.created.v1` (the customer's own submission) is not consumed. The quote
-half reads `quoteRequestReadPort` through a **`degrades-without`** non-binding
-dependency on `quote_requests`: it asks whether that module is present before
-calling the port, so with Quote Requests off order pushes keep working and the
-quote switch and choice are simply not offered. A failure while producing a
-push is logged (`pwa.push_enqueue_failed`), a refusal by a switched-off owner
-is logged distinctly (`pwa.push_skipped_module_disabled`), and neither ever
-affects the status change that announced it.
+Quote request pushes are not driven by events here: this module subscribes to
+no `rfq.*` event. `quote_requests` decides who is told and when, renders the
+sentence itself and calls the published `customerPushPort`
+(`push({ organizationId, customerAccountId, salesChannelId, category: 'quote', title, body, url, sourceKey })`),
+declaring `degrades-without pwa`. The port applies the composer's gates —
+channel (the system default for `null`) → `pwa.push_enabled` and
+`pwa.push_quote_status_enabled` → the account (missing, deleted, anonymised or
+not in the named organization) → the account's quote preference — and one more,
+an active device subscription on the channel, then writes one message under
+trigger `quote_request` with `sourceEventId = sourceKey`. It answers
+`enqueued` or the gate that stopped it (`skipped:switched_off`,
+`skipped:no_account`, `skipped:customer_preference`, `skipped:no_subscription`),
+which the caller keeps on its own delivery record; a repeated `sourceKey`
+writes nothing and answers `enqueued`. Like every published port it refuses
+with `MODULE_DISABLED` while this module is off. With Quote Requests off no
+quote push is produced, so the quote switch and choice are not offered.
 
 ### Customer preferences
 
@@ -141,6 +168,17 @@ Cache names are keyed by the build id. Set `NEXT_PUBLIC_BUILD_ID` (storefront)
 and `VITE_BUILD_ID` (admin) per deploy. The storefront SW does not `skipWaiting`
 on its own — `PwaRegister` shows a "new version available" prompt and only
 activates on the user's click, so an update never discards in-progress work.
+A new worker deletes everything an earlier one kept when it is activated.
+
+### Pages kept for offline use
+
+`storefront/public/service-worker.js` answers a navigation from the network and
+uses a kept copy only when the request fails. It keeps a page only when the
+response carries `x-storefront-anonymous-page`, which `storefront/middleware.ts`
+sets on a page requested without a session cookie on a channel open to anonymous
+visitors. Where the address has a language prefix, `x-storefront-anonymous-page-prefix`
+names it, and the worker compares the address without it. The two files belong together: a storefront that takes over the worker
+without the middleware keeps no page for offline use.
 
 ## App-store wrapping checklist
 
@@ -162,10 +200,17 @@ binaries is out of scope; the technical readiness is:
 ## Operator runbook
 
 1. Set `SETTINGS_SECRET_ENCRYPTION_KEY` (for VAPID/FCM secrets) and run
-   `pnpm --filter backend run migration:up` (applies this module's migrations,
-   including `push_notification_preferences`).
+   `pnpm run migrate` in the root of the instance (applies this module's
+   migrations, including `push_notification_preferences`). In a checkout of the
+   Endora Commerce repository the same step is
+   `pnpm --filter backend run migration:up`.
 2. In **Settings → PWA**, set identity + upload an icon, toggle caching/push,
    and choose whether order and quote status changes notify customers.
 3. Click **Generate VAPID keys** (or `POST /api/v1/admin/pwa/vapid/generate`).
 4. Set `NEXT_PUBLIC_BUILD_ID` / `VITE_BUILD_ID` in the deploy pipeline.
 5. Device-test install + push over HTTPS.
+
+## When organizations are merged {#when-organizations-are-merged}
+
+Push subscriptions and push preferences of the duplicate's members move to the organization that
+stays. See *Merging duplicate organizations* in the Organizations documentation.

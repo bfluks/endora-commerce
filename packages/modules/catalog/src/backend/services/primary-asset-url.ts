@@ -1,5 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type { AssetReadPort } from '@endora-commerce/contracts';
+import type { AssetReadPort, AssetRecord, GalleryLabel } from '@endora-commerce/contracts';
+import { effectiveGallery, loadGalleryScopes, type GalleryScopeOverrides } from './gallery-scopes.js';
 
 /**
  * "Which image represents this product" — resolved once, in one place
@@ -44,6 +45,11 @@ import type { AssetReadPort } from '@endora-commerce/contracts';
  *
  * Both statements order by `product_id` first, which is what lets a page-wide
  * call take the same first row per product that a one-id call took.
+ *
+ * **Per scope (feature 163 FR-076, feature 174).** The chain runs over the gallery as
+ * the card's (channel, language) shows it (`effectiveGallery`): a hidden item is never
+ * a candidate, and a role is its scope holder's. Three statements more per page, and
+ * only for a page whose products have a gallery.
  */
 
 interface CandidateRow {
@@ -52,18 +58,47 @@ interface CandidateRow {
   label: string | null;
 }
 
+interface GalleryRow extends CandidateRow {
+  item_id: string;
+}
+
 export async function resolvePrimaryAssetUrls(
+  ...args: Parameters<typeof resolvePrimaryAssets>
+): Promise<Map<string, string | null>> {
+  return new Map([...(await resolvePrimaryAssets(...args))].map(([productId, asset]) => [productId, asset?.storageUrl ?? null]));
+}
+
+/** The order a card tries the gallery roles in, before the first item. */
+const CARD_ROLES: readonly GalleryLabel[] = ['thumbnail', 'base_image'];
+/** The order the product page's social preview tries them in (T097). */
+export const SOCIAL_PREVIEW_ROLES: readonly GalleryLabel[] = ['base_image', 'thumbnail'];
+
+/** {@link resolvePrimaryAssetUrls}, answering the asset itself. */
+export async function resolvePrimaryAssets(
   em: EntityManager,
   assets: AssetReadPort,
   productIds: readonly string[],
-): Promise<Map<string, string | null>> {
-  const result = new Map<string, string | null>();
+  /**
+   * Feature 163 (FR-076, R14) — the sales channel the card is shown in: its hidden
+   * items are skipped and its own role holders replace the global ones
+   * (`effectiveGallery`). `null` = the global gallery (no channel to ask about).
+   */
+  channelId: string | null,
+  /**
+   * Feature 174 — the card's scope language: with it, the C×L → C → G chain of each item's
+   * `hidden` flag and each role; `null` = the Channel level.
+   */
+  languageCode: string | null = null,
+  roles: readonly GalleryLabel[] = CARD_ROLES,
+): Promise<Map<string, AssetRecord | null>> {
+  const result = new Map<string, AssetRecord | null>();
   for (const id of productIds) result.set(id, null);
   if (productIds.length === 0) return result;
 
   const ids = [...productIds];
-  const galleryRows = await em.execute<CandidateRow[]>(
-    `select gi.product_id::text as product_id,
+  const galleryRows = await em.execute<GalleryRow[]>(
+    `select gi.id::text as item_id,
+            gi.product_id::text as product_id,
             gi.asset_id::text as asset_id,
             gil.label
        from gallery_items gi
@@ -72,25 +107,48 @@ export async function resolvePrimaryAssetUrls(
       order by gi.product_id, gi.position asc, gi.id asc`,
     ids,
   );
+  // Only a page with a gallery asks about the scope's overrides of it.
+  const overrides =
+    galleryRows.length > 0
+      ? await loadGalleryScopes(em, [...new Set(galleryRows.map((row) => row.product_id))], { channelId, languageCode })
+      : new Map<string, GalleryScopeOverrides>();
+
+  // One product's items in gallery order, each with its global labels.
+  const itemsByProduct = new Map<string, Array<{ id: string; assetId: string; labels: GalleryLabel[] }>>();
+  for (const row of galleryRows) {
+    const items = itemsByProduct.get(row.product_id) ?? [];
+    itemsByProduct.set(row.product_id, items);
+    let item = items.find((candidate) => candidate.id === row.item_id);
+    if (!item) {
+      item = { id: row.item_id, assetId: row.asset_id, labels: [] };
+      items.push(item);
+    }
+    if (row.label) item.labels.push(row.label as GalleryLabel);
+  }
+  const visible = new Map(
+    [...itemsByProduct].map(([productId, items]) => [productId, effectiveGallery(items, overrides.get(productId))]),
+  );
 
   // One call to the owner for every gallery candidate on the page.
   // `assets_library` is a binding dependency of this module, so an absent owner
   // fails closed here rather than quietly rendering an imageless catalogue.
-  const galleryUrls = await urlsFor(assets, galleryRows);
+  const galleryAssets = await assetsFor(
+    assets,
+    [...visible.values()].flat().map((item) => ({ asset_id: item.assetId })),
+  );
 
-  const galleryByProduct = new Map<string, CandidateRow[]>();
-  for (const row of galleryRows) {
-    if (!galleryUrls.has(row.asset_id)) continue;
-    const list = galleryByProduct.get(row.product_id) ?? [];
-    list.push(row);
-    galleryByProduct.set(row.product_id, list);
+  const galleryByProduct = new Map<string, Array<{ assetId: string; labels: GalleryLabel[] }>>();
+  for (const [productId, items] of visible) {
+    const withAsset = items.filter((item) => galleryAssets.has(item.assetId));
+    if (withAsset.length > 0) galleryByProduct.set(productId, withAsset);
   }
 
-  for (const [productId, rows] of galleryByProduct) {
-    const byLabel = (label: string): string | undefined =>
-      galleryUrls.get(rows.find((r) => r.label === label)?.asset_id ?? '');
-    const first = rows[0] ? galleryUrls.get(rows[0].asset_id) : undefined;
-    result.set(productId, byLabel('thumbnail') ?? byLabel('base_image') ?? first ?? null);
+  for (const [productId, items] of galleryByProduct) {
+    const byLabel = (label: GalleryLabel): AssetRecord | undefined =>
+      galleryAssets.get(items.find((item) => item.labels.includes(label))?.assetId ?? '');
+    const first = items[0] ? galleryAssets.get(items[0].assetId) : undefined;
+    const holder = roles.map(byLabel).find((asset) => asset !== undefined);
+    result.set(productId, holder ?? first ?? null);
   }
 
   const missing = ids.filter((id) => !galleryByProduct.has(id));
@@ -103,21 +161,30 @@ export async function resolvePrimaryAssetUrls(
       order by pa.product_id, pa.position asc`,
     missing,
   );
-  const legacyUrls = await urlsFor(assets, legacyRows);
-  for (const row of legacyRows) {
+  // An image hidden in the channel stays hidden when the legacy row names the same
+  // asset (the demo composition mirrors every legacy row into the gallery).
+  const hiddenAssets = new Set(
+    [...itemsByProduct].flatMap(([productId, items]) => {
+      const hidden = overrides.get(productId)?.hidden;
+      return hidden ? items.filter((item) => hidden.has(item.id)).map((item) => `${productId}|${item.assetId}`) : [];
+    }),
+  );
+  const legacyCandidates = legacyRows.filter((row) => !hiddenAssets.has(`${row.product_id}|${row.asset_id}`));
+  const legacyAssets = await assetsFor(assets, legacyCandidates);
+  for (const row of legacyCandidates) {
     if (result.get(row.product_id)) continue;
-    const url = legacyUrls.get(row.asset_id);
-    if (url !== undefined) result.set(row.product_id, url);
+    const asset = legacyAssets.get(row.asset_id);
+    if (asset !== undefined) result.set(row.product_id, asset);
   }
 
   return result;
 }
 
-async function urlsFor(
+async function assetsFor(
   assets: AssetReadPort,
-  rows: readonly CandidateRow[],
-): Promise<Map<string, string>> {
+  rows: ReadonlyArray<Pick<CandidateRow, 'asset_id'>>,
+): Promise<Map<string, AssetRecord>> {
   const ids = [...new Set(rows.map((r) => r.asset_id))];
   if (ids.length === 0) return new Map();
-  return new Map((await assets.findByIds(ids)).map((asset) => [asset.id, asset.storageUrl]));
+  return new Map((await assets.findByIds(ids)).map((asset) => [asset.id, asset]));
 }

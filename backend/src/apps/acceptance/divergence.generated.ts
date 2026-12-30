@@ -29,9 +29,16 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
   ],
   "boundary": {
     "recorded": [
+      "column-extension",
+      "command-hook",
+      "command-middleware",
       "decoration",
+      "form-override",
+      "form-override-grant",
       "interceptor",
       "omission",
+      "policy-participant",
+      "policy-participant-grant",
       "port-consumed",
       "port-provided",
       "registration",
@@ -40,6 +47,26 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       "worker"
     ],
     "notRecorded": [
+      {
+        "seam": "ctx.entityExtensionLoaders",
+        "why": "the module's own side table, read only for a caller that names this module in `include`; without it the host's read answers exactly as core does"
+      },
+      {
+        "seam": "ctx.fieldFormats",
+        "why": "a validator for a format in the module's own namespace, which only a control the module itself declares can require"
+      },
+      {
+        "seam": "ctx.fieldSets",
+        "why": "the writers of the module's own field set, which only its owner may register; the field-rule check they enable enforces rules other modules declare, and those are recorded where they are declared"
+      },
+      {
+        "seam": "ctx.merge.host",
+        "why": "the module's own record type made mergeable; the runner calls it for that record type only"
+      },
+      {
+        "seam": "ctx.merge.participate",
+        "why": "the module's own records following a merge, declared in its own manifest; a participation naming another module's entity is refused at composition"
+      },
       {
         "seam": "ctx.onBoot",
         "why": "the module's own boot hook, run inside its own system scope; it contributes nothing another module resolves"
@@ -55,6 +82,18 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       {
         "seam": "manifest.ts declarations (permissions, palette actions, i18n bundles, CLI commands)",
         "why": "each is a module declaring its own surface, and each is already swept by the instrument that owns it — the permission inventory, the bundle-shape test, the action-route check"
+      },
+      {
+        "seam": "an overlay module's own entities and migrations",
+        "why": "a table an overlay module creates is its own surface, migrated under the foreign-schema guard with no exemption, so it cannot touch a table it does not own; what it declares on another module's table is recorded, as a column extension"
+      },
+      {
+        "seam": "an admin layer's slot fields (`AdminContributions.fields`)",
+        "why": "a slot field is the module's own value, stored in its own side table or its own columns and written by its own hook on the host's write — the hook is recorded, as a command hook, and any change to the host form's own fields is recorded, as a form override"
+      },
+      {
+        "seam": "a port an overlay module consumes from a sibling overlay module",
+        "why": "the port is the deployment's own surface and diverges from nothing in core — its provider's `port-provided` is recorded; the consumer's import is held by the overlay boundary analysis (`check:module-boundary`, `endora generate`) and its edge by the manifest `dependencies`"
       }
     ],
     "runtimeOnly": [
@@ -65,6 +104,14 @@ export const DIVERGENCE_REPORT: DivergenceReport = {
       {
         "fact": "the operator's activation choices",
         "why": "presence is the conjunction of two orthogonal axes (Principle XVII), and activation is a Setting in the store. Whether a divergence recorded here is live is the running instance’s answer, and a build-time artefact gating on it would be the shape D-67/D-68 refuse"
+      },
+      {
+        "fact": "a granted package's policy participants",
+        "why": "a package is discovered at run time, so which participants it contributes to a point it is granted is a fact about a process; the grant is recorded here, and the boot refuses a grant that describes nothing (`InvalidPolicyParticipantGrantError`)"
+      },
+      {
+        "fact": "chain position and observed overrides",
+        "why": "a chain participant’s position depends on core contributors and on the origin tiers, and whether it reads the previous verdict is observed per evaluation; `detail.position` is `null` here, and the platform screen and `kernel.policies` carry both"
       },
       {
         "fact": "whether each decoration applied, and at what depth",
