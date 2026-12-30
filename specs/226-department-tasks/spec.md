@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/226-department-tasks`
 **Created**: 2026-12-29
-**Status**: Draft — clarified in part 2026-12-30 (§ *Clarifications*); open: Q1, Q3
+**Status**: Draft — clarified in part 2026-12-30 (§ *Clarifications*); open: Q1; Q3 is planned on its default by the owner's decision
 **Input**: Task: Endora Hub TM-194. A person hands a task to a colleague or to a whole department.
 Everybody in the department gets it, anyone may decline for themselves, and whoever accepts does it.
 Also asked for: a type on a task, with fields that depend on the type; a week calendar of one's own
@@ -435,8 +435,7 @@ without it and be refused; save a *Call* and never see it.
 
 ### Key Entities
 
-- **Staff group**: name per language, description, active or archived. [NEEDS CLARIFICATION: Q3 — a new
-  platform record, or something the platform already has?]
+- **Staff group**: name per language, description, active or archived.
 - **Group membership**: an administrator in a staff group.
 - **Offer**: a task, a staff group, the delegator, when, and how it ended. At most one open per task.
 - **Answer to an offer**: a member's decline or acceptance, and when.
@@ -495,7 +494,7 @@ Each has a default, already written into the requirements.
 | # | Question | Default applied | Alternative | Waits for |
 | --- | --- | --- | --- | --- |
 | Q1 | Which types need their own fields, and which fields? | User Story 6 is specified and waits; nothing else depends on it. | Drop it: all fields always shown. | The requester names the fields; blocks User Story 6 only |
-| Q3 | What is a staff group? | A new platform record, separate from roles. | A role used as a group (one per person); or one department field on the administrator. | The requester; blocks planning of User Stories 2, 3 and 5 |
+| Q3 | What is a staff group? | A new platform record, separate from roles. | A role used as a group (one per person); or one department field on the administrator. | The requester. The owner decided on 2026-12-30 to plan on the default; no code of User Stories 2, 3 and 5 before the answer |
 
 ## Assumptions
 
