@@ -1,0 +1,81 @@
+# Contract: admin UI
+
+## 1. Kit: `packages/admin-kit/src/components/list-layout/` (slices 1a, 2a)
+
+```ts
+export interface LayoutColumn<T> extends ResponsiveColumn<T> {
+  label: string;           // plain text for the dialog and announcements
+  builtIn: boolean;        // in the built-in layout; array order is the built-in order
+  identifying?: boolean;   // always shown, can be moved
+}
+export interface ListLayoutView { columns: readonly string[]; ordered: boolean }     // 2a
+
+export function useListLayout<T>(options: {
+  listId: string;
+  columns: readonly LayoutColumn<T>[];     // only what a layout may hold, and only what this reader is offered
+  view?: ListLayoutView | null;            // 2a: the applied saved view's columns
+}): {
+  columns: ResponsiveColumn<T>[];          // to draw, in order
+  source: 'own' | 'built-in' | 'view';
+  shown: readonly string[];                // what Save view stores
+  change(ids: readonly string[]): void;
+  restoreDefault(): void;
+  entries: readonly ListLayoutEntry[];     // for the button
+};
+export function ListLayoutButton(props: { layout: ReturnType<typeof useListLayout> }): ReactNode;
+export function withContextualColumn<T>(columns, column, afterId: string): ResponsiveColumn<T>[];
+```
+
+| Case | Behaviour |
+| --- | --- |
+| Stored id not offered | Not drawn, not in the dialog, kept at the next change |
+| Nothing stored is offered | The built-in layout |
+| An identifying column missing from a stored layout | Drawn first |
+| `view` with `ordered: false` | The view's columns in built-in order |
+| Phone card | `hideOnMobile` counts for the built-in layout and for a view with `ordered: false`; otherwise every shown column is on the card |
+| Change while `view` is set | In memory, until the view is cleared or another is applied |
+| *Restore default* while `view` is set | Not offered: the dialog says that a saved view decides the columns now |
+| Row selection, row actions, contextual column | Never passed in. The screen composes `[select, ...layout.columns]` |
+
+**Dialog.** Title *Columns*. Shown columns first, in order; a separate group for the others. Each row: a checkbox with the label, a drag handle, up and
+down buttons. An identifying column has its checkbox ticked and disabled, with *Always shown* as its description. A change applies behind the
+dialog at once; there is no save button. Hiding a column keeps focus on its checkbox in the other group. One polite live region says every show,
+hide, move and restore. Targets are at least 44 px on a phone; no sideways scroll at 360 px.
+
+**States.** Preferences unavailable: works for the session, with the existing notice. No own layout: *Restore default* is disabled.
+
+## 2. Kit: `SavedViewsControl` (2a, 6)
+
+- `onClear?(): void` (2a): the selected view was unselected, deleted, or found gone.
+- `SavedViewState.columnsOrdered?: boolean` (6a): sent and read as given.
+- Without either, behaviour and requests are what they are today.
+
+## 3. Kit: cells
+
+`AccountManagersCell` (5a): names separated by commas; an *inherited* note as text, not colour alone. Used by organizations and orders.
+`CustomFieldCell` (7a): label of a choice, localized date and number, yes or no; long text cut, the whole opened by a focusable button.
+`AmountRangeFilter` (2b): two amounts and a currency code; a range is sent only with a valid code, and the field says so.
+
+## 4. Columns per list
+
+*Built-in* columns keep today's order. New ones are off until chosen.
+
+| List | Identifying | Built-in | Offered | Structural, contextual |
+| --- | --- | --- | --- | --- |
+| Organizations (`organizations`) | name | name, status, VAT, registered | address, city, tax ID (1b), account managers (5a), head office/branch (8), `cf.*` (7a) | *Waiting because* after status |
+| Orders (`orders`) | order | as `DEFAULT_VISIBLE` today | the others of today; external reference (2a), net amount (2b), source quote (3), salesperson (5b), `cf.*` (7b) | row selection, row menu |
+| Quote requests (`quote-requests`) | number | as `DEFAULT_VISIBLE` when slice 9 starts | the others; created, salesperson (9a), `cf.*` (9c) | — |
+| Projects (`projects-list`) | number, title | the columns when slice 11 starts | `cf.*` (11b) | — |
+
+- Tax ID stays under the organization's name as today, also when its column is shown.
+- *Source quote* is offered when `quote_requests` is present and the reader holds `rfqs:read` or `rfqs:handle`. The number links to the quote.
+- *Net amount* is headed *Goods net, before discount*.
+- Labels exist in English and Polish. The Polish text is written for the salesperson, not translated word for word.
+
+## 5. Filters
+
+- *Salesperson* (5b, 9b): multiple choice over the options endpoint with *Nobody assigned* first. An id in a loaded view that is not an option
+  shows as *unavailable*, still narrows, and can be removed. Options are read when the filter is first opened or a view names an id.
+- *Product* (10): one box and *Add product*, up to three, each with its remove button.
+- Saved views carry every new filter. Unknown keys are ignored, as today.
+- Every new filter resets the page to 1 and counts in *Clear filters*.

@@ -478,21 +478,21 @@ Spec 223-project-value-and-parties is not on `master` yet; it is cited by the di
 
 ## Delivery slices
 
-Each is one small pull request that can ship alone. *Kit* is what it changes in the shared Admin UI kit.
+Each can ship alone, in one small pull request or a few; `plan.md` splits them (1a, 1b and so on). *Kit* is what it changes in the shared Admin UI kit.
 
 | # | Slice | Needs | Main files | Kit | Migration / contract |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Shared layout and own layout, on organizations with address, city, tax ID | none | `admin-preferences.ts`, `admin_users` preference service, `OrganizationsList.tsx` | New layout control, from the reorder and dialog primitives | No migration. New preference |
-| 2 | Orders: layout, net amount with its filter, external reference | 1 | `OrdersList.tsx`, `order-list-service.ts`, `orders.ts` | none | No migration. New parameters and row fields |
-| 3 | Orders: source quote number, column and search | 2 | `order-list-service.ts`, quote read port | none | No migration. New port method that finds visible quotes by a part of the number |
+| 2 | Orders: layout, net amount with its filter, external reference | 1 | `OrdersList.tsx`, `order-list-service.ts`, `orders.ts` | `SavedViewsControl`: clearing a view; amount-range filter | No migration. New parameters and row fields |
+| 3 | Orders: source quote number, column and search | 2 | `order-list-service.ts`, quote read port | none | No migration. New port that finds visible quotes by a part of the number |
 | 4 | Group defaults and their permission, on every list that has the layout by then. **Deferred** | 1, Q-16, the staff-group PR of `226-department-tasks` | `admin_users` (the plan decides), layout control | Layout control: *Set as group default* | New table. New routes and permission |
-| 5 | Account managers on organizations; salesperson column and filter on orders | 1, 2 | Organization list route, assignment service and port, both list screens | none | No migration. New port answer, parameter and row fields |
-| 6 | Saved views on organizations; kept column order there and on orders | 1, 2 | `saved-list-views.ts`, new entity and routes in `organizations`, order views | `SavedViewsControl`: clearing a view, kept order | New table; order sign on order views and in the view contract |
+| 5 | Account managers on organizations; salesperson column and filter on orders | 1, 2 | Organization list route, assignment service and port, both list screens | Account managers cell | No migration. New port answer, parameter and row fields |
+| 6 | Saved views on organizations; kept column order there and on orders | 1, 2 | `saved-list-views.ts`, new entity and routes in `organizations`, order views | `SavedViewsControl`: kept order | New table; order sign on order views and in the view contract |
 | 7 | Custom fields as columns, on organizations and orders | 1, 2 | `custom_fields` definitions and form, `custom-fields.ts`, both list screens | Cell for a custom-field value | New definition column. New option, port answer and row field |
 | 8 | Organizations: head office/branch marker | 1 | Organization list route, `OrganizationsList.tsx` | none | No migration. New row fields |
 | 9 | Quotes: layout, created, salesperson, filters, sort, custom-field columns | 6, 7, #3659, the filter PR of `225-quote-decline-reasons` | `RfqList.tsx`, `rfq-admin-service.ts`, `quote-requests.ts` | none | Order sign on quote views; indexes if measured. New parameters and row fields |
-| 10 | Quotes: product search | 9 | `rfq-admin-service.ts`, catalogue read port | none | Index if measured. New port method that finds products and variants by a fragment |
-| 11 | Projects: layout, title as a link, custom-field columns | 6, 7, the computed-value PR of `223-project-value-and-parties` | `ProjectsList.tsx`, `projects.ts` | none | Order sign on project views. New row field |
+| 10 | Quotes: product search | 9 | `rfq-admin-service.ts`, catalogue read port | none | Index if measured. New port that finds products and variants by a fragment |
+| 11 | Projects: layout, title as a link, custom-field columns | 6, 7, the computed-value PR of `223-project-value-and-parties` | `ProjectsList.tsx`, `projects.ts` | none | Columns and order sign on project views. New row field |
 
 Slices 3 and 5 to 8 are independent of each other. Those that change the same list screen merge one at a time.
 The shared control is **not** piloted on the quote list, where two other changes are under way. Slice 4
