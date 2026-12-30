@@ -23,7 +23,7 @@ const lists = (n: number, size: number | null = 20): Record<string, number | nul
   Object.fromEntries(Array.from({ length: n }, (_, i) => [`list-${i}`, size]));
 
 describe('ADMIN_PREFERENCE_KEYS', () => {
-  it('is exactly the six preferences', () => {
+  it('is exactly the seven preferences', () => {
     expect([...ADMIN_PREFERENCE_KEYS]).toEqual([
       'sidebarPins',
       'sidebarCollapsedGroups',
@@ -31,6 +31,7 @@ describe('ADMIN_PREFERENCE_KEYS', () => {
       'listPageSizes',
       'listViewModes',
       'pageBuilderSettingsPanel',
+      'listLayouts',
     ]);
   });
 });
@@ -176,6 +177,7 @@ describe('adminPreferencesSchema — the read side (FR-015)', () => {
       listPageSizes: {},
       listViewModes: {},
       pageBuilderSettingsPanel: {},
+      listLayouts: {},
     });
   });
 });
@@ -234,6 +236,44 @@ describe('pageBuilderSettingsPanel (issue #482)', () => {
     const { pageBuilderSettingsPanel: _absent, ...before } = ADMIN_PREFERENCES_DEFAULTS;
     expect(adminPreferencesSchema.parse(before).pageBuilderSettingsPanel).toEqual({});
     expect(adminPreferencesSchema.parse({ ...before, pageBuilderSettingsPanel: '0' }).pageBuilderSettingsPanel).toEqual({});
+  });
+});
+
+// `specs/227-list-layouts/` research R1 — an ordered list of column ids per list.
+describe('listLayouts (227 R1, FR-005, FR-010)', () => {
+  const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `col${i}`);
+  const accepts = (layouts: unknown): boolean =>
+    adminPreferencesPatchSchema.safeParse({ listLayouts: layouts }).success;
+
+  it('accepts a custom-field id of 67 characters, 100 ids, and `null` to forget a list', () => {
+    const fieldColumn = `cf.${'k'.repeat(64)}`;
+    expect(accepts({ organizations: ['name', fieldColumn, 'status'] })).toBe(true);
+    expect(accepts({ orders: ids(100) })).toBe(true);
+    expect(accepts({ orders: null })).toBe(true);
+  });
+
+  it.each([
+    ['101 ids', { orders: ids(101) }],
+    ['an id listed twice', { orders: ['order', 'total', 'order'] }],
+    ['an id of 81 characters', { orders: ['a'.repeat(81)] }],
+    ['an empty layout', { orders: [] }],
+    ['an empty id', { orders: [''] }],
+    ['an id that starts with a dot', { orders: ['.order'] }],
+    ['an upper-case list id', { Orders: ['order'] }],
+    ['129 lists', Object.fromEntries(Array.from({ length: 129 }, (_, i) => [`l-${i}`, ['order']]))],
+  ])('refuses %s', (_label, layouts) => {
+    expect(accepts(layouts)).toBe(false);
+  });
+
+  it('drops a stored malformed layout on read and keeps its neighbour', () => {
+    const read = (stored: unknown) =>
+      adminPreferencesSchema.parse({ ...ADMIN_PREFERENCES_DEFAULTS, listLayouts: stored }).listLayouts;
+    expect(
+      read({ organizations: ['name', 'cf.region'], orders: 'order', projects: [1, 2], quotes: [] }),
+    ).toEqual({ organizations: ['name', 'cf.region'] });
+    expect(read('orders')).toEqual({});
+    const { listLayouts: _absent, ...before } = ADMIN_PREFERENCES_DEFAULTS;
+    expect(adminPreferencesSchema.parse(before).listLayouts).toEqual({});
   });
 });
 

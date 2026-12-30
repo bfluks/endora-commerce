@@ -1,4 +1,6 @@
 import {
+  ADMIN_LIST_LAYOUTS_BYTES_MAX,
+  ADMIN_LIST_LAYOUTS_MAX,
   ADMIN_LIST_PAGE_SIZES_MAX,
   ADMIN_LIST_VIEW_MODES_MAX,
   ADMIN_PREFERENCE_KEYS,
@@ -167,5 +169,55 @@ export function assertListViewModesBound(merged: Readonly<Record<string, string>
     ERROR_CODES.VALIDATION_FAILED,
     `At most ${ADMIN_LIST_VIEW_MODES_MAX} lists may remember a list or board view.`,
     [{ path: 'listViewModes', issue: `more than ${ADMIN_LIST_VIEW_MODES_MAX} lists` }],
+  );
+}
+
+/**
+ * The stored `listLayouts` map (`specs/227-list-layouts/` R1), a malformed entry
+ * dropped and its neighbours kept, or `{}` when the row holds anything else.
+ */
+export function readStoredListLayouts(value: unknown): Record<string, string[]> {
+  return adminPreferencesSchema.shape.listLayouts.parse(value);
+}
+
+/**
+ * `PATCH` semantics for `listLayouts` — those of `listPageSizes`: a present list
+ * replaced as a whole, a `null` list removed, every other stored list untouched.
+ */
+export function mergeListLayouts(
+  stored: Readonly<Record<string, readonly string[]>>,
+  patch: Readonly<Record<string, readonly string[] | null>>,
+): Record<string, string[]> {
+  const merged: Record<string, string[]> = {};
+  for (const [list, layout] of Object.entries(stored)) merged[list] = [...layout];
+  for (const [list, layout] of Object.entries(patch)) {
+    if (layout === null) delete merged[list];
+    else merged[list] = [...layout];
+  }
+  return merged;
+}
+
+/**
+ * The bounds of `listLayouts` judged on the merged value: at most 128 lists and
+ * 32 KiB of JSON in all. A request cannot know what is already stored, so a
+ * small write over a full map is refused here, as the platform's own validation
+ * failure, and nothing of the request is written.
+ */
+export function assertListLayoutsBound(merged: Readonly<Record<string, readonly string[]>>): void {
+  if (Object.keys(merged).length > ADMIN_LIST_LAYOUTS_MAX) {
+    throw new HttpError(
+      400,
+      ERROR_CODES.VALIDATION_FAILED,
+      `At most ${ADMIN_LIST_LAYOUTS_MAX} lists may remember a layout.`,
+      [{ path: 'listLayouts', issue: `more than ${ADMIN_LIST_LAYOUTS_MAX} lists` }],
+    );
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(merged)).length;
+  if (bytes <= ADMIN_LIST_LAYOUTS_BYTES_MAX) return;
+  throw new HttpError(
+    400,
+    ERROR_CODES.VALIDATION_FAILED,
+    `The remembered list layouts may take at most ${ADMIN_LIST_LAYOUTS_BYTES_MAX} bytes.`,
+    [{ path: 'listLayouts', issue: `more than ${ADMIN_LIST_LAYOUTS_BYTES_MAX} bytes` }],
   );
 }

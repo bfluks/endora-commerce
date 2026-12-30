@@ -58,14 +58,14 @@ and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *Open
 
 ### Phase 1.1 — Preference and store (PR 1a)
 
-- [ ] T101 [P] Failing cases in `CON/admin-preferences.test.ts`: a layout with a 67-character id `cf.<key>` parses; 101 ids, a duplicate id, an 81-character id and an
+- [x] T101 [P] Failing cases in `CON/admin-preferences.test.ts`: a layout with a 67-character id `cf.<key>` parses; 101 ids, a duplicate id, an 81-character id and an
   empty layout are refused; a stored malformed layout is dropped on read and its neighbour kept. *Defect: a long field key blocks every write.* FR-005, FR-010
-- [ ] T102 `listLayouts` in `CON/admin-preferences.ts` per `contracts/admin-api.md` §1, with its bounds and default `{}`. FR-003, FR-010
-- [ ] T103 Failing cases in `AU/src/backend/services/admin-preference-document.test.ts`: a write for one list keeps another's; `null` forgets; 32 KiB is judged after the merge.
+- [x] T102 `listLayouts` in `CON/admin-preferences.ts` per `contracts/admin-api.md` §1, with its bounds and default `{}`. FR-003, FR-010
+- [x] T103 Failing cases in `AU/src/backend/services/admin-preference-document.test.ts`: a write for one list keeps another's; `null` forgets; 32 KiB is judged after the merge.
   *Defect: two devices lose each other's list.* FR-003, FR-004, FR-010
-- [ ] T104 `listLayouts` in `AU/src/backend/services/admin-preference-document.ts` and `admin-preference-service.ts` (`writeListMap`). FR-003, FR-004, FR-012
-- [ ] T105 One case in `BT/integration/admin_users/preferences-persistence.test.ts`: two concurrent writes for two lists both survive in the stored row. FR-003
-- [ ] T106 Failing cases in `AT/kit/admin-preferences-store.test.tsx`: three quick changes send the first and the last and end on the last; a failed write keeps the change and raises
+- [x] T104 `listLayouts` in `AU/src/backend/services/admin-preference-document.ts` and `admin-preference-service.ts` (`writeListMap`). FR-003, FR-004, FR-012
+- [x] T105 One case in `BT/integration/admin_users/preferences-persistence.test.ts`: two concurrent writes for two lists both survive in the stored row. FR-003
+- [x] T106 Failing cases in `AT/kit/admin-preferences-store.test.tsx`: three quick changes send the first and the last and end on the last; a failed write keeps the change and raises
   one notice; unavailable preferences answer no layout. Then `listLayouts` in `KIT/lib/admin-preferences/store.ts` and a hook in `use-admin-preference.ts`; extend the fixtures
   `AT/helpers/app-shell-preferences.tsx`, `AT/modules/tasks/tasks-fixtures.tsx`, `BT/helpers/test-actors.ts`. FR-003, FR-011
 

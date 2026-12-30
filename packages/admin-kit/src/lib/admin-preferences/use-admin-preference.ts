@@ -36,7 +36,8 @@ export function usePreferencesSnapshot(): {
 
 /**
  * The three sidebar preferences; page sizes go through `usePageSizePreference`,
- * list-or-board choices through `useListViewModePreference`, the page builder's
+ * list-or-board choices through `useListViewModePreference`, layouts through
+ * `useListLayoutPreference`, the page builder's
  * settings panel through `usePageBuilderSettingsPanelPreference`.
  */
 export type SidebarPreferenceKey = 'sidebarPins' | 'sidebarCollapsedGroups' | 'sidebarRailMode';
@@ -82,6 +83,35 @@ export function useListViewModePreference(
     : fallback;
   const set = useCallback((next: AdminListViewMode) => store?.setListViewMode(listId, next), [store, listId]);
   return [mode, set] as const;
+}
+
+const isLayout = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.length > 0 && value.every((id) => typeof id === 'string');
+
+/**
+ * `specs/227-list-layouts/` R1 — one list's own layout for the signed-in admin,
+ * remembered across devices: its shown column ids, in order, or `null` when
+ * there is none (nothing stored, a value this release cannot read, preferences
+ * unavailable, or nobody signed in). Read synchronously from the store, so a
+ * list draws its layout in its first render (227 FR-011). Ids are returned as
+ * stored, unknown ones included: which of them a list can draw is the list's
+ * business, and keeping them is what lets a column come back (227 FR-005).
+ *
+ * The setter applies at once and saves that one list in the background; `null`
+ * forgets it. A failed save keeps it for the session and raises the notice
+ * `useAdminPreferencesStatus` reports. While nobody is signed in it does nothing.
+ */
+export function useListLayoutPreference(
+  listId: string,
+): readonly [readonly string[] | null, (next: readonly string[] | null) => void] {
+  const { store, snapshot } = usePreferencesSnapshot();
+  const stored: unknown = snapshot.values.listLayouts[listId];
+  const layout = isLayout(stored) ? stored : null;
+  const set = useCallback(
+    (next: readonly string[] | null) => store?.setListLayout(listId, next),
+    [store, listId],
+  );
+  return [layout, set] as const;
 }
 
 /**

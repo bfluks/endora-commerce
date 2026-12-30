@@ -119,6 +119,25 @@ describe('Admin UI preferences on a real database (spec 164)', () => {
     expect((await document()).listPageSizes).toEqual({ orders: 50, returns: 100, invoices: 10 });
   });
 
+  // `specs/227-list-layouts/` FR-003 — layouts share the row-locked merge of the other list maps.
+  it('two concurrent layout writes for two lists both survive in the stored row', async () => {
+    await resetRows();
+    const results = await Promise.all([
+      patch({ listLayouts: { organizations: ['name', 'city', 'status'] } }),
+      patch({ listLayouts: { orders: ['total', 'order'] } }),
+    ]);
+    expect(results.map((r) => r.statusCode)).toEqual([200, 200]);
+    const rows = await h
+      .em()
+      .execute<Array<{ value: unknown }>>(
+        `select "value" from "admin_user_preferences" where "admin_user_id" = ? and "preference_key" = 'listLayouts'`,
+        [ADMIN_ID],
+      );
+    expect(rows.map((r) => r.value)).toEqual([
+      { organizations: ['name', 'city', 'status'], orders: ['total', 'order'] },
+    ]);
+  });
+
   it('concurrent and repeated imports converge, and never overwrite a stored list (FR-023, SC-008)', async () => {
     await resetRows();
     expect((await patch({ listPageSizes: { orders: 100 } })).statusCode).toBe(200);

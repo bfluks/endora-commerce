@@ -29,7 +29,7 @@ import {
  *   once loading succeeds they are applied onto the loaded values and only the
  *   touched keys are written — defaults are never saved over stored values.
  * - **Maps** (`listPageSizes`, `listViewModes` of `specs/165-task-management/`
- *   R-14, both per list, and `pageBuilderSettingsPanel` of issue #482, per width
+ *   R-14 and `listLayouts` of `specs/227-list-layouts/` R1, per list, and `pageBuilderSettingsPanel` of issue #482, per width
  *   class) send only the entries changed since the last successful write, so two
  *   devices choosing for two entries never erase each other.
  */
@@ -58,10 +58,11 @@ export interface PreferencesSnapshot {
 }
 
 /** The preferences that are a map — of a list id, or a width class — merged per entry by the server. */
-type ListMapKey = 'listPageSizes' | 'listViewModes' | 'pageBuilderSettingsPanel';
+type ListMapKey = 'listPageSizes' | 'listViewModes' | 'listLayouts' | 'pageBuilderSettingsPanel';
 const LIST_MAP_KEYS: readonly ListMapKey[] = [
   'listPageSizes',
   'listViewModes',
+  'listLayouts',
   'pageBuilderSettingsPanel',
 ];
 const isListMapKey = (key: AdminPreferenceKey): key is ListMapKey =>
@@ -83,6 +84,7 @@ const KEYS: readonly AdminPreferenceKey[] = [
   'listPageSizes',
   'listViewModes',
   'pageBuilderSettingsPanel',
+  'listLayouts',
 ];
 
 function emptyDeltas(): Deltas {
@@ -94,6 +96,7 @@ function emptyDeltas(): Deltas {
     lists: {
       listPageSizes: new Map(),
       listViewModes: new Map(),
+      listLayouts: new Map(),
       pageBuilderSettingsPanel: new Map(),
     },
   };
@@ -103,6 +106,7 @@ function emptyListSets(): Record<ListMapKey, Set<string>> {
   return {
     listPageSizes: new Set(),
     listViewModes: new Set(),
+    listLayouts: new Set(),
     pageBuilderSettingsPanel: new Set(),
   };
 }
@@ -124,6 +128,7 @@ function remoteValue<K extends AdminPreferenceKey>(
       return typeof value === 'boolean' ? (value as AdminPreferences[K]) : undefined;
     case 'listPageSizes':
     case 'listViewModes':
+    case 'listLayouts':
     case 'pageBuilderSettingsPanel':
       return typeof value === 'object' && value !== null && !Array.isArray(value)
         ? ({ ...(value as Record<string, unknown>) } as AdminPreferences[K])
@@ -212,6 +217,14 @@ export class AdminPreferencesStore {
   /** One list's list-or-board choice; `null` forgets it. Only that list goes on the wire. */
   setListViewMode(list: string, mode: AdminListViewMode | null): void {
     this.setListEntry('listViewModes', list, mode);
+  }
+
+  /**
+   * One list's own layout, its shown column ids in order (`specs/227-list-layouts/`
+   * R1); `null` forgets it. Only that list goes on the wire.
+   */
+  setListLayout(list: string, layout: readonly string[] | null): void {
+    this.setListEntry('listLayouts', list, layout === null ? null : [...layout]);
   }
 
   /** The page builder's settings panel on one width class; `null` forgets it. Only that class goes on the wire. */

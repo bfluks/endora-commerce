@@ -7,12 +7,15 @@ import type {
 import type { PlatformLogger } from '@endora-commerce/platform/kernel';
 import {
   assemblePreferences,
+  assertListLayoutsBound,
   assertListPageSizesBound,
   assertListViewModesBound,
   importListPageSizes,
+  mergeListLayouts,
   mergeListPageSizes,
   mergeListViewModes,
   mergePageBuilderSettingsPanel,
+  readStoredListLayouts,
   readStoredListPageSizes,
   readStoredListViewModes,
   readStoredPageBuilderSettingsPanel,
@@ -32,7 +35,8 @@ const REPLACED_KEYS: readonly ReplacedKey[] = [
  *
  * One row per (admin, preference) in `admin_user_preferences`. The three sidebar
  * keys replace their whole value (last write wins); `listPageSizes` and
- * `listViewModes` (`specs/165-task-management/` R-14) merge per list, and
+ * `listViewModes` (`specs/165-task-management/` R-14) and `listLayouts`
+ * (`specs/227-list-layouts/` R1) merge per list, and
  * `pageBuilderSettingsPanel` (issue #482) per width class, under a row lock, so
  * two devices choosing for two lists or two classes do not erase each other; the carry-over inserts only the lists the server does not hold.
  *
@@ -90,6 +94,14 @@ export class AdminPreferenceService {
           },
         );
       }
+      if (patch.listLayouts !== undefined) {
+        const changes = patch.listLayouts;
+        await this.writeListMap(tx, adminUserId, 'listLayouts', (stored) => {
+          const merged = mergeListLayouts(readStoredListLayouts(stored), changes);
+          assertListLayoutsBound(merged);
+          return merged;
+        });
+      }
       if (patch.pageBuilderSettingsPanel !== undefined) {
         const changes = patch.pageBuilderSettingsPanel;
         await this.writeListMap(tx, adminUserId, 'pageBuilderSettingsPanel', (stored) =>
@@ -135,7 +147,7 @@ export class AdminPreferenceService {
   }
 
   /**
-   * One map preference (`listPageSizes`, `listViewModes`,
+   * One map preference (`listPageSizes`, `listViewModes`, `listLayouts`,
    * `pageBuilderSettingsPanel`): lock the admin's row — creating it empty if absent, so there is always a row to
    * lock — then merge (which checks the bound on the result) and write. Two
    * devices choosing for two lists do not erase each other.
@@ -143,7 +155,7 @@ export class AdminPreferenceService {
   private async writeListMap(
     tx: EntityManager,
     adminUserId: string,
-    key: 'listPageSizes' | 'listViewModes' | 'pageBuilderSettingsPanel',
+    key: 'listPageSizes' | 'listViewModes' | 'listLayouts' | 'pageBuilderSettingsPanel',
     merge: (stored: unknown) => Record<string, unknown>,
   ): Promise<void> {
     await tx.execute(

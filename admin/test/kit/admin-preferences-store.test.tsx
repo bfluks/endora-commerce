@@ -11,6 +11,7 @@ import {
   useAdminPreference,
   useAdminPreferencesStatus,
   useAuth,
+  useListLayoutPreference,
   useListViewModePreference,
   usePageBuilderSettingsPanelPreference,
   type AdminMe,
@@ -68,6 +69,11 @@ function applyPatch(doc: AdminPreferences, body: Record<string, unknown>): Admin
       for (const [list, mode] of Object.entries(value as Record<string, string | null>)) {
         if (mode === null) delete next.listViewModes[list];
         else next.listViewModes[list] = mode;
+      }
+    } else if (key === 'listLayouts') {
+      for (const [list, layout] of Object.entries(value as Record<string, string[] | null>)) {
+        if (layout === null) delete next.listLayouts[list];
+        else next.listLayouts[list] = layout;
       }
     } else if (key === 'pageBuilderSettingsPanel') {
       for (const [widthClass, state] of Object.entries(value as Record<string, string>)) {
@@ -456,6 +462,94 @@ describe('list view modes (165 R-14)', () => {
     server = { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listViewModes: { tasks: 'board' } };
     await act(async () => fireVisible());
     await waitFor(() => expect(text('tasks-mode')).toBe('board'));
+  });
+});
+
+// `specs/227-list-layouts/` R1 — a list's own layout, kept per list like page sizes.
+describe('list layouts (227 R1)', () => {
+  let setOrders: (next: readonly string[] | null) => void = () => undefined;
+
+  function LayoutProbe(): ReactElement {
+    const [orders, set] = useListLayoutPreference('orders');
+    const status = useAdminPreferencesStatus();
+    setOrders = set;
+    dismiss = status.dismissNotice;
+    return (
+      <div>
+        <span data-testid="orders-layout">{orders === null ? 'none' : orders.join(',')}</span>
+        <span data-testid="availability">{status.availability}</span>
+        <span data-testid="notice">{String(status.unsavedNotice)}</span>
+      </div>
+    );
+  }
+
+  function renderLayouts(me: AdminMe) {
+    return render(
+      <StrictMode>
+        <AuthProvider initial={me}>
+          <LayoutProbe />
+        </AuthProvider>
+      </StrictMode>,
+    );
+  }
+
+  it('three quick changes send the first and the last, and end on the last', async () => {
+    server = { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: { organizations: ['name'] } };
+    renderLayouts(sessionWith(structuredClone(server)));
+    const first = deferred<void>();
+    let calls = 0;
+    patchSpy.mockImplementation(async (_path: string, body: unknown) => {
+      calls += 1;
+      if (calls === 1) await first.promise;
+      server = applyPatch(server, body as Record<string, unknown>);
+      return { data: structuredClone(server) };
+    });
+    act(() => {
+      setOrders(['order', 'total']);
+      setOrders(['total', 'order']);
+      setOrders(['total', 'order', 'status']);
+    });
+    expect(text('orders-layout')).toBe('total,order,status');
+    await act(async () => first.resolve());
+    await waitFor(() => expect(patchBodies()).toHaveLength(2));
+    expect(patchBodies()).toEqual([
+      { listLayouts: { orders: ['order', 'total'] } },
+      { listLayouts: { orders: ['total', 'order', 'status'] } },
+    ]);
+    await waitFor(() =>
+      expect(server.listLayouts).toEqual({ organizations: ['name'], orders: ['total', 'order', 'status'] }),
+    );
+    expect(text('orders-layout')).toBe('total,order,status');
+  });
+
+  it('a failed write keeps the change on screen and raises one notice', async () => {
+    renderLayouts(sessionWith(ADMIN_PREFERENCES_DEFAULTS));
+    patchSpy.mockRejectedValue(new Error('offline'));
+    await act(async () => setOrders(['total', 'order']));
+    await waitFor(() => expect(text('notice')).toBe('true'));
+    expect(text('orders-layout')).toBe('total,order');
+    act(() => dismiss());
+    await act(async () => setOrders(['order']));
+    await waitFor(() => expect(patchBodies()).toHaveLength(2));
+    expect(text('notice')).toBe('false');
+    expect(text('orders-layout')).toBe('order');
+  });
+
+  it('forgetting a layout sends `null` for that list and answers no layout', async () => {
+    server = { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: { orders: ['total'], organizations: ['name'] } };
+    renderLayouts(sessionWith(structuredClone(server)));
+    expect(text('orders-layout')).toBe('total');
+    act(() => setOrders(null));
+    expect(text('orders-layout')).toBe('none');
+    await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name'] }));
+    expect(patchBodies()).toEqual([{ listLayouts: { orders: null } }]);
+  });
+
+  it('with preferences unavailable it answers no layout, whatever the server holds', () => {
+    server = { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: { orders: ['total'] } };
+    renderLayouts(sessionWith(null));
+    expect(text('availability')).toBe('unavailable');
+    expect(text('orders-layout')).toBe('none');
   });
 });
 

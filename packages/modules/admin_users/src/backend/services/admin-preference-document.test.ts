@@ -4,11 +4,14 @@ import { HttpError } from '@endora-commerce/platform/http';
 import {
   assemblePreferences,
   assertListPageSizesBound,
+  assertListLayoutsBound,
   assertListViewModesBound,
   importListPageSizes,
+  mergeListLayouts,
   mergeListPageSizes,
   mergeListViewModes,
   mergePageBuilderSettingsPanel,
+  readStoredListLayouts,
   readStoredListPageSizes,
   readStoredListViewModes,
   readStoredPageBuilderSettingsPanel,
@@ -55,6 +58,7 @@ describe('assemblePreferences', () => {
       // `specs/165-task-management/` R-14: a key with no row reads as its default.
       listViewModes: {},
       pageBuilderSettingsPanel: {},
+      listLayouts: {},
     });
     expect(log.warn).not.toHaveBeenCalled();
   });
@@ -194,5 +198,55 @@ describe('pageBuilderSettingsPanel (issue #482)', () => {
       narrow: 'open',
     });
     expect(mergePageBuilderSettingsPanel({ wide: 'closed' }, { wide: undefined })).toEqual({ wide: 'closed' });
+  });
+});
+
+// `specs/227-list-layouts/` R1 — layouts merge per list; the size is judged on the merged map.
+describe('listLayouts (PATCH per list)', () => {
+  it('sets one list, keeps every other stored list, and forgets a list on `null`', () => {
+    const stored = readStoredListLayouts({ organizations: ['name', 'city'], orders: ['order', 'total'] });
+    expect(mergeListLayouts(stored, { orders: ['total', 'order'] })).toEqual({
+      organizations: ['name', 'city'],
+      orders: ['total', 'order'],
+    });
+    expect(mergeListLayouts(stored, { organizations: null })).toEqual({ orders: ['order', 'total'] });
+  });
+
+  it('reads a malformed stored entry as absent, so a merge does not carry it on', () => {
+    expect(mergeListLayouts(readStoredListLayouts({ orders: 'order', projects: ['number'] }), { tasks: ['title'] })).toEqual({
+      projects: ['number'],
+      tasks: ['title'],
+    });
+    expect(readStoredListLayouts(null)).toEqual({});
+  });
+
+  it('judges 32 KiB on the merged map: a small write over a full map is refused, the same write alone is not', () => {
+    // 78 lists × 5 ids of 80 characters: 77 of them fit in 32 KiB (32 639 bytes), all 78 do not (33 063).
+    const id = (list: number, n: number) => `${'c'.repeat(76)}${String(list).padStart(2, '0')}${n}x`;
+    const full = Object.fromEntries(
+      Array.from({ length: 78 }, (_, list) => [`l-${list}`, Array.from({ length: 5 }, (_, n) => id(list, n))]),
+    );
+    const [lastList, lastLayout] = Object.entries(full).at(-1)!;
+    const before = Object.fromEntries(Object.entries(full).slice(0, -1));
+    const write = { [lastList]: lastLayout };
+
+    expect(() => assertListLayoutsBound(mergeListLayouts({}, write))).not.toThrow();
+    expect(() => assertListLayoutsBound(before)).not.toThrow();
+    let caught: unknown;
+    try {
+      assertListLayoutsBound(mergeListLayouts(before, write));
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(HttpError);
+    expect((caught as HttpError).statusCode).toBe(400);
+    expect((caught as HttpError).code).toBe(ERROR_CODES.VALIDATION_FAILED);
+    expect((caught as HttpError).details).toEqual([{ path: 'listLayouts', issue: expect.any(String) }]);
+  });
+
+  it('refuses a 129th list after the merge', () => {
+    const lists = Object.fromEntries(Array.from({ length: 128 }, (_, i) => [`l-${i}`, ['a']]));
+    expect(() => assertListLayoutsBound(lists)).not.toThrow();
+    expect(() => assertListLayoutsBound(mergeListLayouts(lists, { extra: ['a'] }))).toThrow(HttpError);
   });
 });

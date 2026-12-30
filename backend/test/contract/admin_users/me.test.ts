@@ -104,6 +104,8 @@ describe('GET /api/v1/admin/me', () => {
         listViewModes: {},
         // Issue #482, the same.
         pageBuilderSettingsPanel: {},
+        // `specs/227-list-layouts/` R1, the same.
+        listLayouts: {},
       });
     });
   });

@@ -24,6 +24,8 @@ export const ADMIN_PREFERENCE_KEYS = [
   'listViewModes',
   // Issue #482 — the settings panel beside the page builder, per width class.
   'pageBuilderSettingsPanel',
+  // `specs/227-list-layouts/` R1 — which columns a list shows, in which order, per list.
+  'listLayouts',
 ] as const;
 export const adminPreferenceKeySchema = z.enum(ADMIN_PREFERENCE_KEYS);
 export type AdminPreferenceKey = z.infer<typeof adminPreferenceKeySchema>;
@@ -40,6 +42,17 @@ export const ADMIN_SIDEBAR_COLLAPSED_GROUPS_MAX = 32;
 export const ADMIN_LIST_PAGE_SIZES_MAX = 128;
 /** Lists that remember a list/board choice; two today (`tasks`, `tasks-mine`). */
 export const ADMIN_LIST_VIEW_MODES_MAX = 128;
+/** Lists that remember a layout (`specs/227-list-layouts/` R1); four planned. */
+export const ADMIN_LIST_LAYOUTS_MAX = 128;
+/** Column ids in one layout. */
+export const ADMIN_LIST_LAYOUT_COLUMNS_MAX = 100;
+/**
+ * Characters in one column id. A custom-field column is `cf.<key>` and a key
+ * may have 64 characters, so 67 must pass; 80 leaves room.
+ */
+export const ADMIN_LIST_LAYOUT_COLUMN_ID_MAX = 80;
+/** The whole stored `listLayouts` map, in bytes of its JSON, judged after the merge. */
+export const ADMIN_LIST_LAYOUTS_BYTES_MAX = 32 * 1024;
 
 /**
  * How a list that offers both shows its records (`specs/165-task-management/`
@@ -92,6 +105,23 @@ export const adminListPageSizeSchema = z.literal(ADMIN_LIST_PAGE_SIZE_OPTIONS);
 
 const unique = (xs: readonly string[]): boolean => new Set(xs).size === xs.length;
 
+/**
+ * One column id of a layout (`specs/227-list-layouts/` R1). Opaque to the
+ * server: it judges the shape only, never whether a list has the column.
+ */
+export const adminListLayoutColumnIdSchema = z
+  .string()
+  .min(1)
+  .max(ADMIN_LIST_LAYOUT_COLUMN_ID_MAX)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
+
+/** One list's layout: its shown columns, in order. Order is the meaning. */
+export const adminListLayoutSchema = z
+  .array(adminListLayoutColumnIdSchema)
+  .min(1)
+  .max(ADMIN_LIST_LAYOUT_COLUMNS_MAX)
+  .refine(unique, { message: 'A column may be listed once.' });
+
 // ---- write side: strict ---------------------------------------------------------
 
 export const adminSidebarPinsSchema = z
@@ -108,6 +138,8 @@ const withinListBound = (record: Record<string, unknown>): boolean =>
   Object.keys(record).length <= ADMIN_LIST_PAGE_SIZES_MAX;
 const withinViewModeBound = (record: Record<string, unknown>): boolean =>
   Object.keys(record).length <= ADMIN_LIST_VIEW_MODES_MAX;
+const withinLayoutListBound = (record: Record<string, unknown>): boolean =>
+  Object.keys(record).length <= ADMIN_LIST_LAYOUTS_MAX;
 
 /** `PATCH /api/v1/admin/me/preferences`. `.strict()` refuses an unknown preference. */
 export const adminPreferencesPatchSchema = z
@@ -128,6 +160,15 @@ export const adminPreferencesPatchSchema = z
     /** Per-class merge; `null` forgets the class (it returns to the default). */
     pageBuilderSettingsPanel: z
       .partialRecord(adminPanelWidthClassSchema, adminPanelStateSchema.nullable())
+      .optional(),
+    /**
+     * Per-list merge, as `listPageSizes`; `null` forgets the list (it returns to
+     * the built-in layout). The 32 KiB bound is judged by the server on the
+     * merged map, which this request alone cannot know.
+     */
+    listLayouts: z
+      .record(adminListIdSchema, adminListLayoutSchema.nullable())
+      .refine(withinLayoutListBound, { message: `At most ${ADMIN_LIST_LAYOUTS_MAX} lists.` })
       .optional(),
   })
   .strict()
@@ -155,6 +196,13 @@ export type AdminPreferencesLegacyImport = z.infer<typeof adminPreferencesLegacy
 
 // ---- read side: tolerant (FR-015) -----------------------------------------------
 
+/**
+ * A stored layout as it is read: a non-empty list of text ids, or `null` for
+ * anything else, which the map then drops. Ids are not re-judged: one this
+ * release does not know is the Admin UI's to ignore (227 FR-005).
+ */
+const storedListLayoutSchema = z.array(z.string()).min(1).nullable().catch(null);
+
 /** What the server returns: every key present, defaults filled, inner tokens not re-judged. */
 export const adminPreferencesSchema = z.object({
   sidebarPins: z.array(z.string()),
@@ -169,6 +217,19 @@ export const adminPreferencesSchema = z.object({
   listViewModes: z.record(z.string(), z.string()).catch({}),
   /** Absent from a document stored before issue #482, or unreadable: read as `{}`, as `listViewModes`. */
   pageBuilderSettingsPanel: z.record(z.string(), z.string()).catch({}),
+  /**
+   * `specs/227-list-layouts/` R1. Absent or unreadable: `{}`. A malformed
+   * entry is dropped and its neighbours kept, so one bad list never costs
+   * another its layout.
+   */
+  listLayouts: z
+    .record(z.string(), storedListLayoutSchema)
+    .catch({})
+    .transform((record) => {
+      const kept: Record<string, string[]> = {};
+      for (const [list, layout] of Object.entries(record)) if (layout !== null) kept[list] = layout;
+      return kept;
+    }),
 });
 export type AdminPreferences = z.infer<typeof adminPreferencesSchema>;
 
@@ -179,6 +240,7 @@ export const ADMIN_PREFERENCES_DEFAULTS: AdminPreferences = {
   listPageSizes: {},
   listViewModes: {},
   pageBuilderSettingsPanel: {},
+  listLayouts: {},
 };
 
 export const adminPreferencesResponseSchema = z.object({ data: adminPreferencesSchema });

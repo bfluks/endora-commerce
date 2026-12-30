@@ -32,6 +32,7 @@ export { AuthProvider, useAuth } from './auth.js';
 export {
   useAdminPreference,
   useAdminPreferencesStatus,
+  useListLayoutPreference,
   useListViewModePreference,
   usePageBuilderSettingsPanelPreference,
 } from './admin-preferences/use-admin-preference.js';

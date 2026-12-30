@@ -269,6 +269,28 @@ describe('Admin UI preferences — /api/v1/admin/me/preferences (spec 164)', () 
       await clearLists(adminB);
     });
 
+    // `specs/227-list-layouts/` R1 — 32 KiB judged on the merged map; the rest of the request goes with it.
+    it('PATCH refuses a layout that takes the merged map past 32 KiB, and writes nothing of the request', async () => {
+      const id = (list: number, n: number) => `${'c'.repeat(76)}${String(list).padStart(2, '0')}${n}x`;
+      const layouts = (from: number, to: number) =>
+        Object.fromEntries(
+          Array.from({ length: to - from }, (_, i) => [`l-${from + i}`, Array.from({ length: 5 }, (_, n) => id(from + i, n))]),
+        );
+      const forgetAll = async () => {
+        const stored = Object.keys((await read(adminB)).listLayouts);
+        if (stored.length > 0) await patchOk(adminB, { listLayouts: Object.fromEntries(stored.map((list) => [list, null])) });
+      };
+      await forgetAll();
+      // 77 such lists fit in 32 KiB; the 78th does not.
+      await patchOk(adminB, { listLayouts: layouts(0, 77), sidebarRailMode: false });
+      const before = await documentRow();
+      const res = await patch(adminB, { listLayouts: layouts(77, 78), sidebarRailMode: true });
+      expect(res.statusCode).toBe(400);
+      expect((res.json() as { error: { code: string } }).error.code).toBe(ERROR_CODES.VALIDATION_FAILED);
+      expect(await documentRow()).toBe(before);
+      await forgetAll();
+    });
+
     it('legacy-import refuses a 129th list after the merge', async () => {
       await clearLists(adminB);
       await patchOk(adminB, { listPageSizes: lists(128) });
