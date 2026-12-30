@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ERROR_CODES, type AssetReferenceRegistryPort } from '@endora-commerce/contracts';
+import { adminPreferencesResponseSchema, ERROR_CODES, type AssetReferenceRegistryPort } from '@endora-commerce/contracts';
 import {
   setupBackendServer,
   teardownBackendServer,
@@ -129,6 +129,8 @@ describe('tasks off-state (Constitution XVII)', () => {
       'DELETE /priorities/nowhere',
       'PUT /settings/time-zone',
       `POST /${ID}/attachments/upload`,
+      // The calendar (226 US4).
+      'GET /calendar',
     ]) {
       expect(urls).toContain(expected);
     }
@@ -143,6 +145,56 @@ describe('tasks off-state (Constitution XVII)', () => {
       adminPresence: { cookies: admin },
     });
   });
+
+  /**
+   * `specs/226-department-tasks/` T223 — a calendar remembered for *Tasks* is
+   * a preference of the administrator's, which the platform serves whatever
+   * Tasks' state: with Tasks off the preferences still read and write, the
+   * remembered calendar is kept, and it is there once Tasks is back.
+   */
+  it.each<OffStateAxis>(['deactivated', 'platform-unavailable'])(
+    'keeps a remembered calendar, harmlessly, while %s, and has it again after',
+    async (axis) => {
+      const PREFERENCES = '/api/v1/admin/me/preferences';
+      const remembered = async (): Promise<Record<string, string>> => {
+        const response = await h.app.inject({ method: 'GET', url: PREFERENCES, cookies: admin });
+        expect(response.statusCode, response.body).toBe(200);
+        return adminPreferencesResponseSchema.parse(response.json()).data.listViewModes;
+      };
+      const before = await remembered();
+      const saved = await h.app.inject({
+        method: 'PATCH',
+        url: PREFERENCES,
+        cookies: admin,
+        payload: { listViewModes: { tasks: 'calendar' } },
+      });
+      expect(saved.statusCode, saved.body).toBe(200);
+      try {
+        await withModuleOff('tasks', axis, async () => {
+          expect((await remembered())['tasks']).toBe('calendar');
+          // Another preference still saves beside it.
+          const other = await h.app.inject({
+            method: 'PATCH',
+            url: PREFERENCES,
+            cookies: admin,
+            payload: { listViewModes: { 'tasks-mine': 'board' } },
+          });
+          expect(other.statusCode, other.body).toBe(200);
+        });
+        expect(await remembered()).toMatchObject({ tasks: 'calendar', 'tasks-mine': 'board' });
+        const calendar = await h.app.inject({ method: 'GET', url: `${API}/calendar`, cookies: admin });
+        expect(calendar.statusCode, calendar.body).toBe(200);
+      } finally {
+        // Per-list merge: each list back to what it was, or forgotten.
+        await h.app.inject({
+          method: 'PATCH',
+          url: PREFERENCES,
+          cookies: admin,
+          payload: { listViewModes: { tasks: before['tasks'] ?? null, 'tasks-mine': before['tasks-mine'] ?? null } },
+        });
+      }
+    },
+  );
 
   /**
    * User Story 11 — the palette actions (165 adds the workflow screen's) and the `tasks.task` global-search
