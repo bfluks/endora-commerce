@@ -173,7 +173,7 @@ Q1 ──> 6
   `noDueDate` parses in every filter query. In `CON/admin-preferences.test.ts`: `calendar` is accepted as a view; a query with a range or with a view
   alone parses, half a range does not.
 - [x] T201 [US4] Extend `CON/tasks.ts` (§4 of `contracts/admin-api.md`) and `CON/admin-preferences.ts`; build the packages.
-- [ ] T202 [US4] Migration `--module tasks --name due_on_index` (`data-model.md` §4); `composer:generate`; commit the registry.
+- [x] T202 [US4] Migration `--module tasks --name due_on_index` (`data-model.md` §4); `composer:generate`; commit the registry.
 - [ ] T203 [US4] Failing cases in `BT/contract/tasks/tasks-list.contract.test.ts`: `noDueDate=true` answers only tasks without a
   due date, on the list, *My tasks* and the count; with it absent both kinds are answered.
 - [ ] T204 [US4] Implement `noDueDate` in `#filters` of `TK/backend/services/task-service.ts`.
