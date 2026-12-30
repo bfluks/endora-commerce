@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ERROR_CODES, type AssetReferenceRegistryPort } from '@endora-commerce/contracts';
@@ -17,7 +18,7 @@ import {
   seedCrmOrder,
   submitCrmQuoteRequest,
 } from '../../helpers/seed-crm.js';
-import { TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { runWithoutTenantContext } from '../../../src/tenancy/tenant-context.js';
 import {
   createTasksRemindersJob,
@@ -129,6 +130,9 @@ describe('tasks off-state (Constitution XVII)', () => {
       'DELETE /priorities/nowhere',
       'PUT /settings/time-zone',
       `POST /${ID}/attachments/upload`,
+      // 228 — the selection action on Tasks.
+      'POST /bulk/assignees/holders',
+      'POST /bulk/assignees/replace',
     ]) {
       expect(urls).toContain(expected);
     }
@@ -152,6 +156,48 @@ describe('tasks off-state (Constitution XVII)', () => {
    * Projects (`integration/projects/{completion-gate,stage-tasks,…}.test.ts`)
    * and in CRM (`integration/crm/references-documents.test.ts`).
    */
+  /**
+   * `specs/228-bulk-owner-reassignment/` T067 (FR-033) — the selection action on Tasks is gone with
+   * the module: a request that would move a Task answers `MODULE_DISABLED` and writes nothing, and
+   * the same request moves it once the module is back (the positive control).
+   */
+  it.each<OffStateAxis>(['deactivated', 'platform-unavailable'])(
+    'replaces no assignee in bulk while %s, and does once restored',
+    async (axis) => {
+      const id = randomUUID();
+      const connection = h.em().getConnection();
+      await connection.execute(
+        `insert into "tasks" ("id", "number", "title", "created_by_admin_user_id", "created_at", "updated_at")
+         values (?, ?, ?, ?, now(), now())`,
+        [id, `TSK-O${id.slice(0, 8)}`, `off-state bulk ${id}`, TEST_ADMIN_ID],
+      );
+      const replace = () =>
+        h.app.inject({
+          method: 'POST',
+          url: `${API}/bulk/assignees/replace`,
+          cookies: admin,
+          payload: { toAdminUserId: TEST_ADMIN_ID, replaceAdminUserIds: [], ids: [id] },
+        });
+      const assignees = async () =>
+        ((await connection.execute(`select "admin_user_id" from "task_assignees" where "task_id" = ?`, [id])) as Array<{
+          admin_user_id: string;
+        }>).map((row) => row.admin_user_id);
+      try {
+        await withModuleOff('tasks', axis, async () => {
+          const response = await replace();
+          expect(response.statusCode, response.body).toBe(503);
+          expect(response.json().error.code).toBe('MODULE_DISABLED');
+          expect(await assignees()).toEqual([]);
+        });
+        const restored = await replace();
+        expect(restored.statusCode, restored.body).toBe(200);
+        expect(await assignees()).toEqual([TEST_ADMIN_ID]);
+      } finally {
+        await connection.execute(`delete from "tasks" where "id" = ?`, [id]);
+      }
+    },
+  );
+
   it.each<OffStateAxis>(['deactivated', 'platform-unavailable'])(
     'offers its palette actions and its search type while on, neither while %s, and both after',
     async (axis) => {

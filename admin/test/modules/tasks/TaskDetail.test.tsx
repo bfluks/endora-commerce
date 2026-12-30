@@ -457,6 +457,47 @@ describe('TaskDetail — history and the zone', () => {
     expect(await within(history).findByRole('heading', { name: en('auditLog.tasks.task.create') })).toBeTruthy();
   });
 
+  // `specs/228-bulk-owner-reassignment/` T065 — who an assignment added and removed, by name, and
+  // which entry was part of a bulk change.
+  it('names the people an assignment added and removed, and marks only the entry of a bulk change', async () => {
+    const ann = '00000000-0000-4000-8000-0000000228a1';
+    const bea = '00000000-0000-4000-8000-0000000228b1';
+    getSpy.mockImplementation((path: string) => {
+      if (path === TASK_PATH) return Promise.resolve({ data: current });
+      if (path === WORKFLOW_PATH) return Promise.resolve({ data: workflow() });
+      if (path.startsWith(`${TASK_PATH}/history`)) {
+        return Promise.resolve(
+          historyPage([
+            historyEntry({
+              id: 'h2',
+              action: 'tasks.task.assignees_change',
+              before: { assigneeIds: [ann] },
+              after: { assigneeIds: [bea], addedAssignees: ['Bea Birch'], removedAssignees: ['Ann Ash'], operationId: 'op-228' },
+            }),
+            historyEntry({
+              id: 'h1',
+              action: 'tasks.task.assignees_change',
+              before: { assigneeIds: [] },
+              after: { assigneeIds: [ann], addedAssignees: ['Ann Ash'], removedAssignees: [] },
+            }),
+          ]),
+        );
+      }
+      return Promise.reject(new Error(`unexpected GET ${path}`));
+    });
+    await renderPage();
+    const history = await historyTab();
+    expect(await within(history).findByText('Bea Birch')).toBeTruthy();
+    expect(within(history).getAllByText('Ann Ash')).toHaveLength(2);
+    expect(within(history).getAllByText(en('history.field.addedAssignees'))).toHaveLength(2);
+    // A list that is empty is no row.
+    expect(within(history).getAllByText(en('history.field.removedAssignees'))).toHaveLength(1);
+    // The bulk change says so; the single one beside it does not.
+    expect(within(history).getAllByText(en('history.bulkChange'))).toHaveLength(1);
+    expect(within(history).queryByText(ann)).toBeNull();
+    expect(within(history).queryByText('op-228')).toBeNull();
+  });
+
   it('shows a due moment once, without seconds, and not its derived due date beside it (T095)', async () => {
     const dueAt = '2026-10-30T09:00:00.000Z';
     getSpy.mockImplementation((path: string) => {

@@ -674,7 +674,18 @@ const SHOWN_HISTORY_FIELDS: ReadonlySet<string> = new Set([
   'completedAt',
   // A reminder's moment: a reminder entry the reader is shown (#2535).
   'remindAt',
+  // Who an assignment added and removed, by the names the history resolved (228).
+  'addedAssignees',
+  'removedAssignees',
 ]);
+
+/** The rows of an assignment entry that name people: a list of names, drawn whole. */
+const PEOPLE_HISTORY_FIELDS: ReadonlySet<string> = new Set(['addedAssignees', 'removedAssignees']);
+
+/** Whether an entry's after-state carries the operation id of a bulk change (`specs/228-bulk-owner-reassignment/`). */
+function isBulkChange(after: unknown): boolean {
+  return after !== null && typeof after === 'object' && typeof (after as Record<string, unknown>)['operationId'] === 'string';
+}
 
 const emptyValue = (value: unknown): boolean => value === null || value === undefined || value === '';
 
@@ -685,7 +696,12 @@ const emptyValue = (value: unknown): boolean => value === null || value === unde
  * side (165 T095). Where either side has a date but no time, the date stays.
  */
 function shownHistoryChanges(changes: readonly RecordHistoryChange[]): RecordHistoryChange[] {
-  const shown = changes.filter((change) => SHOWN_HISTORY_FIELDS.has(change.field));
+  const shown = changes.filter(
+    (change) =>
+      SHOWN_HISTORY_FIELDS.has(change.field) &&
+      // Nobody added, or nobody removed, is no row.
+      !(PEOPLE_HISTORY_FIELDS.has(change.field) && (!Array.isArray(change.after) || change.after.length === 0)),
+  );
   const dueAt = shown.find((change) => change.field === 'dueAt');
   const dueOn = shown.find((change) => change.field === 'dueOn');
   if (!dueAt || !dueOn) return shown;
@@ -738,6 +754,14 @@ function TaskHistory(props: {
       changes={(entry) => shownHistoryChanges(recordHistoryChanges(entry))}
       fieldLabel={(field) => t(`history.field.${field}`)}
       renderValue={renderValue}
+      // The people an assignment added or removed: their names, in the entry's normal text.
+      renderChange={(change) =>
+        PEOPLE_HISTORY_FIELDS.has(change.field) && Array.isArray(change.after) ? change.after.join(', ') : undefined
+      }
+      // Only the remark that the entry was part of a bulk change is muted (228, FR-029).
+      renderLead={(entry) =>
+        isBulkChange(entry.after) ? <p className="text-sm text-muted-foreground">{t('history.bulkChange')}</p> : null
+      }
       formatTime={(iso): string => momentLabel(iso, language)}
     />
   );

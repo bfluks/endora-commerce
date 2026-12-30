@@ -9835,6 +9835,24 @@
         }
       }
     },
+    "/api/v1/admin/tasks/bulk/assignees/holders": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/tasks/bulk/assignees/replace": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/tasks/count": {
       "get": {
         "responses": {

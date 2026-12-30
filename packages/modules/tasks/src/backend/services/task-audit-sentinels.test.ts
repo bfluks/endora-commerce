@@ -15,6 +15,7 @@ import { CommandBus } from '@endora-commerce/platform/commands';
 import type { RecordAuditInput } from '@endora-commerce/platform/kernel';
 import { withSystemScopeActingFor } from '@endora-commerce/platform/tenancy';
 import { Task } from '../entities/task.entity.js';
+import { TaskAssignee } from '../entities/task-assignee.entity.js';
 import { TaskAttachmentService } from './attachment-service.js';
 import {
   changeTaskCustomFieldsCommand,
@@ -23,6 +24,7 @@ import {
   rederiveTaskDueCommand,
   updateTaskCommand,
 } from './task-commands.js';
+import { reassignTaskCommand } from './task-reassign-command.js';
 
 // ---------------------------------------------------------------------------
 // A local copy of `expectNoAuditValues` from `@endora-commerce/test-kit/audit`
@@ -330,6 +332,45 @@ describe('tasks audit state carries names, never values (#470)', () => {
     );
     expect(task.dueOn).toBe('2032-03-12');
     expect(h.entries).toEqual([]);
+  });
+
+  // `specs/228-bulk-owner-reassignment/` T066 (research R-12) — a replacement's entry holds the
+  // assignees' ids and the operation id of the action, nothing of the Task's values.
+  it('tasks.task.assignees_change of a bulk replacement — ids and the operation id, never a value', async () => {
+    const h = harness();
+    const task = seedTask(h.em);
+    const [replaced, recipient, operationId] = [
+      '00000000-0000-4000-8000-0000000228a1',
+      '00000000-0000-4000-8000-0000000228b1',
+      '00000000-0000-4000-8000-0000000228e1',
+    ];
+    h.em.create(TaskAssignee, { taskId: task.id, adminUserId: replaced, assignedAt: new Date() });
+
+    await asAdmin(() =>
+      h.commandBus.run(
+        reassignTaskCommand({
+          taskId: task.id,
+          toAdminUserId: recipient,
+          replaceAdminUserIds: [replaced],
+          operationId,
+          recipientSeesContext: async () => true,
+        }),
+      ),
+    );
+
+    expectNoAuditValues(h.entries, SENTINELS);
+    expect(h.entries).toHaveLength(1);
+    expect(h.entries[0]).toMatchObject({
+      action: 'tasks.task.assignees_change',
+      objectId: task.id,
+      stateBefore: { assigneeIds: [replaced] },
+      stateAfter: { assigneeIds: [recipient], operationId },
+    });
+    const { TASKS_AUDIT_KEYS } = await import('./task-audit-state.js');
+    const keys = [...Object.keys(h.entries[0]!.stateBefore ?? {}), ...Object.keys(h.entries[0]!.stateAfter ?? {})];
+    expect(keys.filter((key) => !TASKS_AUDIT_KEYS.has(key))).toEqual([]);
+    // A hand-over's return will carry the substitution it ends (research R-12): classified already.
+    expect(TASKS_AUDIT_KEYS.has('substitutionId')).toBe(true);
   });
 
   it('does not list `source`: a port caller’s code is the entry’s own `callerSource` (issue #2672)', async () => {

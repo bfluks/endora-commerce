@@ -90,6 +90,12 @@ function asRecord(state: unknown): Record<string, unknown> | null {
   return state !== null && typeof state === 'object' && !Array.isArray(state) ? (state as Record<string, unknown>) : null;
 }
 
+/** The assignee ids an audited state holds, or `null` when it holds none. */
+function assigneeIdsOf(state: unknown): string[] | null {
+  const ids = asRecord(state)?.['assigneeIds'];
+  return Array.isArray(ids) && ids.every((id) => typeof id === 'string') ? (ids as string[]) : null;
+}
+
 /** The Task ids an audited state names. */
 function taskIdsOf(state: unknown): string[] {
   const record = asRecord(state);
@@ -187,7 +193,8 @@ export class TaskHistoryService {
       valueChanges: (ids) => this.#valueChanges(task.id, ids),
       serve: async (entries) => {
         const visible = await this.#visibleState(entries);
-        return entries.map((entry) => ({ before: visible(entry.before), after: visible(entry.after) }));
+        const named = await this.#assignmentNames(entries, language);
+        return entries.map((entry) => ({ before: visible(entry.before), after: named(entry, visible(entry.after)) }));
       },
     });
   }
@@ -225,6 +232,44 @@ export class TaskHistoryService {
       const context = contextOf(state);
       if (!context || seen.get(`${context.contextType}:${context.contextId}`)) return withoutHiddenTasks(state);
       return withoutHiddenTasks(withoutContext(state as Record<string, unknown>));
+    };
+  }
+
+  /**
+   * `specs/228-bulk-owner-reassignment/` (research R-12, FR-029) — an assignment entry
+   * (`tasks.task.assignees_change`, the one entry holding `assigneeIds` on both sides) is served
+   * with the people it added and removed, by name, in its after-state: `addedAssignees`,
+   * `removedAssignees`. The entry itself holds their ids only (`specs/conventions/audit-state.md`);
+   * names are this reader's, read once for the page. Somebody who can no longer be found is named
+   * by the label every reader sees for a person without a name, never by the id. The bulk change's
+   * `operationId` is served as stored.
+   */
+  async #assignmentNames(
+    entries: readonly RecordHistoryStates[],
+    language: TranslationLanguage,
+  ): Promise<(entry: RecordHistoryStates, after: unknown) => unknown> {
+    const changes = new Map<RecordHistoryStates, { added: string[]; removed: string[] }>();
+    for (const entry of entries) {
+      const before = assigneeIdsOf(entry.before);
+      const after = assigneeIdsOf(entry.after);
+      if (!before || !after) continue;
+      changes.set(entry, {
+        added: after.filter((id) => !before.includes(id)),
+        removed: before.filter((id) => !after.includes(id)),
+      });
+    }
+    if (changes.size === 0) return (_entry, after) => after;
+    const ids = [...new Set([...changes.values()].flatMap((change) => [...change.added, ...change.removed]))];
+    const people = ids.length > 0 ? await this.deps.adminUsers.findByIds(ids) : [];
+    const byId = new Map(people.map((person) => [person.id, person]));
+    const nobody = { firstName: '', lastName: '' };
+    const nameOf = await personNamer(ids.map((id) => byId.get(id) ?? nobody), language, this.deps.translate);
+    const names = (list: readonly string[]) => list.map((id) => nameOf(byId.get(id) ?? nobody));
+    return (entry, after) => {
+      const change = changes.get(entry);
+      const record = asRecord(after);
+      if (!change || !record) return after;
+      return { ...record, addedAssignees: names(change.added), removedAssignees: names(change.removed) };
     };
   }
 

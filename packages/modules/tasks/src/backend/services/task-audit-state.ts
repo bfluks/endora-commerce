@@ -39,6 +39,12 @@ export const TASKS_AUDIT_KEYS: ReadonlySet<string> = new Set([
   // each moved reminder is its own entry (TASK_REMINDER_AUDIT_KEYS), and the
   // Task history serves stored rows without the count.
   'reason',
+  // The ids of the assignees, before and after a change of them (`tasks.task.assignees_change`),
+  // and — `specs/228-bulk-owner-reassignment/` research R-12 — the operation id a bulk change or a
+  // hand-over shares across its records, and the substitution a return ends. Identifiers only.
+  'assigneeIds',
+  'operationId',
+  'substitutionId',
   // The integration that wrote through `taskCommandPort` (`specs/186-aggregate-ports/`
   // R-4, D-293.6) is the entry's own `callerSource`, never a key of the state (issue #2672).
 ]);

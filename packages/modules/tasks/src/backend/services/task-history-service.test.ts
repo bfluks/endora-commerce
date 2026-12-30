@@ -24,6 +24,7 @@ function build(
   stored: StoredRow[] = [],
   canSeeContext = true,
   mayReadCustomFields = true,
+  people: Array<{ id: string; firstName: string; lastName: string }> = [],
 ) {
   const execute = vi.fn(async (_sql: string, [taskId, ids]: [string, string]) =>
     stored.filter((row) => row.taskId === taskId && ids.includes(row.id)),
@@ -46,7 +47,11 @@ function build(
           callerSource: entry.callerSource ?? null,
         })) as never,
     },
-    adminUsers: { findByIds: async () => [] } as never,
+    adminUsers: {
+      findByIds: async (ids: readonly string[]) =>
+        people.filter((person) => ids.includes(person.id)).map((person) => ({ ...person, status: 'active', deletedAt: null })),
+    } as never,
+    translate: async (key: string) => (key === 'person.unnamed' ? 'Unnamed person' : key),
     mayReadCustomFields: async () => mayReadCustomFields,
   } as never);
   const list = (limit = 50, cursor?: string) =>
@@ -262,5 +267,63 @@ describe('reminders moved with the due date (#2535)', () => {
     const second = await build(entries).list(1, first.pagination.cursor ?? undefined);
     expect(second.data.map((entry) => entry.id)).toEqual(['entry-2']);
     expect(second.pagination.hasMore).toBe(false);
+  });
+});
+
+/**
+ * `specs/228-bulk-owner-reassignment/` T065 (research R-12, FR-029) — an assignment entry names the
+ * people it added and removed, for the reader, and says when it was part of a bulk change. The
+ * entry holds their ids only (`specs/conventions/audit-state.md`); names are resolved when read.
+ */
+describe('TaskHistoryService — who an assignment added and removed (228)', () => {
+  const ANN = '00000000-0000-4000-8000-0000000228a1';
+  const BEA = '00000000-0000-4000-8000-0000000228b1';
+  const CAL = '00000000-0000-4000-8000-0000000228c1';
+  const GONE = '00000000-0000-4000-8000-0000000228d1';
+  const OPERATION = '00000000-0000-4000-8000-0000000228e1';
+  const people = [
+    { id: ANN, firstName: 'Ann', lastName: 'Ash' },
+    { id: BEA, firstName: 'Bea', lastName: 'Birch' },
+    { id: CAL, firstName: 'Cal', lastName: 'Cedar' },
+  ];
+  const assignment = (before: string[], after: string[], operationId?: string) => ({
+    action: 'tasks.task.assignees_change',
+    before: { assigneeIds: before },
+    after: { assigneeIds: after, ...(operationId ? { operationId } : {}) },
+  });
+
+  it('names the people a bulk change added and removed, and keeps its operation id', async () => {
+    const { list } = build([assignment([ANN, CAL], [CAL, BEA], OPERATION)], [], true, true, people);
+
+    const [entry] = (await list()).data;
+
+    expect(entry?.after).toMatchObject({ addedAssignees: ['Bea Birch'], removedAssignees: ['Ann Ash'], operationId: OPERATION });
+    // Nobody who stayed is named as a change.
+    expect(JSON.stringify(entry?.after)).not.toContain('Cal Cedar');
+  });
+
+  it('names them for a single change too, which carries no operation id', async () => {
+    const { list } = build([assignment([], [ANN, BEA])], [], true, true, people);
+
+    const [entry] = (await list()).data;
+
+    expect(entry?.after).toMatchObject({ addedAssignees: ['Ann Ash', 'Bea Birch'], removedAssignees: [] });
+    expect(entry?.after).not.toHaveProperty('operationId');
+  });
+
+  it('names somebody who can no longer be found by the label every reader sees, never by the id', async () => {
+    const { list } = build([assignment([GONE], [ANN])], [], true, true, people);
+
+    const [entry] = (await list()).data;
+
+    expect(entry?.after).toMatchObject({ addedAssignees: ['Ann Ash'], removedAssignees: ['Unnamed person'] });
+  });
+
+  it('adds no people to an entry of another kind', async () => {
+    const { list } = build([{ before: { status: 'open' }, after: { status: 'done' } }], [], true, true, people);
+
+    const [entry] = (await list()).data;
+
+    expect(entry?.after).toEqual({ status: 'done' });
   });
 });
