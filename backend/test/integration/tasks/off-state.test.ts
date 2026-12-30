@@ -336,11 +336,12 @@ describe('tasks off-state (Constitution XVII)', () => {
 
     /**
      * `specs/226-department-tasks/` T021 — the Organization's *Tasks* tab: while Tasks is off the
-     * admin resolves the module as absent, so its zone renderer draws no tab and fetches no chunk,
-     * and the two reads the tab makes are refused; once back, the tab lists and counts what it did
-     * and the Task's link to the Organization is as it was.
+     * module is reported absent, which is what the admin's zone renderer draws no tab on, and the
+     * two reads the tab makes are refused; once back, the tab lists and counts what it did and the
+     * Task's link to the Organization is as it was. That no tab is drawn for an absent module is
+     * the admin's `test/modules/tasks/TasksPanel.test.tsx` (FR-015).
      */
-    it.each(AXES)("226 — the Organization's Tasks tab is not offered while %s, and its links are unchanged after", async (axis) => {
+    it.each(AXES)("226 — while %s, tasks is reported absent and the Organization tab's list and count are refused; its links are unchanged after", async (axis) => {
       const listUrl = `${API}?linkedKind=organization&linkedId=${TEST_ORGANIZATION_ID}`;
       const countUrl = `${API}/count?linkedKind=organization&linkedId=${TEST_ORGANIZATION_ID}&statusCategory=open`;
       const read = async (): Promise<{ listed: string[]; count: number; links: unknown[] }> => {

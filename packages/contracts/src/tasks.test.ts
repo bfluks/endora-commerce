@@ -256,7 +256,7 @@ describe('§1 POST /tasks — CreateTaskBody', () => {
     rejects(tasks.CreateTaskBodySchema, { title: 'x', dueOn: 'tomorrow' });
   });
 
-  it('takes links to Opportunities, Orders and Quote Requests only, at most 20', () => {
+  it('refuses a link of an unknown kind or without a uuid, and more than 20 links', () => {
     rejects(tasks.CreateTaskBodySchema, { title: 'x', links: [{ kind: 'project', id: UUID_A }] });
     rejects(tasks.CreateTaskBodySchema, { title: 'x', links: [{ kind: 'order', id: 'ORD-1' }] });
     rejects(tasks.CreateTaskBodySchema, {
@@ -322,7 +322,7 @@ describe('§2 collaboration', () => {
     rejects(tasks.CreateTaskAttachmentBodySchema, { assetId: 'logo.png' });
   });
 
-  it('a link names one of the three kinds and a uuid', () => {
+  it('a link names a known kind and a uuid', () => {
     accepts(tasks.CreateTaskLinkBodySchema, { kind: 'quote_request', id: UUID_A });
     rejects(tasks.CreateTaskLinkBodySchema, { kind: 'task', id: UUID_A });
   });
