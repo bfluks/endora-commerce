@@ -87,7 +87,9 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   // `project_organizations` (the Organization filter and the record's ids) only for that `p`.
   'services/comment-service.ts': 12,
   'services/history-service.ts': 1,
-  'services/link-service.ts': 4,
+  // 5 since `specs/223-project-value-and-parties/` research R-3: under the lock of the Project it loaded, the
+  // scheduled order join asks whether the order's quote is still linked there.
+  'services/link-service.ts': 5,
   'services/loss-reason-service.ts': 1,
   'services/move-service.ts': 4,
   // 8, `specs/223-project-value-and-parties/` research R-3: the subscriber's insert and its check on

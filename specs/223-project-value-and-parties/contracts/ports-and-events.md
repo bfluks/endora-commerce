@@ -65,7 +65,7 @@ the full error, the project or order id and the attempt.
 | `no_source`, `no_project` | settled |
 | `already_linked`, `organization_mismatch` | settled, one `info` line |
 | `by_hand` | settled by `link_add` or `link_remove` of that order by any other caller; the worker leaves it |
-| order not readable yet, project frozen by a merge, any error | tried again after 1, 5, 15 minutes, then hourly |
+| order not readable yet, project frozen by a merge, the quote unlinked or moved between the look-up and the link, any error | tried again after 1, 5, 15 minutes, then hourly |
 | still failing after 7 days | settled as `given_up`, one `error` line; linked by hand |
 
 The subscriber's insert, like the raises of `value_revision` by subscribers, is bookkeeping outside the Command Bus, marked `command-coverage-ignore` with that reason.

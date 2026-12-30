@@ -90,13 +90,18 @@ describe('projects — an order placed from a linked quote joins the project (22
   /** A service over the real tables, with its collaborators wrapped by the case. */
   function serviceWith(overrides: { orders?: Pick<OrderReadPort, 'findByIds'>; links?: Pick<LinkService, 'holderOf' | 'link'> }) {
     const errors: Array<Record<string, unknown>> = [];
+    const warnings: Array<Record<string, unknown>> = [];
     const service = new OrderProjectLinkService({
       emFactory: () => h.em(),
       orders: overrides.orders ?? h.container.resolve<OrderReadPort>('orderReadPort'),
       links: overrides.links ?? realLinks(),
-      log: { info: () => undefined, error: (context: object) => void errors.push(context as Record<string, unknown>) },
+      log: {
+        info: () => undefined,
+        warn: (context: object) => void warnings.push(context as Record<string, unknown>),
+        error: (context: object) => void errors.push(context as Record<string, unknown>),
+      },
     });
-    return { service, errors };
+    return { service, errors, warnings };
   }
 
   const pass = (service: OrderProjectLinkService, now: Date) => enterSystemScope('test: projects order join', () => service.pass(now));
@@ -360,15 +365,57 @@ describe('projects — an order placed from a linked quote joins the project (22
       });
     });
 
-    it('a row that still fails after 7 days is given up and logged once', async () => {
+    it.each(['unlinked', 'moved to another project'] as const)(
+      'an order does not join a project its quote was %s from after the pass had asked where it is',
+      async (what) => {
+        const { project, quoteId } = await projectWithLinkedQuote(`Quote ${what} during a pass`);
+        const next = await createProject(h, { title: `Quote ${what}, next`, organizationIds: [TEST_ORGANIZATION_ID], visibility: 'everyone' });
+        created.push(next.id);
+        const orderId = await notedOrder(quoteId);
+        const links = realLinks();
+        const { service, errors, warnings } = serviceWith({
+          links: {
+            holderOf: async (kind, recordId) => {
+              const holder = await links.holderOf(kind, recordId);
+              const [quoteLink] = await sql<{ id: string }>(
+                `select "id" from "project_links" where "record_kind" = 'quote_request' and "record_id" = ?`,
+                [quoteId],
+              );
+              expect((await callProjects(h, 'DELETE', `/${project.id}/links/${quoteLink!.id}`)).statusCode).toBe(204);
+              if (what !== 'unlinked') {
+                const moved = await callProjects(h, 'POST', `/${next.id}/links`, { payload: { kind: 'quote_request', recordId: quoteId } });
+                expect(moved.statusCode, moved.body).toBe(201);
+              }
+              return holder;
+            },
+            link: (...args) => links.link(...args),
+          },
+        });
+        await pass(service, soon());
+        expect(await holderOfOrder(orderId)).toEqual([]);
+        expect(await joinRow(orderId)).toMatchObject({ settled_at: null, attempts: 1 });
+        expect(warnings).toContainEqual(expect.objectContaining({ orderId, attempts: 1, reason: 'quote-moved', projectId: project.id }));
+        expect(errors).toEqual([]);
+
+        // The next attempt asks again: the quote's project now, or none.
+        await tick(new Date(Date.now() + 2 * MINUTE));
+        expect(await holderOfOrder(orderId)).toEqual(what === 'unlinked' ? [] : [next.id]);
+        expect((await joinRow(orderId))?.outcome).toBe(what === 'unlinked' ? 'no_project' : 'linked');
+      },
+    );
+
+    it('a row that still fails after 7 days is given up and logged once; the attempts before it are warnings', async () => {
       const orderId = randomUUID();
       // Noted, but its order is never readable.
       await sql(`insert into "project_order_joins" ("order_id") values (?)`, [orderId]);
-      const { service, errors } = serviceWith({});
+      const { service, errors, warnings } = serviceWith({});
+      await pass(service, soon());
+      expect(warnings).toContainEqual(expect.objectContaining({ orderId, attempts: 1, reason: 'order-not-readable' }));
+      expect(errors.filter((line) => line.orderId === orderId)).toEqual([]);
       const later = new Date(Date.now() + 7 * 24 * 60 * MINUTE + MINUTE);
       await pass(service, later);
       await pass(service, new Date(later.getTime() + 24 * 60 * MINUTE));
-      expect(await joinRow(orderId)).toMatchObject({ outcome: 'given_up', attempts: 1 });
+      expect(await joinRow(orderId)).toMatchObject({ outcome: 'given_up', attempts: 2 });
       expect(errors.filter((line) => line.outcome === 'given_up')).toEqual([
         expect.objectContaining({ orderId, outcome: 'given_up' }),
       ]);

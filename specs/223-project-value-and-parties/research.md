@@ -322,10 +322,13 @@ system scope.
   subscriber makes one short insert and catches and logs a failure. **It does not speak to Redis**, so a
   Redis that does not answer cannot hold later subscribers.
 - **Recovery is built in**: the row is in PostgreSQL. A restart, a Redis outage or a frozen project loses
-  nothing. A failed attempt is tried again after 1, 5, 15 minutes and then hourly, for 7 days; then the row is
-  settled as `given_up` and logged as an error. **What can still be lost** is the moment between the order's
+  nothing. A failed attempt is logged as a warning and tried again after 1, 5, 15 minutes and then hourly, for
+  7 days; then the row is settled as `given_up` and logged as an error. **What can still be lost** is the moment between the order's
   commit and the insert: a process that dies there, or a failed insert. The failed insert is logged with the
   order's id; such an order is linked by hand.
+- **The quote is asked for again under the Project's lock**: `holderOf` runs before the link's Command, so a quote
+  unlinked or moved in between would leave the order in the wrong Project. The link is then rolled back, and the
+  next attempt asks again where the quote is.
 - **Final answers, settled and logged at `info`**: linked; no project; the Organization is not on the project;
   the record is already linked. They come from the existing checks of `P/services/link-service.ts`.
 - **Never again**: a settled row stays, so a repeated event does nothing. **Linking or unlinking an order by any other

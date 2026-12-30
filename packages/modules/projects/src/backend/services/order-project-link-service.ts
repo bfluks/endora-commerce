@@ -46,6 +46,14 @@ export class OrderJoinSettledElsewhereError extends Error {
   }
 }
 
+/** Under its Project's lock the scheduled join no longer found the order's quote there: its link is rolled back. */
+export class OrderJoinQuoteMovedError extends Error {
+  constructor(readonly quoteRequestId: string) {
+    super('projects: the quote an order was placed from is no longer linked to the project; this link is rolled back');
+    this.name = 'OrderJoinQuoteMovedError';
+  }
+}
+
 /**
  * Settle an order's waiting row, if it has one that is unsettled — inside the
  * caller's transaction. Answers whether this call settled it.
@@ -139,7 +147,7 @@ export interface OrderProjectLinkServiceDeps {
   /** `orders`' read port — binding, lazy. */
   orders: Pick<OrderReadPort, 'findByIds'>;
   links: Pick<LinkService, 'holderOf' | 'link'>;
-  log: Pick<PlatformLogger, 'info' | 'error'>;
+  log: Pick<PlatformLogger, 'info' | 'warn' | 'error'>;
 }
 
 export class OrderProjectLinkService {
@@ -218,10 +226,14 @@ export class OrderProjectLinkService {
     try {
       projectId = await this.deps.links.holderOf('quote_request', quoteRequestId);
       if (projectId === null) return this.#settle(orderId, 'no_project', { quoteRequestId }, summary);
-      await this.deps.links.link(projectId, { kind: 'order', recordId: orderId }, {}, { from: 'quote_request' });
+      await this.deps.links.link(projectId, { kind: 'order', recordId: orderId }, {}, { from: 'quote_request', quoteRequestId });
     } catch (error) {
       rethrowIfModuleDisabled(error);
       if (error instanceof OrderJoinSettledElsewhereError) return;
+      // The quote was unlinked or moved after `holderOf`: the next attempt asks again where it is.
+      if (error instanceof OrderJoinQuoteMovedError) {
+        return this.#putOff(row, now, { reason: 'quote-moved', projectId, quoteRequestId }, summary);
+      }
       if (error instanceof HttpError && error.code === ERROR_CODES.PROJECT_LINK_ORGANIZATION_MISMATCH) {
         // An Organization merge moves the order and the Project's Organizations
         // in separate steps: between them, or when the merge completed after
@@ -304,7 +316,8 @@ export class OrderProjectLinkService {
     )) as unknown[];
     if (retried.length === 0) return;
     summary.retried += 1;
-    this.deps.log.error(
+    // A warning, with everything the attempt knows: only giving up is an error, logged once.
+    this.deps.log.warn(
       { orderId: row.order_id, attempts, ...context },
       'projects: an order could not join the project of its quote yet; tried again later',
     );

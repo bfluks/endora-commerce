@@ -22,6 +22,7 @@ import { isUuid, type ProjectAccess } from './project-access.js';
 import { personName } from './project-read-service.js';
 import { lockProject } from './project-service.js';
 import {
+  OrderJoinQuoteMovedError,
   OrderJoinSettledElsewhereError,
   settleOrderJoin,
   settleOrderJoinByHand,
@@ -164,14 +165,16 @@ export class LinkService {
    * `join` is the scheduled order join's alone (`specs/223-project-value-and-parties/`
    * research R-3): the link is audited with `joinedFrom`, and it stands only if
    * it settles the order's waiting row — a row somebody else settled first rolls
-   * it back with `OrderJoinSettledElsewhereError`. Any other link of an order
+   * it back with `OrderJoinSettledElsewhereError`. The quote it came from must
+   * still be linked here under the lock, or `OrderJoinQuoteMovedError` does. Any
+   * other link of an order
    * settles that row as `by_hand`, in the same transaction.
    */
   async link(
     projectId: string,
     body: CreateProjectLinkBody,
     caller: CallerOptions = {},
-    join?: { readonly from: OrderJoinSource },
+    join?: { readonly from: OrderJoinSource; readonly quoteRequestId: string },
   ): Promise<string> {
     const project = await this.deps.access.loadVisible(projectId);
     const record = await this.#readable(body.kind, body.recordId);
@@ -192,6 +195,10 @@ export class LinkService {
           // Again under the lock: the Organization may have been removed since.
           if (!(await this.#projectHasOrganization(em as EntityManager, project.id, record.organizationId))) {
             throw organizationMismatch();
+          }
+          // The join chose this Project by its quote, before the lock: the quote may have left since.
+          if (join && !(await this.#projectHoldsQuote(em as EntityManager, project.id, join.quoteRequestId))) {
+            throw new OrderJoinQuoteMovedError(join.quoteRequestId);
           }
           const link = em.create(ProjectLinkEntity, {
             projectId: project.id,
@@ -342,6 +349,16 @@ export class LinkService {
     const rows = (await em.execute(
       `select 1 as "one" from "project_organizations" po where po."project_id" = ? and po."organization_id" = ?`,
       [projectId, organizationId],
+    )) as unknown[];
+    return rows.length > 0;
+  }
+
+  /** Whether this Project still holds the quote — asked of the Project under its lock, by the scheduled join. */
+  async #projectHoldsQuote(em: EntityManager, projectId: string, quoteRequestId: string): Promise<boolean> {
+    const rows = (await em.execute(
+      `select 1 as "one" from "project_links" l
+        where l."project_id" = ? and l."record_kind" = 'quote_request' and l."record_id" = ?`,
+      [projectId, quoteRequestId],
     )) as unknown[];
     return rows.length > 0;
   }
