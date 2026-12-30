@@ -76,14 +76,17 @@ function renderList(
 ) {
   server.listLayouts = structuredClone(stored);
   const session = { ...adminSession({ permissions: ['*'] }), preferences: loaded ? structuredClone(server) : null };
-  return renderWithI18n(
+  const tree = (offered: LayoutColumn<Row>[]): ReactElement => (
     <StrictMode>
       <AuthProvider initial={session}>
-        <Harness columns={columns} />
+        <Harness columns={offered} />
       </AuthProvider>
-    </StrictMode>,
-    core,
+    </StrictMode>
   );
+  const view = renderWithI18n(tree(columns), core);
+  /** The screen offers other columns now (a custom field that loads late, a permission). */
+  const offer = (offered: LayoutColumn<Row>[]): void => view.rerender(tree(offered));
+  return { ...view, offer };
 }
 
 const drawn = (): string => screen.getByTestId('drawn').textContent ?? '';
@@ -348,10 +351,91 @@ describe('ListLayoutButton', () => {
     expect(server.listLayouts).toEqual({ organizations: ['city', 'status'] });
   });
 
+  it.each([
+    ['a refetch with equal content', async (): Promise<void> => {
+      const get = vi.spyOn(apiClient, 'get').mockImplementation(async () => ({ data: structuredClone(server) }));
+      comeToForeground();
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+      await act(async () => {});
+    }],
+    ['a new columns array with the same ids and other labels', async (offer: (c: LayoutColumn<Row>[]) => void): Promise<void> => {
+      act(() => offer(COLUMNS.map((c) => (c.id === 'city' ? { ...c, label: 'Town', header: 'Town' } : { ...c }))));
+    }],
+  ] as const)('%s during a grab keeps the grab', async (_case, happen) => {
+    const user = userEvent.setup();
+    const { offer } = renderList({ organizations: ['status', 'vat'] });
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    const announced = status();
+    await happen(offer);
+    expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'true');
+    expect(handleOf('Status')).toHaveFocus();
+    expect(drawn()).toBe('name,vat,status');
+    expect(status()).toBe(announced);
+    expect(patchSpy).not.toHaveBeenCalled();
+    await user.keyboard(' ');
+    await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'vat', 'status'] }));
+    expect(layoutPatches()).toEqual([{ organizations: ['name', 'vat', 'status'] }]);
+  });
+
+  it('a stored column offered during a grab ends it, cancelled, and keeps that column in the stored layout', async () => {
+    const user = userEvent.setup();
+    const { offer } = renderList({ organizations: ['status', 'cf.region', 'vat'] });
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    expect(drawn()).toBe('name,vat,status');
+    // The custom field loads late: its column is offered now.
+    act(() => offer([...COLUMNS, column('cf.region', 'Region', { builtIn: false })]));
+    expect(drawn()).toBe('name,status,cf.region,vat');
+    expect(shownInDialog()).toEqual(['Name', 'Status', 'Region', 'VAT']);
+    expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
+    expect(handleOf('Status')).toHaveFocus();
+    expect(status()).toBe(say('listLayout.reorder.cancelled', { label: 'Status', index: 2, total: 4 }));
+    // Space now picks Status up again rather than dropping the void preview; Escape puts it back.
+    await user.keyboard(' ');
+    await user.keyboard('{Escape}');
+    expect(drawn()).toBe('name,status,cf.region,vat');
+    expect(patchSpy).not.toHaveBeenCalled();
+    expect(server.listLayouts).toEqual({ organizations: ['status', 'cf.region', 'vat'] });
+  });
+
+  it.each([
+    ['a refetch hides it', 'Status'],
+    ['the screen no longer offers it', null],
+  ] as const)('the held column leaving the shown group ends the grab, said, with focus kept in the dialog: %s', async (_case, focusOn) => {
+    const user = userEvent.setup();
+    const { offer } = renderList({ organizations: ['status', 'vat'] });
+    vi.spyOn(apiClient, 'get').mockImplementation(async () => ({ data: structuredClone(server) }));
+    await openDialog(user);
+    await grabAndMove(user, 'Status', '{ArrowDown}');
+    expect(drawn()).toBe('name,vat,status');
+    if (focusOn !== null) {
+      server.listLayouts = { organizations: ['vat', 'city'] };
+      comeToForeground();
+      await waitFor(() => expect(drawn()).toBe('name,vat,city'));
+    } else {
+      act(() => offer(COLUMNS.filter((c) => c.id !== 'status')));
+      expect(drawn()).toBe('name,vat');
+    }
+    expect(status()).toBe(say('listLayout.announce.hidden', { label: 'Status' }));
+    if (focusOn !== null) {
+      expect(checkboxOf('Status')).not.toBeChecked();
+      expect(checkboxOf('Status')).toHaveFocus();
+    } else {
+      expect(within(dialog()).queryByRole('checkbox', { name: 'Status' })).toBeNull();
+      // The shown group's one tab stop.
+      expect(handleOf('Name')).toHaveFocus();
+      expect(handleOf('Name')).toHaveAttribute('tabindex', '0');
+    }
+    // The grab is over: the arrow keys do not move anything.
+    await user.keyboard('{ArrowDown}');
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
   /** Status was grabbed and moved below VAT (`name,vat,status`) when each of these happens. */
-  const duringGrab: [string, (user: ReturnType<typeof userEvent.setup>) => Promise<HTMLElement | null>, string][] = [
-    ['showing a column', async (user) => { await user.click(checkboxOf('City')); return checkboxOf('City'); }, 'name,vat,status,city'],
-    ['hiding a column', async (user) => { await user.click(checkboxOf('VAT')); return checkboxOf('VAT'); }, 'name,status'],
+  const duringGrab: [string, (user: ReturnType<typeof userEvent.setup>) => Promise<HTMLElement | null>, string, string?][] = [
+    ['showing a column', async (user) => { await user.click(checkboxOf('City')); return checkboxOf('City'); }, 'name,vat,status,city', say('listLayout.announce.shown', { label: 'City' })],
+    ['hiding a column', async (user) => { await user.click(checkboxOf('VAT')); return checkboxOf('VAT'); }, 'name,status', say('listLayout.announce.hidden', { label: 'VAT' })],
     ['the arrow pair of another column', async (user) => { await user.click(arrowOf('VAT', 'up', 'touch')); return arrowOf('VAT', 'up', 'touch'); }, 'vat,name,status'],
     ['the arrow pair of the held column', async (user) => { await user.click(arrowOf('Status', 'up', 'pointer')); return arrowOf('Status', 'up', 'pointer'); }, 'name,status,vat'],
     [
@@ -367,7 +451,7 @@ describe('ListLayoutButton', () => {
     ['grabbing another column', async (user) => { handleOf('Name').focus(); await user.keyboard(' '); await user.keyboard(' '); return handleOf('Name'); }, 'name,vat,status'],
   ];
 
-  it.each(duringGrab)('%s during a grab keeps its move first, and a later Escape undoes only its own grab', async (_case, action, after) => {
+  it.each(duringGrab)('%s during a grab keeps its move first, and a later Escape undoes only its own grab', async (_case, action, after, announced) => {
     const user = userEvent.setup();
     renderList();
     await openDialog(user);
@@ -377,6 +461,8 @@ describe('ListLayoutButton', () => {
     if (acted) expect(acted).toHaveFocus();
     expect(handleOf('Status')).toHaveAttribute('aria-pressed', 'false');
     await waitFor(() => expect(server.listLayouts).toEqual({ organizations: after.split(',') }));
+    // Its own sentence is the last word, once the stored layout has moved under the grab too.
+    if (announced !== undefined) expect(status()).toBe(announced);
     const writes = patchSpy.mock.calls.length;
     // A later grab of the last shown column, moved and cancelled.
     const label = shownInDialog().at(-1)!;
