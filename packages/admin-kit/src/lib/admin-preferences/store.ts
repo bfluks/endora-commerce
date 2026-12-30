@@ -34,8 +34,10 @@ import {
  *   one was not known, so replaying it would erase the stored layout's columns
  *   and order. For a list whose loaded document already holds a layout, the
  *   stored one wins and the session's change is dropped; for a list with none,
- *   the change is written. A restore (`null`) is always written. The other maps
- *   replay as before.
+ *   the change is written. A restore (`null`) is always written, and so is any
+ *   later layout of a list restored in the session: after the restore it was
+ *   no longer built over a stored layout the browser did not know. The other
+ *   maps replay as before.
  * - **Maps** (`listPageSizes`, `listViewModes` of `specs/165-task-management/`
  *   R-14 and `listLayouts` of `specs/227-list-layouts/` R1, per list, and `pageBuilderSettingsPanel` of issue #482, per width
  *   class) send only the entries changed since the last successful write, so two
@@ -83,6 +85,8 @@ interface Deltas {
   unfolded: Set<string>;
   rail?: boolean;
   lists: Record<ListMapKey, Map<string, unknown>>;
+  /** Lists whose layout was restored (`null`) at some point while unavailable. */
+  restoredLayouts: Set<string>;
 }
 
 const KEYS: readonly AdminPreferenceKey[] = [
@@ -107,6 +111,7 @@ function emptyDeltas(): Deltas {
       listLayouts: new Map(),
       pageBuilderSettingsPanel: new Map(),
     },
+    restoredLayouts: new Set(),
   };
 }
 
@@ -263,6 +268,7 @@ export class AdminPreferencesStore {
     this.emit();
     if (this.availability === 'unavailable') {
       this.deltas.lists[key].set(list, value);
+      if (key === 'listLayouts' && value === null) this.deltas.restoredLayouts.add(list);
       this.touched.add(key);
       void this.tryLoad();
       return;
@@ -471,8 +477,9 @@ export class AdminPreferencesStore {
         if (!touched.has(mapKey)) continue;
         const entries = loaded[mapKey] as Record<string, unknown>;
         for (const [list, value] of d.lists[mapKey]) {
-          // The stored layout wins over one built blind (see the header).
-          if (mapKey === 'listLayouts' && value !== null && Array.isArray(entries[list])) continue;
+          // The stored layout wins over one built blind (see the header); not over a restore and what followed it.
+          const blind = mapKey === 'listLayouts' && value !== null && !d.restoredLayouts.has(list);
+          if (blind && Array.isArray(entries[list])) continue;
           if (value === null) delete entries[list];
           else entries[list] = value;
           this.dirtyLists[mapKey].add(list);
