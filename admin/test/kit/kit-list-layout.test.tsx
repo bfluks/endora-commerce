@@ -157,6 +157,16 @@ describe('ListLayoutButton', () => {
     expect(patchSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('a change made while a column is unavailable keeps its place in the stored layout', async () => {
+    const user = userEvent.setup();
+    renderList({ organizations: ['name', 'cf.region', 'status'] });
+    await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
+    await user.click(checkboxOf('City'));
+    await waitFor(() =>
+      expect(server.listLayouts).toEqual({ organizations: ['name', 'cf.region', 'status', 'city'] }),
+    );
+  });
+
   it('axe finds nothing in the open dialog, with a column in each group', async () => {
     const user = userEvent.setup();
     renderList();
