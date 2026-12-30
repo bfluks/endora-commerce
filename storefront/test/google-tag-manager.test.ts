@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { createElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import {
@@ -69,7 +69,7 @@ const trackedConfig: GtmStorefrontConfig = {
 };
 
 function render(config: GtmStorefrontConfig): string {
-  return renderToString(createElement(GoogleTagManager, { config }));
+  return renderToString(createElement(GoogleTagManager, { config, locale: 'en-US' }));
 }
 
 let dataLayer: unknown[];
@@ -293,6 +293,13 @@ describe('the commerce dataLayer vocabulary (US2)', () => {
     ]);
   });
 
+  it('reports the page of an e-mailed link without its token', () => {
+    const page = (globalThis as unknown as { window: { location: { href: string } } }).window.location;
+    page.href = 'https://shop.test/pl/invitations/tok_abc/accept';
+    sendGtmPageView('/pl/invitations/[token]');
+    expect(dataLayer).toEqual([expect.objectContaining({ page_location: 'https://shop.test/pl/invitations/[token]' })]);
+  });
+
   it('pushes page_view once, with the documented params', () => {
     sendGtmPageView('/p/widget-9');
     expect(dataLayer).toEqual([
@@ -475,7 +482,7 @@ describe('coexistence with the other platforms (FR-032)', () => {
 
 describe('server-side relay dispatch (US3)', () => {
   const relayConfig: GtmStorefrontConfig = { ...trackedConfig, serverSide: true };
-  let fetchSpy: ReturnType<typeof vi.fn>;
+  let fetchSpy: Mock<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>;
 
   beforeEach(() => {
     fetchSpy = vi.fn(

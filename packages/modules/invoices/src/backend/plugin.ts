@@ -1,3 +1,4 @@
+import type { ChannelUrlFacts } from '@endora-commerce/contracts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type {
@@ -7,19 +8,35 @@ import type {
   InvoiceAttachmentFetchPort,
   OrderReadPort,
   OrderRecord,
+  OrganizationPermissionPort,
   TransactionalEmailSender,
 } from '@endora-commerce/contracts';
-import { InvoiceService, type InvoiceAuditRecorder } from './services/invoice-service.js';
+import {
+  InvoiceService,
+  type CapturedPaymentsLookup,
+  type InvoiceCommandRunner,
+  type InvoiceServiceLog,
+  type ReturnRefundsLookup,
+} from './services/invoice-service.js';
 import type { LedgerNumberingLookup } from './services/vendor-number-hold.js';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { LoadAssetImage } from './pdf-components/embed-logo-images.js';
 import { InvoiceNumberGenerator, createSettingsPatternResolver } from './services/invoice-number-generator.js';
+import { DebitNoteService } from './services/debit-note-service.js';
+import { createDocumentTimeZoneResolver } from './services/document-day.js';
+import { renderDebitNotePdf } from './pdf-components/debit-note-pdf.js';
+import { createInvoiceLanguagesResolver } from './services/invoice-languages.js';
+import { OrderTransferDetailsService } from './services/order-transfer-details.js';
+import { markInvoiceEmailed, ProformaOnOrder } from './services/proforma-on-order.js';
 import { SellerSettingsResolver, type SettingsReader } from './services/seller-settings.js';
-import { InvoiceEmailDispatcher } from './services/invoice-email-dispatch.js';
+import { InvoiceEmailDispatcher, type PayerNotice } from './services/invoice-email-dispatch.js';
 import { createAutoIssueReactor } from './services/auto-issue-reactor.js';
+import { DeferredInvoices } from './services/deferred-invoices.js';
+import { createOrderReturnsLock } from './services/order-returns-lock.js';
 import { registerInvoicesAdminRoutes } from './routes.admin.js';
 import { registerInvoicesCustomerRoutes } from './routes.customer.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
+import type { InvoicesTranslate } from './invoices-prose.js';
 
 /**
  * The attach function this module hands its composition root.
@@ -52,6 +69,18 @@ export interface InvoicesModuleOptions {
    * switched off.
    */
   orderReadPort: OrderReadPort;
+  /**
+   * `organizations`' permission port — whether a buyer holds
+   * `orders.view_organization`, which widens the ERP-imported sale documents
+   * they read from their own orders' to the Organization's.
+   */
+  organizationPermissions: OrganizationPermissionPort;
+  /**
+   * This module's bundle, for the names of the lines an invoice itemises
+   * beside the products, written in the invoice's language when it is issued
+   * (issue #95). Absent, they are written in English.
+   */
+  translate?: InvoicesTranslate;
   assetReadPort: AssetReadPort;
   assetsLibrary: AssetsLibraryPort;
   saleDocumentAttachments: InvoiceAttachmentFetchPort;
@@ -79,12 +108,23 @@ export interface InvoicesModuleOptions {
   getTransactionalEmailSender: () => TransactionalEmailSender | undefined;
   /** US5 — recipient email for an order (customer account email). */
   resolveRecipientEmail: (order: OrderRecord) => Promise<string | null>;
+  /** Issue #3387 — the payer's people the e-mail also goes to; `null` when there is no payer to tell. */
+  resolvePayerNotice?: (order: OrderRecord) => Promise<PayerNotice | null>;
   /** US5 — channel default language (BCP-47). */
-  resolveLanguage: (salesChannelId: string | null) => Promise<string>;
+  resolveLanguage: (order: OrderRecord) => Promise<string>;
+  /** Feature 167 (OR-14) — a channel's URL-language facts, for the e-mail's order-page link. */
+  channelUrlFactsFor?: (salesChannelId: string | null) => Promise<ChannelUrlFacts | null>;
+  /** Issue #3513 — queues the e-mail about an issued document; `false`, or absent, when there is no queue. */
+  enqueueIssuedEmail?: (invoiceId: string) => Promise<boolean>;
   /** Feature 059 — emits `invoice.issued.v1` / `invoice.corrected.v1`. */
   eventBus?: InvoicesEventBus;
-  /** FR-035 — audit-log recorder for issuance / correction. */
-  audit?: InvoiceAuditRecorder;
+  /**
+   * Runs issuance as the `invoice.issued` Command (issue #2474); the bus
+   * records its one audit entry (FR-035).
+   */
+  commandBus: InvoiceCommandRunner;
+  /** Reports a vendor's "paid" message that is not applied (issue #3306). */
+  log: InvoiceServiceLog;
   /** Feature 054 — the full audit sink (co-transactional). */
   auditLog?: AuditPort;
   /**
@@ -95,6 +135,10 @@ export interface InvoicesModuleOptions {
   loadAssetImage: LoadAssetImage;
   /** Mode B wait. Absent ledger degrades to today's ready path. */
   ledgerRouting?: LedgerNumberingLookup;
+  /** What was captured for an order — `null` when `payments` is absent (issue #417). */
+  capturedPayments?: CapturedPaymentsLookup;
+  /** What the order's settled returns refunded — empty when `returns` is absent (issue #428). */
+  returnRefunds?: ReturnRefundsLookup;
   /**
    * `document_templates`' render port — every invoice PDF is produced through
    * it since `specs/152-compare-pdf-template/` (the download, the regenerate,
@@ -107,9 +151,17 @@ export interface InvoicesModuleOptions {
 export interface InvoicesModuleHandle {
   /** FR-002 reactor; `backend.ts` owns its subscription. */
   autoIssueReactor: ReturnType<typeof createAutoIssueReactor>;
+  /** Issue #2903 — the automatic invoices that wait for a return; the sweep asks it whether any does. */
+  deferredInvoices: DeferredInvoices;
   invoiceService: InvoiceService;
   numberGenerator: InvoiceNumberGenerator;
   emailDispatcher: InvoiceEmailDispatcher;
+  /** Issue #2787 (PR 3) — the debit notes; published as `debitNotePort`. */
+  debitNoteService: DebitNoteService;
+  /** Issue #3302 — how a buyer pays by transfer; published as `orderTransferDetailsPort`. */
+  transferDetails: OrderTransferDetailsService;
+  /** Issue #3448 — issues the proforma of a placed order; `index.ts` registers its outbox handler. */
+  proformaOnOrder: ProformaOnOrder;
   /**
    * The logo loader this module resolved for itself (T118c).
    *
@@ -120,6 +172,8 @@ export interface InvoicesModuleHandle {
    * exact thing that went unnoticed.
    */
   loadAssetImage: LoadAssetImage;
+  /** The labels a document was issued with (issue #2556), for its document type. */
+  issuedLabels: InvoiceService['issuedLabels'];
 }
 
 export function invoicesModule(options: InvoicesModuleOptions): {
@@ -131,12 +185,14 @@ export function invoicesModule(options: InvoicesModuleOptions): {
   );
   const sellerSettings = new SellerSettingsResolver(options.settingsService);
   const emailOnReadyHolder: { dispatch?: (invoiceId: string) => Promise<void> } = {};
+  const documentTimeZone = createDocumentTimeZoneResolver(options.settingsService);
+  const documentLanguages = createInvoiceLanguagesResolver(options.settingsService, options.resolveLanguage);
   const invoiceService = new InvoiceService(
     options.emFactory,
     options.orderReadPort,
     numberGenerator,
     sellerSettings,
-    options.audit,
+    options.commandBus,
     options.eventBus?.emit
       ? {
           emit: (eventName: string, payload: Record<string, unknown>) =>
@@ -147,40 +203,85 @@ export function invoicesModule(options: InvoicesModuleOptions): {
       await emailOnReadyHolder.dispatch?.(invoiceId);
     },
     options.ledgerRouting,
+    options.capturedPayments,
+    options.returnRefunds,
+    { translate: options.translate },
+    createOrderReturnsLock(options.emFactory),
+    documentLanguages,
+    documentTimeZone,
+    options.log,
   );
   // T118c — built unconditionally. The three inputs used to be optional bridge
   // members, so a composition that supplied two of the three got no dispatcher
   // at all and every issued invoice answered `not_sent` / `no_sender` — a
   // plausible-looking outcome rather than a visible failure. The module
   // resolves all three itself now and there is nothing left to be absent.
-  const emailDispatcher = new InvoiceEmailDispatcher({
+  const emailDispatcher: InvoiceEmailDispatcher = new InvoiceEmailDispatcher({
+    recordSent: (invoiceId) => markInvoiceEmailed(options.emFactory, invoiceId),
     orderReadPort: options.orderReadPort,
     invoiceService,
     documents: options.documents,
+    renderDebitNote: async (note) =>
+      Buffer.from(await renderDebitNotePdf(note, { translate: options.translate, labels: await debitNoteService.issuedLabels(note.id) })),
     settingsService: options.settingsService,
     getSender: options.getTransactionalEmailSender,
     resolveRecipientEmail: options.resolveRecipientEmail,
+    ...(options.resolvePayerNotice ? { resolvePayerNotice: options.resolvePayerNotice } : {}),
     resolveLanguage: options.resolveLanguage,
+    ...(options.channelUrlFactsFor ? { channelUrlFactsFor: options.channelUrlFactsFor } : {}),
+    ...(options.enqueueIssuedEmail ? { enqueueIssued: options.enqueueIssuedEmail } : {}),
   });
   emailOnReadyHolder.dispatch = async (invoiceId) => {
-    await emailDispatcher.dispatch(invoiceId);
+    await emailDispatcher.issued(invoiceId);
   };
 
   // FR-002 — the auto-issue reactor. `backend.ts` registers it through
   // `ctx.subscribe`, so a switched-off module issues nothing.
+  const deferredInvoices = new DeferredInvoices({ emFactory: options.emFactory, commandBus: options.commandBus });
   const autoIssueReactor = createAutoIssueReactor({
     emFactory: options.emFactory,
     invoiceService,
+    deferred: deferredInvoices,
     settingsService: options.settingsService,
     emailDispatcher,
   });
 
+  // Issue #2787 (PR 3) — the debit notes damages withheld on returns are
+  // documented by: numbered by the same generator, in the languages of the
+  // order's invoice (issue #3389).
+  const debitNoteService = new DebitNoteService({
+    emFactory: options.emFactory,
+    orders: options.orderReadPort,
+    numbers: () => numberGenerator,
+    sellerSettings,
+    commandBus: options.commandBus,
+    lineProse: { translate: options.translate },
+    languages: documentLanguages,
+    timeZone: documentTimeZone,
+    email: (note, to) => emailDispatcher.debitNoteIssued(note, to),
+  });
+
+  const proformaOnOrder = new ProformaOnOrder({
+    emFactory: options.emFactory,
+    orders: options.orderReadPort,
+    invoices: invoiceService,
+    settings: options.settingsService,
+    seller: sellerSettings,
+    email: emailDispatcher,
+  });
+  const transferDetails = new OrderTransferDetailsService(options.emFactory, sellerSettings, proformaOnOrder);
+
   const handle: InvoicesModuleHandle = {
     autoIssueReactor,
+    deferredInvoices,
     invoiceService,
     numberGenerator,
     emailDispatcher,
+    debitNoteService,
+    transferDetails,
+    proformaOnOrder,
     loadAssetImage: options.loadAssetImage,
+    issuedLabels: (invoiceId) => invoiceService.issuedLabels(invoiceId),
   };
 
   const plugin: ModuleAttach = async (app: FastifyInstance) => {
@@ -189,9 +290,13 @@ export function invoicesModule(options: InvoicesModuleOptions): {
       orderReadPort: options.orderReadPort,
       requireAdmin: options.requireAdmin,
       invoiceService,
+      deferredInvoices,
+      proformaOnOrder,
       documents: options.documents,
       emailDispatcher,
       resolveAdminUserId: options.resolveAdminUserId,
+      debitNotes: debitNoteService,
+      debitNoteProse: { translate: options.translate },
     });
     await registerInvoicesCustomerRoutes(app, {
       emFactory: options.emFactory,
@@ -200,7 +305,11 @@ export function invoicesModule(options: InvoicesModuleOptions): {
       saleDocumentAttachments: options.saleDocumentAttachments,
       requireCustomer: options.requireCustomer,
       resolveCustomerContext: options.resolveCustomerContext,
+      organizationPermissions: options.organizationPermissions,
       invoiceService,
+      transferDetails,
+      debitNotes: debitNoteService,
+      debitNoteProse: { translate: options.translate },
       documents: options.documents,
     });
   };

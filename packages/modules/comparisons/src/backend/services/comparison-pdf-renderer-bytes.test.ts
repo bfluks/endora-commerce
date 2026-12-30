@@ -29,7 +29,7 @@ const VIEW: ComparisonOwnerView = {
     {
       id: 'p1',
       sku: 'SKU-1',
-      name: { en: 'Widget' },
+      name: 'Widget',
       slug: 'widget',
       type: 'simple',
       primaryAssetUrl: null,
@@ -40,7 +40,7 @@ const VIEW: ComparisonOwnerView = {
     {
       id: 'p2',
       sku: 'SKU-2',
-      name: { en: 'Other Widget' },
+      name: 'Other Widget',
       slug: 'other-widget',
       type: 'simple',
       primaryAssetUrl: null,
@@ -64,7 +64,7 @@ const VIEW: ComparisonOwnerView = {
 
 describe('ComparisonPdfRenderer.render — byte path smoke test', () => {
   it('produces a valid PDF Buffer beginning with %PDF-', async () => {
-    const renderer = new ComparisonPdfRenderer();
+    const renderer = new ComparisonPdfRenderer({ translate: async () => 'Test PDF' });
     const bytes = await renderer.render(VIEW, { fetcher: new StubAssetFetcher() });
     expect(Buffer.isBuffer(bytes)).toBe(true);
     expect(bytes.length).toBeGreaterThan(100);

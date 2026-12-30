@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { toAbsoluteAssetUrl } from '../lib/asset-url';
+import { useTranslator } from '../lib/i18n/translation-overrides';
 
 const SLIDE_EASING = 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)';
 
@@ -40,6 +41,11 @@ export interface GallerySwitcherItem {
   position: number;
   labels: GalleryLabel[];
   asset: { id: string; kind: string; url: string };
+  /**
+   * Feature 163 (FR-077) — the image's own alt text at the request's language; absent / `null` = `alt`.
+   * Feature 174 (FR-013, round 6) — `''` is an empty override: a decorative image, `alt=""`.
+   */
+  altText?: string | null | undefined;
 }
 
 function PlayGlyph({ className }: { className?: string }): ReactNode {
@@ -61,11 +67,16 @@ function Chevron({ dir }: { dir: 'left' | 'right' }): ReactNode {
 export function GallerySwitcher(rawProps: {
   gallery: GallerySwitcherItem[];
   alt: string;
+  /** The page's language, from the server parent. */
+  locale: string;
 }): ReactNode {
+  const t = useTranslator(rawProps.locale);
   // Host-relative asset URLs (e.g. `/assets/file/<id>`) must be rebased onto the
   // public API origin, otherwise the browser resolves them against the
   // storefront origin and every image/video 404s. Normalise once here so every
   // render site (main view, thumbnails, lightbox, `data-active-src`) is covered.
+  const altOf = (item: GallerySwitcherItem): string =>
+    item.altText === null || item.altText === undefined ? rawProps.alt : item.altText.trim() === '' ? '' : item.altText;
   const props = {
     ...rawProps,
     gallery: rawProps.gallery.map((g) => ({
@@ -77,7 +88,12 @@ export function GallerySwitcher(rawProps: {
     0,
     props.gallery.findIndex((g) => g.labels.includes('base_image')),
   );
-  const [index, setIndex] = useState(baseIndex);
+  // Issue #377 — the image itself is kept, not its place: a choice of variant shows other images, and
+  // the one the buyer is looking at stays open when it is among them.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openIndex = props.gallery.findIndex((g) => g.id === openId);
+  const safeIndex = openIndex === -1 ? baseIndex : openIndex;
+  const itemIds = props.gallery.map((g) => g.id).join(' ');
   const [zoomed, setZoomed] = useState(false);
   // Reduced-motion is read client-side so the slide easing can be dropped
   // without depending on a stylesheet rule (dev-server CSS can lag the JS).
@@ -113,10 +129,10 @@ export function GallerySwitcher(rawProps: {
         setZoomed(false);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        setIndex((i) => Math.max(0, Math.min(i, count - 1) - 1));
+        setOpenId(itemIds.split(' ')[Math.max(0, safeIndex - 1)]!);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        setIndex((i) => Math.min(count - 1, Math.min(i, count - 1) + 1));
+        setOpenId(itemIds.split(' ')[Math.min(count - 1, safeIndex + 1)]!);
       }
     };
     document.addEventListener('keydown', onKey);
@@ -126,19 +142,18 @@ export function GallerySwitcher(rawProps: {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [zoomed, count]);
+  }, [zoomed, count, safeIndex, itemIds]);
 
   if (count === 0) {
     return <div className="aspect-square rounded-md bg-surface-alt" aria-hidden="true" />;
   }
 
-  const safeIndex = Math.min(index, count - 1);
   const active = props.gallery[safeIndex]!;
   const activeIsVideo = active.asset.kind === 'video';
 
   const goTo = (next: number): void => {
     if (next < 0 || next >= count) return;
-    setIndex(next);
+    setOpenId(props.gallery[next]!.id);
   };
 
   const onTouchStart = (e: ReactTouchEvent): void => {
@@ -193,13 +208,13 @@ export function GallerySwitcher(rawProps: {
                     controls
                     playsInline
                     preload="metadata"
-                    aria-label={props.alt}
+                    aria-label={altOf(item)}
                   />
                 ) : (
                   <img
                     className="h-full w-full rounded-md object-contain"
                     src={item.asset.url}
-                    alt={props.alt}
+                    alt={altOf(item)}
                     loading={i === safeIndex ? 'eager' : 'lazy'}
                   />
                 )}
@@ -216,7 +231,7 @@ export function GallerySwitcher(rawProps: {
               type="button"
               onClick={() => goTo(safeIndex - 1)}
               disabled={safeIndex === 0}
-              aria-label="Poprzednie zdjęcie"
+              aria-label={t('commerce.gallery.previous')}
               className="absolute left-3 top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-line bg-surface/90 text-fg shadow-sm backdrop-blur transition-opacity hover:bg-surface disabled:pointer-events-none disabled:opacity-0 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100"
             >
               <Chevron dir="left" />
@@ -225,7 +240,7 @@ export function GallerySwitcher(rawProps: {
               type="button"
               onClick={() => goTo(safeIndex + 1)}
               disabled={safeIndex === count - 1}
-              aria-label="Następne zdjęcie"
+              aria-label={t('commerce.gallery.next')}
               className="absolute right-3 top-1/2 z-10 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full border border-line bg-surface/90 text-fg shadow-sm backdrop-blur transition-opacity hover:bg-surface disabled:pointer-events-none disabled:opacity-0 max-md:opacity-100 md:opacity-0 md:group-hover:opacity-100"
             >
               <Chevron dir="right" />
@@ -243,7 +258,7 @@ export function GallerySwitcher(rawProps: {
               <circle cx="11" cy="11" r="7" />
               <path d="M21 21l-4-4M11 8v6M8 11h6" strokeLinecap="round" />
             </svg>
-            Powiększ
+            {t('commerce.gallery.zoom')}
           </button>
         ) : null}
       </div>
@@ -287,7 +302,7 @@ export function GallerySwitcher(rawProps: {
                   <img
                     className="h-full w-full object-contain"
                     src={item.asset.url}
-                    alt={props.alt}
+                    alt={altOf(item)}
                     loading="lazy"
                   />
                 )}
@@ -329,7 +344,7 @@ export function GallerySwitcher(rawProps: {
                     // the whole image is visible and centred on screen.
                     <img
                       src={item.asset.url}
-                      alt={props.alt}
+                      alt={altOf(item)}
                       onClick={(e) => e.stopPropagation()}
                       className="max-h-[88vh] max-w-[92vw] rounded-md object-contain"
                     />
@@ -347,8 +362,8 @@ export function GallerySwitcher(rawProps: {
                   goTo(safeIndex - 1);
                 }}
                 disabled={safeIndex === 0}
-                aria-label="Poprzednie zdjęcie"
-                className="absolute left-4 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-30"
+                aria-label={t('commerce.gallery.previous')}
+                className="absolute left-4 top-1/2 grid h-touch w-touch -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-30"
               >
                 <Chevron dir="left" />
               </button>
@@ -359,8 +374,8 @@ export function GallerySwitcher(rawProps: {
                   goTo(safeIndex + 1);
                 }}
                 disabled={safeIndex === count - 1}
-                aria-label="Następne zdjęcie"
-                className="absolute right-4 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-30"
+                aria-label={t('commerce.gallery.next')}
+                className="absolute right-4 top-1/2 grid h-touch w-touch -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 disabled:opacity-30"
               >
                 <Chevron dir="right" />
               </button>
@@ -369,7 +384,7 @@ export function GallerySwitcher(rawProps: {
           <button
             type="button"
             onClick={() => setZoomed(false)}
-            aria-label="Zamknij"
+            aria-label={t('commerce.common.close')}
             className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white/10 text-2xl leading-none text-white hover:bg-white/20"
           >
             ×

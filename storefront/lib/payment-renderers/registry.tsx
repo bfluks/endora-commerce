@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 import type { PaymentMethodSummary } from '../api/methods';
 import { PaymentMethodIcon } from './icons';
+import { formatMoney } from '../i18n/money';
+import { useTranslator } from '../i18n/translation-overrides';
+import { methodName } from '../checkout/method-name';
 
 /**
  * Storefront payment-method renderer registry (feature 034, FR-016/FR-017).
@@ -24,29 +27,38 @@ export interface PaymentMethodRenderProps {
   method: PaymentMethodSummary;
   defaultChecked: boolean;
   currency?: string | undefined;
+  /** The page's locale, for a renderer's copy and the amounts it shows (`formatMoney`). */
   locale?: string | undefined;
+  /** The buyer sees net prices. A surcharge is gross, so a renderer that shows it should then say so (issue #904). */
+  pricesNet?: boolean;
 }
 
 export type PaymentMethodRenderer = (props: PaymentMethodRenderProps) => ReactNode;
-
-function pickName(name: Record<string, string>): string {
-  return name.default ?? name['en-US'] ?? name.en ?? Object.values(name)[0] ?? '';
-}
 
 export const DefaultPaymentMethodRenderer: PaymentMethodRenderer = ({
   method,
   defaultChecked,
   currency,
-}) => (
-  <label style={{ display: 'flex', alignItems: 'center' }}>
-    <input type="radio" name="paymentMethodId" value={method.id} defaultChecked={defaultChecked} />{' '}
-    <PaymentMethodIcon method={method} />
-    {pickName(method.name)}
-    {method.additionalPrice > 0 ? (
-      <span className="muted">{` +${method.additionalPrice.toFixed(2)}${currency ? ` ${currency}` : ''}`}</span>
-    ) : null}
-  </label>
-);
+  locale = 'en-US',
+  pricesNet = false,
+}) => {
+  const t = useTranslator(locale);
+  const surcharge = currency
+    ? formatMoney(method.additionalPrice, currency, locale)
+    : new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(method.additionalPrice);
+  return (
+    <label style={{ display: 'flex', alignItems: 'center' }}>
+      <input type="radio" name="paymentMethodId" value={method.id} defaultChecked={defaultChecked} />{' '}
+      <PaymentMethodIcon method={method} />
+      {methodName(method.name, locale)}
+      {method.additionalPrice > 0 ? (
+        <span className="muted">
+          {` +${surcharge}${pricesNet ? ` ${t('commerce.common.gross')}` : ''}`}
+        </span>
+      ) : null}
+    </label>
+  );
+};
 
 const registry = new Map<string, PaymentMethodRenderer>();
 

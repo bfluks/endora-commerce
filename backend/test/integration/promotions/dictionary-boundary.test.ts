@@ -7,9 +7,11 @@ import { dictionaryValidatorFor, runDictionarySeedReconcilerFor } from '../../he
 import { Currency } from '../../helpers/package-entities.js';
 import { PromotionService } from '../../../../packages/modules/promotions/src/backend/services/promotion-service.js';
 import {
+  systemScopedWhenUnscoped,
   unreachableCatalogPorts,
   unreachableOrganizationStatus,
 } from '../../helpers/promotion-service.js';
+import { transactionBoundCommandBus } from '../../helpers/sales-channels-service.js';
 import { AuditLogService } from '@endora-commerce/platform/composition';
 import { SalesChannelMembershipService } from '../../../src/kernel/sales-channels/sales-channel-membership.service.js';
 import { EventBus } from '@endora-commerce/platform/events';
@@ -37,11 +39,12 @@ describe('Promotions dictionary boundary', () => {
     // ports that refuse rather than ones that answer emptily: the second is the
     // shape the optional parameters used to produce.
     const catalog = unreachableCatalogPorts('the dictionary boundary suite composes no container');
-    // Issue #251 — the remaining four arguments are required too. The two the
+    // Issue #251 — the remaining arguments are required too. The ones the
     // upsert path actually exercises are the real kernel services over this
-    // suite's transactional `em` (the channel bind and the audit row); the
-    // org-status resolver refuses, because this suite creates no Organization
-    // and never calls `applyToCart`.
+    // suite's transactional `em` (the channel bind, and the audit writer the
+    // Command Bus below records with — issue #2474 removed the service's own);
+    // the org-status resolver refuses, because this suite creates no
+    // Organization and never calls `applyToCart`.
     const auditLog = new AuditLogService(() => em);
     service = new PromotionService(
       () => em,
@@ -50,7 +53,10 @@ describe('Promotions dictionary boundary', () => {
       new SalesChannelMembershipService(() => em, new EventBus(), auditLog),
       validator,
       unreachableOrganizationStatus('the dictionary boundary suite creates no Organization'),
-      auditLog,
+      // Issue #1844 — the create and edit are Commands; this bus runs them in a
+      // savepoint of the suite's own transaction, so `rollbackTx()` still
+      // removes everything they wrote.
+      systemScopedWhenUnscoped(transactionBoundCommandBus(() => em, auditLog, new EventBus())),
     );
   });
 

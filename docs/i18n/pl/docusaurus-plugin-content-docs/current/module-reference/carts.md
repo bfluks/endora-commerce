@@ -37,20 +37,27 @@ Strona wygenerowana z manifestu modułu, bez żadnych ręcznych zmian. Co moduł
 | `quote_requests` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `sales_channels` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `settings` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
+| `taxes` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
+| `transactional_emails` | tak | ten moduł instaluje się i migruje po nim, a operator nie może go wyłączyć, dopóki ten moduł działa |
 | `promotions` | tylko bramkowanie | rozwiązuje `promotionCodePort`; pominięty w `dependencies`, bo kolejność instalacji nie może nieść tej krawędzi |
 | `promotions` | tylko bramkowanie | rozwiązuje `promotionService`; pominięty w `dependencies`, bo kolejność instalacji nie może nieść tej krawędzi |
+| `inventory` | nie | degrades-without `inventoryOrderabilityPort` — żadna pozycja koszyka nie jest oznaczana jako wyprzedana, a zamówienia są składane bez sprawdzania stanu |
+| `related_payers` | nie | degrades-without `relatedPayerPolicyPort` — w koszyku nie można wybrać płatnika, a koszyk kupowany dla płatnika przy następnym odczycie wraca do własnych cen kupującego |
 
 ## Uprawnienia
 
 | Kod | Etykieta | Wymaga też |
 | --- | --- | --- |
+| `carts:approval_limit:write` | Set the amount up to which an organization's carts need no approval | `customers:read` |
 | `carts:read` | View customer carts | — |
 | `carts:reject` | Reject a cart pending organization approval | — |
-| `customers:manage` | Manage customer organizations | — |
 
 ## Paleta poleceń
 
-_Brak._
+| Akcja | Otwiera | Uprawnienie |
+| --- | --- | --- |
+| `open-carts` | `/carts` | `carts:read` |
+| `set-cart-approval-limit` | `/organizations` | `carts:approval_limit:write` |
 
 ## Ustawienia
 

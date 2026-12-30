@@ -10,8 +10,11 @@ import type {} from '@fastify/cookie';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   ADMIN_SESSION_COOKIE_NAME,
+  ADMIN_SESSION_COOKIE_SAME_SITE,
   adminLoginRequestSchema,
   type AdminAuthenticationThrottlePort,
+  type AdminLoginResponse,
+  type AdminUser as AdminUserView,
 } from '@endora-commerce/contracts';
 import { readKnownDevice, rememberKnownDevice } from './known-device-cookie.js';
 import type { AdminAuthService } from './services/admin-auth-service.js';
@@ -42,15 +45,20 @@ export async function registerAdminPublicRoutes(
 ): Promise<void> {
   const { adminAuthService, authenticationThrottle, twoFactorEnrolments } = deps;
 
-  async function serializeOneAdminUser(user: AdminUser): Promise<Record<string, unknown>> {
+  async function serializeOneAdminUser(user: AdminUser): Promise<AdminUserView> {
     const enrolled = await twoFactorEnrolments([user.id]);
     return serializeAdminUser(user, enrolled.has(user.id));
   }
 
   app.post(
     '/api/v1/auth/admin/login',
-    { schema: { body: adminLoginRequestSchema } },
-    async (request, reply) => {
+    {
+      schema: { body: adminLoginRequestSchema },
+      // Feature 154 — reachable whatever the sales-channel access rule decides:
+      // an operator signs in anonymously, whatever the default channel's flag.
+      config: { salesChannelAccess: 'open' },
+    },
+    async (request, reply): Promise<AdminLoginResponse> => {
       const body = adminLoginRequestSchema.parse(request.body);
       const knownDevice = readKnownDevice(request);
       const result = await adminAuthService.login({
@@ -84,16 +92,13 @@ export async function registerAdminPublicRoutes(
     },
   );
 
-  app.post('/api/v1/auth/admin/logout', async (request, reply) => {
+  // Feature 154 — reachable whatever the sales-channel access rule decides.
+  app.post('/api/v1/auth/admin/logout', { config: { salesChannelAccess: 'open' } }, async (request, reply) => {
     const cookies = (request as { cookies?: Record<string, string | undefined> }).cookies;
     const raw = cookies?.[ADMIN_SESSION_COOKIE_NAME];
-    if (raw) {
-      const dot = raw.indexOf('.');
-      if (dot !== -1) {
-        const sessionId = raw.slice(0, dot);
-        if (sessionId) await adminAuthService.logout(sessionId);
-      }
-    }
+    // Ends the session the cookie's token proves and no other. A cookie whose
+    // token does not match ends nothing and is answered as an absent one is.
+    if (raw) await adminAuthService.logout(raw);
     reply.clearCookie(ADMIN_SESSION_COOKIE_NAME, { path: '/' });
     return reply.status(204).send();
   });
@@ -103,14 +108,15 @@ function setSessionCookie(reply: FastifyReply, value: string, expiresAt: Date): 
   reply.setCookie(ADMIN_SESSION_COOKIE_NAME, value, {
     path: '/',
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: ADMIN_SESSION_COOKIE_SAME_SITE,
     secure: process.env['NODE_ENV'] === 'production',
     expires: expiresAt,
     signed: false,
   });
 }
 
-function serializeAdminUser(a: AdminUser, twoFactorEnabled: boolean): Record<string, unknown> {
+/** The published `adminUserSchema` (issue #599). */
+function serializeAdminUser(a: AdminUser, twoFactorEnabled: boolean): AdminUserView {
   return {
     id: a.id,
     email: a.email,

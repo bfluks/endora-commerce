@@ -27,15 +27,17 @@
  */
 
 import { createHash } from 'node:crypto';
+import { existsSync, readdirSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { MIGRATION_FILE_RE } from '../scripts/new-migration.js';
 import { discoverModulePackages } from '../scripts/lib/module-packages.js';
 import { platformSourceRootAt } from '../scripts/lib/platform-root.js';
 import type { RegisteredMigration } from '../src/db/configured-migrations.js';
 import type { MigrationOrigin } from '@endora-commerce/platform/db';
 import { templateDigest, type TemplateInputs, type TemplateSource } from '@endora-commerce/test-kit/database';
+import { TAX_ID_SCOPE_ENV, templateTaxIdScope } from './template-seed.js';
 
 /** `backend/`, the root every recorded path is relative to. */
 const BACKEND_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -86,7 +88,9 @@ export interface MigrationSourceRoot {
  * The `external` roots are not here and cannot be: an installed extension
  * package ships migrations (D-106.2) from a directory that exists only in the
  * instance that installed it, so that half is *discovered*, per run, by
- * {@link migrationSourceRoots}. This list used to say there could never be a
+ * {@link migrationSourceRoots}. So are the `overlay` roots
+ * (`specs/190-overlay-full-modules/` FR-039): which deployment's overlay
+ * modules a run migrates is a fact about the process, not the tree. This list used to say there could never be a
  * third root at all, citing the retired D-105 ("an overlay ships no
  * migration") — which D-106 narrowed and D-106.2 reversed.
  */
@@ -168,6 +172,11 @@ export async function migrationSourceRoots(
     readonly version: string;
     readonly migrationsDirectory: string | null;
   }[],
+  overlays: readonly {
+    readonly source: string;
+    readonly version: string;
+    readonly migrationsDirectory: string | null;
+  }[] = [],
 ): Promise<readonly MigrationSourceRoot[]> {
   return [
     ...MIGRATION_SOURCE_ROOTS,
@@ -180,7 +189,37 @@ export async function migrationSourceRoots(
         sourceExtension: '.js' as const,
         recordAs: `${contribution.packageName}@${contribution.version}`,
       })),
+    ...overlays
+      .filter((contribution) => contribution.migrationsDirectory !== null)
+      .map((contribution) => overlayMigrationRoot(contribution.migrationsDirectory as string, contribution)),
   ];
+}
+
+/**
+ * The root one overlay module's migrations are read from — their **own** origin,
+ * `overlay` (`specs/190-overlay-full-modules/` FR-039, R-7), so a deployment's
+ * migrations are floored on their own and a package's surplus cannot cover them.
+ *
+ * In this repository the directory is under `backend/src/apps/` and is recorded
+ * `backend/`-relative, as core's are. Anywhere else — a compiled tree, an
+ * instance — its absolute path is a fact about the checkout, so it is recorded
+ * under the overlay's own label and version, as a package's is. The extension is
+ * whichever the directory holds: `.ts` read from sources, `.js` compiled.
+ */
+function overlayMigrationRoot(
+  directory: string,
+  contribution: { readonly source: string; readonly version: string },
+): MigrationSourceRoot {
+  const inside = relative(BACKEND_ROOT, directory);
+  const compiled = !readdirSync(directory).some((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'));
+  return {
+    origin: 'overlay',
+    kind: 'directory',
+    sourceExtension: compiled ? '.js' : '.ts',
+    ...(inside.startsWith('..') || isAbsolute(inside)
+      ? { path: directory, recordAs: `${contribution.source}@${contribution.version}` }
+      : { path: inside }),
+  };
 }
 
 /**
@@ -218,6 +257,8 @@ function isMigrationSource(name: string, extension: '.ts' | '.js'): boolean {
 export const TEMPLATE_SEED_SOURCES = [
   'test/template-seed.ts',
   '../packages/platform/src/kernel/sales-channels/default-channel-reconciler.ts',
+  // `specs/177-tax-id-scope/` — the statements `establishTaxIdScope` runs.
+  '../packages/modules/organizations/src/backend/services/tax-id-scope-service.ts',
 ] as const;
 
 /** One file read out of a migration root. */
@@ -365,6 +406,13 @@ export interface TemplateIdentityOptions {
   readonly migrations?: readonly RegisteredMigration[];
   /** Where sources are read from; `MIGRATION_SOURCE_ROOTS` unless supplied. */
   readonly sourceRoots?: readonly MigrationSourceRoot[];
+  /**
+   * The environment the configured order is read under — `process.env` unless
+   * supplied. A test that selects a deployment in-process passes
+   * `{ ...process.env, DEPLOYMENT: '<name>' }` and gets that deployment's
+   * identity, overlay migrations included (FR-039, FR-040).
+   */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 /** What one producer contributed, and what the walk found of it. */
@@ -387,6 +435,97 @@ export interface TemplateIdentity extends TemplateInputs {
 }
 
 /**
+ * The origins whose migrations no file holds: `generated` is the schema-extension
+ * step the platform synthesises per declaring module (`specs/178-extensible-columns/`
+ * FR-020), which this repository first registers through an overlay declarer
+ * (`specs/190-overlay-full-modules/` FR-065). Its name carries the hash of the
+ * normalised declarations, so a changed declaration is a changed name; what turns
+ * them into DDL is {@link generatedStepSources}, read into the digest whenever one
+ * is registered. There is nothing on disk to floor it against.
+ */
+const SYNTHESISED_ORIGINS: ReadonlySet<MigrationOrigin> = new Set(['generated']);
+
+/**
+ * Where a generated step's `up()` and `down()` start, relative to the platform's
+ * source root. These are entries, not the whole input: what is digested is
+ * {@link relativeImportClosure} over them, because the DDL a step writes is
+ * decided as much by what it imports — the physical column and index naming in
+ * `kernel/schema-extensions/define.ts` and `naming.ts` — as by the step itself.
+ * A hand-kept list of the files that matter is how those two went missing
+ * (issue #1945): a naming change under an unchanged declaration hash reused a
+ * template whose columns the code no longer produced.
+ */
+const GENERATED_STEP_ENTRIES: readonly string[] = ['db/schema-extension-migration.ts'];
+
+/**
+ * Every file reachable from `entries` through relative imports, `root`-relative
+ * and sorted. `import type`, re-exports, side-effect and dynamic imports all
+ * count — a type-only edit costs a rebuild, which is cheaper than deciding per
+ * file what can and cannot change the emitted SQL. Bare specifiers are another
+ * package's and are not followed.
+ *
+ * Refuses rather than skips: a relative import that resolves to no source, or
+ * one that leaves `root`, would make the digest cover less than the step runs.
+ */
+export async function relativeImportClosure(
+  root: string,
+  entries: readonly string[],
+): Promise<string[]> {
+  const ts = (await import('typescript')).default;
+  const seen = new Set<string>();
+  const pending = entries.map((entry) => join(root, entry));
+  while (pending.length > 0) {
+    const file = pending.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const text = await readFile(file, 'utf8');
+    for (const { fileName } of ts.preProcessFile(text, true, true).importedFiles) {
+      if (!fileName.startsWith('./') && !fileName.startsWith('../')) continue;
+      const target = join(dirname(file), fileName);
+      const inside = relative(root, target);
+      if (inside.startsWith('..') || isAbsolute(inside)) {
+        throw new Error(
+          `[template-identity] ${relative(root, file)} imports "${fileName}", which leaves ` +
+            `${root}. The generated step's digest covers its own package only.`,
+        );
+      }
+      const resolved = sourceFileFor(target);
+      if (resolved === null) {
+        throw new Error(
+          `[template-identity] ${relative(root, file)} imports "${fileName}", which resolves to ` +
+            'no source file, so the digest cannot cover what the generated step runs.',
+        );
+      }
+      pending.push(resolved);
+    }
+  }
+  return [...seen].map((file) => relative(root, file)).sort();
+}
+
+/** The `.ts` source an ESM specifier names: `./x.js` → `./x.ts`, a directory → its `index.ts`. */
+function sourceFileFor(target: string): string | null {
+  const stem = target.replace(/\.(?:js|ts)$/, '');
+  for (const candidate of [`${stem}.ts`, `${stem}.tsx`, join(target, 'index.ts')]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+export async function generatedStepSources(): Promise<readonly { recorded: string; absolute: string }[]> {
+  const platformRoot = platformSourceRootAt(join(BACKEND_ROOT, '..'));
+  if (platformRoot === null) {
+    throw new Error(
+      '[template-identity] a generated schema-extension step is registered, and no workspace ' +
+        'member declares `endora.type: "platform"`, so the code that writes it has no root.',
+    );
+  }
+  return (await relativeImportClosure(platformRoot, GENERATED_STEP_ENTRIES)).map((file) => {
+    const absolute = join(platformRoot, file);
+    return { recorded: relative(BACKEND_ROOT, absolute), absolute };
+  });
+}
+
+/**
  * Reconciles the walk against the registry — **per origin, never as one total.**
  *
  * They are independent derivations of the same population, so a walk that came
@@ -406,6 +545,7 @@ function floorEachOrigin(
   roots: readonly MigrationSourceRoot[],
 ): void {
   for (const population of populations) {
+    if (SYNTHESISED_ORIGINS.has(population.origin)) continue;
     if (population.migrationFiles >= population.registered) continue;
     const paths = roots
       .filter((root) => root.origin === population.origin)
@@ -441,12 +581,16 @@ export async function templateIdentity(
   const configured =
     options.migrations !== undefined && options.sourceRoots !== undefined
       ? undefined
-      : await (await import('../src/db/configured-migrations.js')).configuredMigrations();
+      : await (await import('../src/db/configured-migrations.js')).configuredMigrations(
+          options.env ?? process.env,
+        );
   const registered = options.migrations ?? configured?.registered ?? [];
-  // The `external` roots come from the same answer the registrations did, so a
-  // package cannot be registered by one and unread by the other.
+  // The `external` and `overlay` roots come from the same answer the
+  // registrations did, so a package or an overlay module cannot be registered by
+  // one and unread by the other.
   const roots =
-    options.sourceRoots ?? (await migrationSourceRoots(configured?.packages ?? []));
+    options.sourceRoots ??
+    (await migrationSourceRoots(configured?.packages ?? [], configured?.overlays ?? []));
   const walked = await walkSources(root, roots);
 
   // The origins are derived from the two inputs on every call rather than
@@ -468,6 +612,9 @@ export async function templateIdentity(
   floorEachOrigin(populations, roots);
 
   const sources = await Promise.all(walked.map((source) => sha256Of(source.recordedPath, source.absolute)));
+  if (registered.some((entry) => SYNTHESISED_ORIGINS.has(entry.origin))) {
+    for (const source of await generatedStepSources()) sources.push(await sha256Of(source.recorded, source.absolute));
+  }
   for (const declared of TEMPLATE_SEED_SOURCES) {
     const absolute = join(root, declared);
     try {
@@ -479,6 +626,17 @@ export async function templateIdentity(
           `identify one without it — fix the path in test/template-identity.ts.`,
       );
     }
+  }
+
+  // `specs/177-tax-id-scope/` R-16 — a template built in `per-tree-root` is a
+  // different template. Recorded only when set, so a `global` run's identity is
+  // its files' alone, as before.
+  const taxIdScope = templateTaxIdScope();
+  if (taxIdScope !== 'global') {
+    sources.push({
+      path: `env:${TAX_ID_SCOPE_ENV}`,
+      sha256: createHash('sha256').update(taxIdScope).digest('hex'),
+    });
   }
 
   const inputs: TemplateInputs = { migrations: registered.map((entry) => entry.name), sources };
