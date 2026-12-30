@@ -1,5 +1,5 @@
 /**
- * `quote_requests`' admin surface — three routes, one sidebar entry and two
+ * `quote_requests`' admin surface — four routes, one sidebar entry and two
  * zone contributions, declared by the module that owns them (feature 091,
  * Phase 4, batch 12;
  * `specs/091-module-owned-admin-surfaces/contracts/admin-contribution.md`).
@@ -33,17 +33,18 @@ import {
 const ROUTE_PATH = '/quote-requests';
 
 /**
- * The one code this module's admin API has.
- *
- * `packages/modules/quote_requests/src/backend/routes.admin.ts` builds a single
- * `requireAdmin('rfqs:handle')` guard and gates every admin route with it,
- * reads and writes alike, and `routes.sales-reps.ts` does the same — so the
- * create screen carries the same code as the list rather than a `:write` twin
- * that does not exist. It is the code the hand-written sidebar row and the
- * hand-written palette row both carried, and the one `open-rfq-inbox`
- * declares.
+ * The code every write of this module's admin API enforces, and the one the
+ * create screen asks for: that screen's only purpose is a write.
  */
 const HANDLE_PERMISSION = 'rfqs:handle';
+
+/**
+ * Issue #3238 — what opens the list and a quote: `routes.admin.ts` gates every
+ * reading `GET` with `requireAdminAny(['rfqs:read', 'rfqs:handle'])`, so a
+ * read-only role reads them, and each screen hides its writes from a role
+ * without {@link HANDLE_PERMISSION}.
+ */
+const READ_PERMISSION: readonly [string, string] = ['rfqs:read', 'rfqs:handle'];
 
 /**
  * The code the two negotiation panels are contributed under (feature 146,
@@ -63,7 +64,7 @@ export const contributions: AdminContributions = {
     {
       path: ROUTE_PATH,
       component: () => import('./pages/RfqList.js'),
-      requiredPermission: HANDLE_PERMISSION,
+      requiredPermission: [...READ_PERMISSION],
       index: true,
     },
     {
@@ -72,13 +73,19 @@ export const contributions: AdminContributions = {
       requiredPermission: HANDLE_PERMISSION,
     },
     {
+      // `specs/225-quote-decline-reasons/` (FR-042, FR-044) — the decline report, read with either code.
+      path: `${ROUTE_PATH}/decline-report`,
+      component: () => import('./pages/DeclineReportPage.js'),
+      requiredPermission: [...READ_PERMISSION],
+    },
+    {
       // Declared after `/new`, as `App.tsx` declared it: `/quote-requests/:id`
       // matches `/quote-requests/new` too. `<Routes>` ranks by specificity, so
       // the static segment wins whatever the order; the ordering is kept so a
       // reader does not have to know that.
       path: `${ROUTE_PATH}/:id`,
       component: () => import('./pages/RfqDetail.js'),
-      requiredPermission: HANDLE_PERMISSION,
+      requiredPermission: [...READ_PERMISSION],
     },
   ],
   nav: [
@@ -95,7 +102,7 @@ export const contributions: AdminContributions = {
       // `invoices` 500, `ksef` 600 — which is the order the hand-written table
       // had.
       weight: 400,
-      requiredPermission: HANDLE_PERMISSION,
+      requiredPermission: [...READ_PERMISSION],
     },
   ],
   // `specs/153-quote-request-pdf-template/` — the quote document blocks' canvas
@@ -107,6 +114,12 @@ export const contributions: AdminContributions = {
     { name: 'quote_requests.QuoteDetails', context: 'document', component: () => import('./document-blocks/QuoteDetails.js') },
   ],
   zones: [
+    // The quote an order was placed from, on the order's own screen: before `returns` (500) and
+    // `crm` (600), because it is where the agreed prices come from.
+    zoneComponent('order.detail.sidebar', () => import('./zones/OrderQuote.js'), {
+      weight: 400,
+      requiredPermission: [...READ_PERMISSION],
+    }),
     // Weight 500: after the organization detail's four earlier contributors
     // (`sales_channels` 100, `price_lists` 200, `quick_order` 300, `carts`
     // 400). No `match` — one host, one mount (Z13).
@@ -119,6 +132,15 @@ export const contributions: AdminContributions = {
     zoneComponent('customer.detail.after', () => import('./zones/CustomerPriceNegotiation.js'), {
       weight: 200,
       requiredPermission: NEGOTIATION_READ_PERMISSION,
+    }),
+    // `specs/207-new-quote-entry-points/` US2 — *New quote request* on the
+    // Organization's Sales tab. Weight 500: before `crm`'s Opportunities (600)
+    // and `projects`' Projects (650), the most frequent starting point first
+    // (research R-07). Gated on the code the create screen asks for, so the
+    // kit applies it and both presence axes before the chunk is fetched.
+    zoneComponent('organization.detail.sales', () => import('./zones/OrganizationNewQuoteRequest.js'), {
+      weight: 500,
+      requiredPermission: HANDLE_PERMISSION,
     }),
   ],
 };

@@ -154,4 +154,89 @@ describe('a misspelled search phrase still finds the product', () => {
       delete process.env['CATALOG_SEARCH_BACKEND'];
     }
   }, 30_000);
+
+  // Issue #1326 — the filter panel beside the results page counts over the
+  // same result set: the index's for a misspelling it forgives, and nothing
+  // for a phrase it finds nothing for.
+  async function filterCounts(phrase: string): Promise<{ total: number; filters: number; backend: unknown }> {
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/catalog/filters?q=${encodeURIComponent(phrase)}`,
+      headers: RETAIL_CHANNEL,
+    });
+    expect(res.statusCode, phrase).toBe(200);
+    const data = (res.json() as { data: Array<{ options?: Array<{ count: number }>; range?: unknown }> }).data;
+    return {
+      total: data.flatMap((f) => (f.options ?? []).map((o) => o.count)).reduce((a, b) => a + b, 0),
+      filters: data.length,
+      backend: res.headers['x-search-backend'],
+    };
+  }
+
+  it('counts the filters over the index’s result set, misspelling and all', async () => {
+    const page = await resultsPage('simpel');
+    const counts = await filterCounts('simpel');
+    expect(counts.backend).toBe('meilisearch');
+    expect(page.skus.length).toBeGreaterThan(0);
+    expect(counts.filters, 'the forgiven misspelling counted over nothing').toBeGreaterThan(0);
+
+    const everything = await h.app.inject({ method: 'GET', url: '/api/v1/catalog/filters', headers: RETAIL_CHANNEL });
+    const all = (everything.json() as { data: Array<{ options?: Array<{ count: number }> }> }).data
+      .flatMap((f) => (f.options ?? []).map((o) => o.count))
+      .reduce((a, b) => a + b, 0);
+    expect(counts.total).toBeLessThan(all);
+  }, 30_000);
+
+  it('offers no filter for a phrase the index finds nothing for', async () => {
+    const page = await resultsPage('qqxzv-no-such-product');
+    expect(page.skus).toEqual([]);
+    const counts = await filterCounts('qqxzv-no-such-product');
+    expect(counts.backend).toBe('meilisearch');
+    expect(counts.filters).toBe(0);
+  }, 30_000);
+
+  // Issue #1380 — a category's search page under a selection: the index
+  // answers the ids of `q` inside the category, and each option counts what
+  // the index's own listing lists once that option is added to the selection.
+  // `small-widgets` holds its products directly, the one shape the index's
+  // `categorySlugs` and Postgres's subtree agree on (a parent's is a known
+  // listing defect of its own, outside this issue).
+  it('M1 — counts, under a category and a selection, what the index lists', async () => {
+    const selection: Record<string, string[]> = { color: ['red'] };
+    const params = (sel: Record<string, string[]>): string =>
+      [
+        'q=example',
+        `${encodeURIComponent('filter[category]')}=small-widgets`,
+        ...Object.entries(sel).flatMap(([k, vs]) =>
+          vs.map((v) => `${encodeURIComponent(`filter[attr.${k}]`)}=${encodeURIComponent(v)}`),
+        ),
+      ].join('&');
+
+    const res = await h.app.inject({ method: 'GET', url: `/api/v1/catalog/filters?${params(selection)}`, headers: RETAIL_CHANNEL });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.headers['x-search-backend']).toBe('meilisearch');
+    const defs = (res.json() as { data: Array<{ attributeKey: string; options?: Array<{ value: string; count: number }> }> }).data
+      .filter((d) => !d.attributeKey.startsWith('cf.'));
+
+    let compared = 0;
+    for (const def of defs) {
+      for (const option of def.options ?? []) {
+        const listed = await h.app.inject({
+          method: 'GET',
+          url: `/api/v1/catalog/products?limit=200&${params({ ...selection, [def.attributeKey]: [option.value] })}`,
+          headers: RETAIL_CHANNEL,
+        });
+        expect(listed.headers['x-search-backend']).toBe('meilisearch');
+        const length = (listed.json() as { data: unknown[] }).data.length;
+        expect(option.count, `${def.attributeKey}=${option.value}`).toBe(length);
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(1);
+    const colors = Object.fromEntries(
+      (defs.find((d) => d.attributeKey === 'color')?.options ?? []).map((o) => [o.value, o.count]),
+    );
+    // Both of the category's products, not the catalogue's three.
+    expect(colors).toEqual({ red: 1, blue: 1 });
+  }, 60_000);
 });

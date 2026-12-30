@@ -92,6 +92,42 @@ export interface EmailDeliveryRecorder {
   record(input: EmailDeliveryRecordInput): Promise<string | null>;
 }
 
+/**
+ * The value an anonymised delivery record's `recipient` holds (issue #928).
+ * The column is not nullable, and `.invalid` is reserved (RFC 2606), so the
+ * marker can never be an address anything is delivered to.
+ */
+export const ANONYMIZED_EMAIL_RECIPIENT = 'erased@anonymized.invalid';
+
+/**
+ * Container name: `emailDeliveryAnonymizationPort`. Owner: `email`.
+ *
+ * `email`'s step in the customer-account anonymisation sweep (issue #928),
+ * which `customers` runs before it writes the account's `anonymizedAt`. Every
+ * delivery record addressed to `recipient` (compared case-insensitively) loses
+ * what it holds about the person: `recipient` becomes
+ * {@link ANONYMIZED_EMAIL_RECIPIENT}, and `subject`, `context` (the sender's
+ * `meta` envelope, which can carry a rejection reason) and `detail` (the
+ * transport's error text, which commonly quotes the address) become `null`.
+ * The message id, the kind, the status and reason, the channel, the document
+ * reference and the time stay: they are what "did this leave the building"
+ * is answered with.
+ *
+ * Each record it changed gets one `email_delivery.anonymized` audit entry,
+ * with a null actor and no payload. No event is published.
+ *
+ * Answers how many records it changed. Idempotent: a changed record no longer
+ * carries the address, so a repeat call finds nothing, writes nothing and
+ * records nothing. Run under the system scope the sweep's tick enters.
+ *
+ * **Owner off:** there is no such state. `email` declares
+ * `activation.nonDeactivatable`, which is why this name is an ordinary
+ * `ctx.di.register`, like {@link EmailDeliveryRecorder}'s.
+ */
+export interface EmailDeliveryAnonymizationPort {
+  anonymizeForRecipient(recipient: string): Promise<number>;
+}
+
 // --- ports -------------------------------------------------------------------
 //
 // Plain TypeScript rather than Zod from here down: these describe in-process
@@ -101,6 +137,15 @@ export interface EmailAttachment {
   filename: string;
   content: Uint8Array;
   contentType?: string;
+}
+
+/** The body a mail program POSTs to a one-click unsubscribe address (RFC 8058 §3.2). */
+export const LIST_UNSUBSCRIBE_ONE_CLICK_BODY = 'List-Unsubscribe=One-Click';
+
+/** The unsubscribe address of one message: one address, and no header of the sender's own. */
+export interface EmailListUnsubscribe {
+  /** Absolute `https` address; it carries what it ends, so it needs no sign-in. */
+  url: string;
 }
 
 export interface EmailMailerSendInput {
@@ -114,6 +159,18 @@ export interface EmailMailerSendInput {
   html?: string;
   /** Optional binary attachments (feature 047 invoices — PDF delivery). */
   attachments?: EmailAttachment[];
+  /**
+   * Feature 169 — the Reply-To address (the contact form's submitter); absent: none. Not
+   * written to the delivery record, which keeps the recipient, the kind and the subject only.
+   */
+  replyTo?: string;
+  /**
+   * Issue #3029 — where a mail program's own unsubscribe button leads: sent as `List-Unsubscribe`,
+   * and over `https` with `List-Unsubscribe-Post` beside it (RFC 8058), so the button ends the
+   * subscription with one POST of {@link LIST_UNSUBSCRIBE_ONE_CLICK_BODY}. The address takes no other
+   * POST, and a GET of it changes nothing. Absent, or not an `http(s)` address: neither header.
+   */
+  listUnsubscribe?: EmailListUnsubscribe;
   /**
    * What this message is — the transactional-email code, or a legacy in-code
    * builder's own name for it (D-59). Absent, the delivery record falls back to
@@ -193,6 +250,32 @@ export type EmailMailerSendOutcome =
  */
 export interface EmailMailerPort {
   send(input: EmailMailerSendInput): Promise<EmailMailerSendOutcome>;
+}
+
+/** What {@link describeEmailFailure} keeps of an error. */
+export interface EmailFailure {
+  /** The error's name, code and SMTP status, such as `Error, code EENVELOPE, SMTP status 550`. */
+  readonly text: string;
+  /**
+   * The mail server refused the message for good (SMTP status 5xx), so the same
+   * message is refused again. A refused login is not: an operator corrects it.
+   */
+  readonly permanent: boolean;
+}
+
+/**
+ * What a queue or a log may keep of an error met while an e-mail was sent
+ * (issue #3155). The message of such an error often quotes the recipient's
+ * address, so none of it is here, and the error is not to be kept as a `cause`.
+ */
+export function describeEmailFailure(error: unknown): EmailFailure {
+  const { name, code, responseCode } = (typeof error === 'object' && error !== null ? error : {}) as Record<string, unknown>;
+  const word = (value: unknown): value is string => typeof value === 'string' && /^\w{1,64}$/.test(value);
+  const status = typeof responseCode === 'number' && responseCode >= 400 && responseCode <= 599 ? responseCode : null;
+  return {
+    text: [word(name) ? name : 'Error', ...(word(code) ? [`code ${code}`] : []), ...(status ? [`SMTP status ${status}`] : [])].join(', '),
+    permanent: status !== null && status >= 500 && code !== 'EAUTH',
+  };
 }
 
 // ---------------------------------------------------------------------------

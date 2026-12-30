@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { uuidSchema } from './common.js';
 import { ModulePresenceSchema } from './modules.js';
 import { paymentMethodKindSchema, type PaymentMethodKind } from './payments.js';
+import { hasAtMostTwoDecimals, twoDecimalAmount } from './money-input.js';
 
 /**
  * Payment Method adapter framework (feature 034 — Metoda Płatności).
@@ -18,8 +19,8 @@ export type PaymentAdapterType = PaymentMethodKind;
 
 /**
  * Localised name: a non-empty record of `lang → label`. A surface in language
- * `xx` uses `name[xx]` when present; otherwise the `default` key, otherwise the
- * first available value (see the backend name-resolver). Kept as an open record
+ * `xx` uses `name[xx]` when present; otherwise the `default` key, English, then the
+ * first available value (`pickMethodName`). Kept as an open record
  * for compatibility with the existing locale-keyed payloads (`en-US`, `pl-PL`).
  */
 export const paymentMethodNameSchema = z
@@ -46,7 +47,8 @@ export const paymentMethodUpsertSchema = z.object({
   name: paymentMethodNameSchema,
   kind: paymentAdapterTypeSchema,
   adapter: z.string().min(1).max(64).optional(),
-  additionalPrice: z.number().finite().nonnegative().optional(),
+  additionalPrice: twoDecimalAmount(z.number().finite().nonnegative()).optional(),
+  currency: z.string().regex(/^[A-Z]{3}$/).nullable().optional(),
   status: z.enum(['active', 'inactive']).optional(),
   statusOnPending: z.string().min(1).max(64).optional(),
   statusOnSuccess: z.string().min(1).max(64).optional(),
@@ -59,6 +61,16 @@ export const paymentMethodUpsertSchema = z.object({
    * those channels.
    */
   salesChannelIds: z.array(uuidSchema).optional(),
+}).superRefine((body, ctx) => {
+  // An omitted amount may belong to an existing paid method. The command
+  // validates a currency-only update against that saved amount.
+  if (body.additionalPrice === undefined) return;
+  const amount = body.additionalPrice;
+  // An over-precise amount already has its own localized HTTP refusal.
+  if (!hasAtMostTwoDecimals(amount)) return;
+  if (amount > 0 ? !body.currency : body.currency != null) {
+    ctx.addIssue({ code: 'custom', path: ['currency'], message: 'Currency is required only for a positive surcharge.' });
+  }
 });
 export type PaymentMethodUpsert = z.infer<typeof paymentMethodUpsertSchema>;
 
@@ -88,6 +100,7 @@ export const paymentMethodAdminSchema = z.object({
   name: paymentMethodNameSchema,
   status: z.enum(['active', 'inactive']),
   additionalPrice: z.number(),
+  currency: z.string().nullable().optional(),
   statusOnPending: z.string(),
   statusOnSuccess: z.string(),
   statusOnFailure: z.string(),
@@ -134,6 +147,7 @@ export const paymentMethodListItemSchema = z.object({
   kind: paymentAdapterTypeSchema,
   name: paymentMethodNameSchema,
   additionalPrice: z.number(),
+  currency: z.string().nullable().optional(),
   rendererKey: z.string().nullable(),
 });
 export type PaymentMethodListItem = z.infer<typeof paymentMethodListItemSchema>;
@@ -149,6 +163,25 @@ const receivePaymentBaseShape = {
   externalReference: z.string().max(255).nullish(),
   outcome: z.enum(['success', 'failure']),
   failureReason: z.string().max(2000).nullish(),
+  /**
+   * The amount the provider settled, in major units, as the provider reported
+   * it. On a `success` the handler compares it with the attempt's own amount,
+   * exactly and never rounded, and applies the settlement only when they are
+   * equal; a differing one leaves the payment pending and is recorded on it
+   * (`ReceivePaymentResult.settlementMismatch`). Absent: not compared.
+   *
+   * Omitting it on a `success` is deprecated since 0.115.0: `amount` and
+   * `currency` become required on a `success` in a later minor release. Until
+   * then a success without them is applied unchecked and the handler logs a
+   * warning naming what was missing.
+   */
+  amount: z.number().finite().nonnegative().optional(),
+  /**
+   * The ISO 4217 code of the settled amount, compared case-insensitively with
+   * the attempt's currency on a `success`. Absent: not compared; omitting it
+   * on a `success` is deprecated since 0.115.0, as for `amount`.
+   */
+  currency: z.string().length(3).optional(),
 };
 
 const RECEIVE_PAYMENT_IDENTIFIER_MESSAGE = 'paymentId or (orderId + externalReference) is required';
@@ -268,6 +301,16 @@ export interface PaymentAdapter {
   validateUseOnAdmin(ctx: PaymentEligibilityContext): Promise<boolean>;
   validateUseInApi(ctx: PaymentEligibilityContext): Promise<boolean>;
 
+  /**
+   * Starts the payment of an order being placed. The cart was compared and closed
+   * before the call and stays locked until the placement ends, so one cart never
+   * reaches this twice at once, and a changed one never does (issue #3526).
+   *
+   * The order is not committed yet: what placement does afterwards can still roll
+   * it back, and the buyer's next attempt then calls this again with a new
+   * `orderId`. A retry of a failed payment calls it for the same order. Bound the
+   * call to the provider in time: the cart stays locked while it runs.
+   */
   onStorefrontOrderCreated(ctx: {
     orderId: string;
     paymentId: string;
@@ -321,6 +364,8 @@ export interface PaymentMethodRecord {
   adapter: string;
   status: 'active' | 'inactive';
   additionalPrice: string;
+  /** Denomination of a positive surcharge; absent on legacy free-method providers. */
+  currency?: string | null;
   statusOnPending: string;
   statusOnSuccess: string;
   statusOnFailure: string;

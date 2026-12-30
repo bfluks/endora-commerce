@@ -40,8 +40,17 @@ describe('ShippingMethods section', () => {
     );
     expect(html).toContain('Courier');
     expect(html).toContain('Pickup');
-    expect(html).toContain('15.00 PLN');
+    expect(html).toContain('PLN\u00a015.00');
     expect(html).toContain('name="deliveryMethodId"');
+  });
+
+  it('writes the price in the language of the page (#2387)', () => {
+    const priced = { ...method('d1', 'Courier'), cost: { amount: 14.99, currency: 'PLN' } };
+    const html = renderToString(<ShippingMethods methods={[priced]} locale="pl-PL" />);
+    expect(html).toContain('— 14,99\u00a0zł');
+    expect(html).not.toContain('PLN');
+    const net = renderToString(<ShippingMethods methods={[priced]} locale="pl-PL" pricesNet />);
+    expect(net).toContain('14,99\u00a0zł brutto');
   });
 
   it('communicates the empty state instead of an actionable empty list', () => {
@@ -54,6 +63,40 @@ describe('ShippingMethods section', () => {
     const html = renderToString(<ShippingMethods methods={[]} locale="pl-PL" />);
     expect(html).toContain('Metoda dostawy');
     expect(html).toContain('Brak dostępnych metod dostawy');
+  });
+});
+
+/**
+ * Issue #1324 — the name is a per-language record; the row shows the page
+ * language's entry, the way `/preferences` does, and falls back when the page
+ * language has none.
+ */
+describe('method name language', () => {
+  const pickup: DeliveryMethodSummary = {
+    ...method('d-pickup', 'Pickup'),
+    name: { 'en-US': 'In-person pickup', 'pl-PL': 'Odbiór osobisty' },
+  };
+
+  it('shows the pl-PL name on a pl-PL page', () => {
+    const html = renderToString(<ShippingMethods methods={[pickup]} locale="pl-PL" />);
+    expect(html).toContain('Odbiór osobisty');
+    expect(html).not.toContain('In-person pickup');
+  });
+
+  it('falls back to en-US when the page language has no name', () => {
+    const html = renderToString(<ShippingMethods methods={[pickup]} locale="de-DE" />);
+    expect(html).toContain('In-person pickup');
+  });
+
+  it('prefers the default key over another language when the page language is missing', () => {
+    const html = renderToString(
+      <ShippingMethods
+        methods={[{ ...pickup, name: { 'pl-PL': 'Kurier', default: 'Courier' } }]}
+        locale="de-DE"
+      />,
+    );
+    expect(html).toContain('Courier');
+    expect(html).not.toContain('Kurier');
   });
 });
 
@@ -104,6 +147,6 @@ describe('a courier fragment nobody copied in', () => {
     expect(html).toContain('InPost Parcel Locker');
     expect(html).toContain('InPost Courier');
     expect(html).toContain('value="locker-1"');
-    expect(html).toContain('15.00 PLN');
+    expect(html).toContain('PLN\u00a015.00');
   });
 });

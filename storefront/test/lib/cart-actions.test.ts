@@ -16,6 +16,8 @@ const jar = new Map<string, string>();
 const setCalls: Array<{ name: string; value: string }> = [];
 
 vi.mock('next/headers', () => ({
+  // The storefront reads the request scheme to decide a cookie's `Secure` attribute.
+  headers: async () => new Headers(),
   cookies: async () => ({
     get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined),
     set: (name: string, value: string) => {
@@ -138,6 +140,25 @@ describe('addProductToCartAction', () => {
     expect(seen[0]!.cookie).toBe('b2b_cart_anon=anon-token');
     expect(seen[0]!.body).toEqual({ productId: 'p2', quantity: 4 });
     expect(setCalls).toEqual([]);
+  });
+
+  it('says that the add withdrew the approval of an approved cart (issue #3633)', async () => {
+    jar.set('b2b_session', 'sess');
+    const cart = (cause: string) => ({
+      body: { data: { id: 'c1', items: [], itemCount: 2, primaryCta: 'submit_for_approval', approvalReturn: { cause } } },
+    });
+    stubFetch(() => cart('cart_changed'));
+    await expect(addProductToCartAction({ productId: 'p2', quantity: 1 })).resolves.toEqual({
+      ok: true,
+      approvalWithdrawn: true,
+    });
+    const { cartApprovalWithdrawnNotice } = await import('../../components/CartApprovalWithdrawnNotice');
+    const notice = await cartApprovalWithdrawnNotice('sess', 'pl-PL', {});
+    expect(JSON.stringify(notice)).toContain('Twój koszyk zmienił się po akceptacji, więc akceptacja została wycofana.');
+    stubFetch(() => ({ body: { data: { id: 'c1', items: [], itemCount: 2, primaryCta: 'submit_for_approval' } } }));
+    await expect(cartApprovalWithdrawnNotice('sess', 'pl-PL', {})).resolves.toBeNull();
+    stubFetch(() => ({ status: 503, body: { error: { code: 'INTERNAL', message: 'down' } } }));
+    await expect(cartApprovalWithdrawnNotice('sess', 'pl-PL', {})).resolves.toBeNull();
   });
 
   it("reports the backend's refusal with its message instead of throwing", async () => {
