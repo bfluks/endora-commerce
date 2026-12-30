@@ -5,10 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setMobileViewport } from '../../setup';
-import type {
-  CalendarEntry,
-  CalendarView,
-} from '../../../../packages/modules/crm/src/admin/lib/calendar/date-math';
+import type { CalendarView } from '@endora-commerce/admin-kit/components';
+import type { CalendarEntry } from '../../../../packages/modules/crm/src/admin/lib/calendar/date-math';
 import { NOW, TODAY, allDayEntry, entry } from './calendar-fixtures';
 import { OPPORTUNITY_ID, core, en, renderCrm } from './crm-fixtures';
 

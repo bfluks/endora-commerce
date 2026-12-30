@@ -331,3 +331,32 @@ export {
   isPlatformControlId,
 } from './controls/PlatformControl.js';
 export type { DeclaredControlProps } from './controls/PlatformControl.js';
+// `specs/226-department-tasks/` research R8 — the parts of a calendar that know no entry, moved from CRM.
+export {
+  AGENDA_DAYS,
+  CALENDAR_VIEWS,
+  MONTH_ROWS,
+  addDays,
+  dayKeyOf,
+  daysBetween,
+  daysFrom,
+  isDayKey,
+  localDate,
+  monthMatrix,
+  monthStart,
+  rangeCovers,
+  rangeTitle,
+  sameMonth,
+  shiftDate,
+  visibleRange,
+  weekDays,
+  weekStart,
+} from './calendar/date-math.js';
+export type { CalendarRange, CalendarView, DayKey } from './calendar/date-math.js';
+export {
+  dayHeadingLabel,
+  dayNumberLabel,
+  fullDayLabel,
+  longWeekdayLabel,
+  shortWeekdayLabel,
+} from './calendar/day-labels.js';

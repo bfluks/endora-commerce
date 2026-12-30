@@ -5,17 +5,15 @@ import { Alert, AlertDescription, Button, DateInput, Label } from '@endora-comme
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
 import {
   dayKeyOf,
-  entriesByDay,
-  entriesInRange,
   isDayKey,
   rangeTitle,
   shiftDate,
   visibleRange,
   weekDays,
-  type CalendarEntry,
   type CalendarView,
   type DayKey,
-} from '../../lib/calendar/date-math.js';
+} from '@endora-commerce/admin-kit/components';
+import { entriesByDay, entriesInRange, type CalendarEntry } from '../../lib/calendar/date-math.js';
 import { timeZoneLabel } from '../../lib/calendar/format.js';
 import { useNarrowScreen } from '../../lib/use-narrow-screen.js';
 import { SegmentedRadio } from '../SegmentedRadio.js';

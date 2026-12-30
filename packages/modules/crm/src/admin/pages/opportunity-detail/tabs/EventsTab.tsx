@@ -10,13 +10,8 @@ import { EventCalendar } from '../../../components/calendar/EventCalendar.js';
 import { useEntryWhen } from '../../../components/calendar/EventChip.js';
 import { EventDialog } from '../../../components/EventDialog.js';
 import { ModalDialog, ReferenceText } from '@endora-commerce/admin-kit/components';
-import {
-  dayKeyOf,
-  entryDayKey,
-  type CalendarEntry,
-  type CalendarView,
-  type DayKey,
-} from '../../../lib/calendar/date-math.js';
+import { dayKeyOf, type CalendarView, type DayKey } from '@endora-commerce/admin-kit/components';
+import { entryDayKey, type CalendarEntry } from '../../../lib/calendar/date-math.js';
 import { dateTimeLabel } from '../../../lib/calendar/format.js';
 import { errorMessage } from '../../../lib/labels.js';
 import { useNarrowScreen } from '../../../lib/use-narrow-screen.js';

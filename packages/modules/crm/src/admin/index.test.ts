@@ -12,7 +12,7 @@ import {
 } from '@endora-commerce/contracts';
 import { manifest } from '../manifest.js';
 import { contributions } from './index.js';
-import { CALENDAR_VIEWS } from './lib/calendar/date-math.js';
+import { CALENDAR_VIEWS } from '@endora-commerce/admin-kit/components';
 import { LABELLED_HISTORY_FIELDS, SILENT_HISTORY_FIELDS, humaniseKey } from './lib/history-fields.js';
 
 /**

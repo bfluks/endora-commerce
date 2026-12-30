@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CALENDAR_VIEWS } from './date-math.js';
+import { CALENDAR_VIEWS } from '@endora-commerce/admin-kit/components';
 import { readCalendarAddress, writeCalendarAddress } from './calendar-address.js';
 
 /**

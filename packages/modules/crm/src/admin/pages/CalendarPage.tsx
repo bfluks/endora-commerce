@@ -16,11 +16,10 @@ import {
   CALENDAR_VIEWS,
   dayKeyOf,
   rangeCovers,
-  requestRange,
   visibleRange,
-  type CalendarEntry,
-  type DayRange,
-} from '../lib/calendar/date-math.js';
+  type CalendarRange,
+} from '@endora-commerce/admin-kit/components';
+import { requestRange, type CalendarEntry } from '../lib/calendar/date-math.js';
 import { useNarrowScreen } from '../lib/use-narrow-screen.js';
 import { opportunityHref, opportunityLinkText, opportunityTitleBesideLink } from '../lib/opportunity-address.js';
 
@@ -30,7 +29,7 @@ const SCOPE_ORDER: readonly CalendarScope[] = ['mine', 'all'];
 /** One answer of the server, and what was asked to get it. */
 interface LoadedRange {
   /** The days it covers — the days drawn when it was asked, without the widening. */
-  range: DayRange;
+  range: CalendarRange;
   /** The scope the address asked for; `null` = the caller's default. */
   asked: CalendarScope | null;
   response: CalendarEventsResponse;

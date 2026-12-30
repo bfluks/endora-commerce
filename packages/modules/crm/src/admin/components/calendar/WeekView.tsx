@@ -1,17 +1,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { cn } from '@endora-commerce/admin-kit/lib';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
-import {
-  minuteOfDay,
-  type CalendarEntry,
-  type DayKey,
-} from '../../lib/calendar/date-math.js';
-import {
-  dayHeadingLabel,
-  dayNumberLabel,
-  shortWeekdayLabel,
-  timeLabel,
-} from '../../lib/calendar/format.js';
+import { type DayKey } from '@endora-commerce/admin-kit/components';
+import { minuteOfDay, type CalendarEntry } from '../../lib/calendar/date-math.js';
+import { dayHeadingLabel, dayNumberLabel, shortWeekdayLabel } from '@endora-commerce/admin-kit/components';
+import { timeLabel } from '../../lib/calendar/format.js';
 import { HOUR_HEIGHT, layoutDay, offsetOfMinute } from '../../lib/calendar/layout.js';
 import { EventChip, EventChipSkeleton } from './EventChip.js';
 

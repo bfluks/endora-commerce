@@ -1,12 +1,8 @@
 import type { ReactNode } from 'react';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
-import {
-  AGENDA_DAYS,
-  daysFrom,
-  type CalendarEntry,
-  type DayKey,
-} from '../../lib/calendar/date-math.js';
-import { dayHeadingLabel } from '../../lib/calendar/format.js';
+import { AGENDA_DAYS, daysFrom, type DayKey } from '@endora-commerce/admin-kit/components';
+import { type CalendarEntry } from '../../lib/calendar/date-math.js';
+import { dayHeadingLabel } from '@endora-commerce/admin-kit/components';
 import { EventChip, EventChipSkeleton } from './EventChip.js';
 
 export interface AgendaViewProps {

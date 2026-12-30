@@ -1,9 +1,5 @@
-import {
-  compareEntries,
-  dayKeyOf,
-  minuteOfDay,
-  type CalendarEntry,
-} from './date-math.js';
+import { dayKeyOf } from '@endora-commerce/admin-kit/components';
+import { compareEntries, minuteOfDay, type CalendarEntry } from './date-math.js';
 
 /**
  * The calendar's geometry

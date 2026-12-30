@@ -9,13 +9,11 @@ import {
 } from '@endora-commerce/contracts';
 import {
   addDays,
-  dateTimeValueOf,
   dayKeyOf,
-  entryDayKey,
   isDayKey,
   localDate,
-  timeValueOf,
-} from './date-math.js';
+} from '@endora-commerce/admin-kit/components';
+import { dateTimeValueOf, entryDayKey, timeValueOf } from './date-math.js';
 
 /**
  * The Event dialog's arithmetic
