@@ -174,9 +174,9 @@ Q1 ──> 6
   alone parses, half a range does not.
 - [x] T201 [US4] Extend `CON/tasks.ts` (§4 of `contracts/admin-api.md`) and `CON/admin-preferences.ts`; build the packages.
 - [x] T202 [US4] Migration `--module tasks --name due_on_index` (`data-model.md` §4); `composer:generate`; commit the registry.
-- [ ] T203 [US4] Failing cases in `BT/contract/tasks/tasks-list.contract.test.ts`: `noDueDate=true` answers only tasks without a
+- [x] T203 [US4] Failing cases in `BT/contract/tasks/tasks-list.contract.test.ts`: `noDueDate=true` answers only tasks without a
   due date, on the list, *My tasks* and the count; with it absent both kinds are answered.
-- [ ] T204 [US4] Implement `noDueDate` in `#filters` of `TK/backend/services/task-service.ts`.
+- [x] T204 [US4] Implement `noDueDate` in `#filters` of `TK/backend/services/task-service.ts`.
 - [ ] T205 [US4] Failing `BT/integration/tasks/calendar.test.ts`, first half: a task due 23:30 and one due 00:30 in the Tasks zone
   are on the days the due filter finds them on, with the process in another zone; a week and a month with a clock change have each day and
   each task once;

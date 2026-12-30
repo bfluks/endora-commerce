@@ -355,6 +355,21 @@ export class TaskService {
   }
 
   /**
+   * The list's conditions for another reader of the same rows — the calendar
+   * (`specs/226-department-tasks/` research R9): the visibility pre-filter,
+   * every filter and the custom-field filter, over `tasks t`, exactly as the
+   * list composes them; `null` when nothing can match.
+   */
+  async conditions(query: TaskBoardFilters, scope: TaskVisibilityScope): Promise<{ sql: string[]; params: unknown[] } | null> {
+    return this.#where(query, scope);
+  }
+
+  /** Rows the caller may see, shaped as the list shapes them — for a reader that composed {@link conditions}. */
+  async summaries(rows: readonly TaskRow[], language: TranslationLanguage, scope: TaskVisibilityScope): Promise<TaskSummary[]> {
+    return this.#summaries(rows, language, scope);
+  }
+
+  /**
    * The list's filters and the custom-field filter as one condition list over
    * `tasks t`, the visibility pre-filter first; `null` when nothing can match.
    * The custom-field condition is an id sub-select over `tasks`, intersected
@@ -454,6 +469,8 @@ export class TaskService {
     }
     if (query.dueFrom) add({ sql: `t."due_on" >= ?::date`, params: [query.dueFrom] });
     if (query.dueTo) add({ sql: `t."due_on" <= ?::date`, params: [query.dueTo] });
+    // `specs/226-department-tasks/` FR-038: the calendar's *No due date* count opens this.
+    if (query.noDueDate !== undefined) add(`t."due_on" is ${query.noDueDate ? '' : 'not '}null`);
     if (query.overdue !== undefined) {
       const overdue = await this.#overdueSql('t');
       add(query.overdue ? overdue : { sql: `not ${overdue.sql}`, params: overdue.params });

@@ -252,6 +252,38 @@ describe('tasks (contract) — the generalised list (R-12)', () => {
     });
   });
 
+  describe('noDueDate (226 FR-038)', () => {
+    async function mine(query: string): Promise<string[]> {
+      const response = await h.app.inject({ method: 'GET', url: `${API}/mine?q=${token}&${query}`, cookies: admin });
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as { data: TaskSummary[] }).data.map((task) => task.id).sort();
+    }
+    async function count(query: string): Promise<number> {
+      const response = await h.app.inject({ method: 'GET', url: `${API}/count?q=${token}&${query}`, cookies: admin });
+      expect(response.statusCode, response.body).toBe(200);
+      return (response.json() as { data: { count: number } }).data.count;
+    }
+
+    it('true answers only the Tasks without a due date, false only those with one, absent both — on the list and the count', async () => {
+      expect(await ids('noDueDate=true')).toEqual(sorted(id.t3, id.t5));
+      expect(await ids('noDueDate=false')).toEqual(sorted(id.t1, id.t2, id.t4));
+      expect(await ids('')).toEqual(sorted(id.t1, id.t2, id.t3, id.t4, id.t5));
+      expect(await count('noDueDate=true')).toBe(2);
+      expect(await count('')).toBe(5);
+    });
+
+    it('on My tasks: the open undated Task assigned to the reader, and with it absent the dated one too', async () => {
+      const connection = h.orm.em.getConnection();
+      await connection.execute(`insert into "task_assignees" ("task_id", "admin_user_id") values (?, ?)`, [id.t5, TEST_ADMIN_ID]);
+      try {
+        expect(await mine('noDueDate=true')).toEqual([id.t5]);
+        expect(await mine('')).toEqual(sorted(id.t1, id.t5));
+      } finally {
+        await connection.execute(`delete from "task_assignees" where "task_id" = ? and "admin_user_id" = ?`, [id.t5, TEST_ADMIN_ID]);
+      }
+    });
+  });
+
   describe('each row', () => {
     it('counts the sub-tasks the reader may see, closed and in all — the hidden draft left out', async () => {
       const rows = await all('');
