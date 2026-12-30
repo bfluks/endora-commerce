@@ -88,13 +88,16 @@ function linkInvalid(): HttpError {
   );
 }
 
-/** The link past `TASK_LINKS_MAX`: the code of every refused link, the limit named and in `details.max`. */
+/**
+ * The link past `TASK_LINKS_MAX`: the code of every refused link, told apart by the token
+ * `links_full`, which picks the sentence naming the limit, and the limit in `details.max`.
+ */
 function linksFull(): HttpError {
   return new HttpError(
     422,
     ERROR_CODES.TASK_LINK_INVALID,
     `This Task already has ${TASK_LINKS_MAX} links, the most a Task may have.`,
-    { max: TASK_LINKS_MAX },
+    { code: 'links_full', max: TASK_LINKS_MAX },
   );
 }
 

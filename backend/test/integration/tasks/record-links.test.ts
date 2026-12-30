@@ -480,7 +480,7 @@ describe('tasks — links to Opportunities, Orders and Quote Requests (US6)', ()
       const full = await call('POST', `/${task.id}/links`, { kind: 'organization', id: organizations[20] });
       refusal(full, 422, 'TASK_LINK_INVALID');
       // Told apart from a record that cannot be linked: the limit travels with the refusal.
-      expect((full.json() as { error: { details?: unknown } }).error.details).toEqual({ max: 20 });
+      expect((full.json() as { error: { details?: unknown } }).error.details).toEqual({ code: 'links_full', max: 20 });
       refusal(await call('POST', `/${task.id}/links`, { kind: 'order', id: order.id }), 422, 'TASK_LINK_INVALID');
       expect((await link(task.id, 'organization', organizations[0]!)).status).toBe(200);
       expect(await storedLinks(task.id)).toHaveLength(20);

@@ -21,6 +21,7 @@
   "errors.TASK_PARENT_CYCLE": "Zadanie nie może być podzadaniem samego siebie ani żadnego ze swoich podzadań.",
   "errors.TASK_HIERARCHY_TOO_DEEP": "Podzadania można zagnieżdżać najwyżej na 5 poziomach. Wybierz zadanie nadrzędne wyżej w hierarchii.",
   "errors.TASK_LINK_INVALID": "Nie można powiązać tego rekordu: nie istnieje, nie masz uprawnień do jego podglądu albo jego moduł jest wyłączony.",
+  "errors.TASK_LINK_INVALID.links_full": "To zadanie ma już najwięcej powiązań, ile może mieć ({max}). Usuń jedno, aby powiązać inny rekord.",
   "errors.TASK_REMINDER_INVALID": "Nie można ustawić tego przypomnienia: odbiorcami mogą być tylko Ty i osoby przypisane do zadania, zadanie może mieć najwyżej 10 przypomnień, a przypomnienie przed terminem wymaga zadania z terminem.",
   "errors.TASK_PRIVATE_ASSIGNEE": "Zadanie prywatne można przypisać tylko osobie, która je utworzyła.",
   "errors.TASK_ALREADY_PUBLISHED": "To zadanie jest już opublikowane. Opublikowane zadanie nie może wrócić do szkicu.",

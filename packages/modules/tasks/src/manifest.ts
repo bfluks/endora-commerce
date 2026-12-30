@@ -287,7 +287,9 @@ export const manifest = defineModuleManifest({
     { code: 'TASK_VIEW_NAME_TAKEN' },
     { code: 'TASK_PARENT_CYCLE' },
     { code: 'TASK_HIERARCHY_TOO_DEEP' },
-    { code: 'TASK_LINK_INVALID' },
+    // `links_full` for the link past the limit, whose sentence names it; every other refused
+    // link carries none and keeps the code's sentence.
+    { code: 'TASK_LINK_INVALID', tokens: ['links_full'] },
     { code: 'TASK_REMINDER_INVALID' },
     { code: 'TASK_PRIVATE_ASSIGNEE' },
     { code: 'TASK_ALREADY_PUBLISHED' },

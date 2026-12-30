@@ -21,6 +21,7 @@
   "errors.TASK_PARENT_CYCLE": "A task cannot be a sub-task of itself or of one of its own sub-tasks.",
   "errors.TASK_HIERARCHY_TOO_DEEP": "Sub-tasks can be nested at most 5 levels deep. Choose a parent higher up.",
   "errors.TASK_LINK_INVALID": "This record cannot be linked: it does not exist, you may not view it, or its module is switched off.",
+  "errors.TASK_LINK_INVALID.links_full": "This task already has {max} links, the most a task may have. Remove one to link another record.",
   "errors.TASK_REMINDER_INVALID": "This reminder cannot be set: its recipients must be you or the task's assignees, a task has at most 10 reminders, and a reminder before the due date needs a task with a due date.",
   "errors.TASK_PRIVATE_ASSIGNEE": "A private task can be assigned only to the person who created it.",
   "errors.TASK_ALREADY_PUBLISHED": "This task is already published. A published task cannot become a draft again.",
