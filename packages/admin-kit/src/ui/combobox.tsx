@@ -170,6 +170,8 @@ function ComboboxInner<T>(
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxRef = useRef<HTMLUListElement>(null);
   const leaveRef = useRef<() => void>(() => undefined);
+  /** Set while a chosen option takes the focus out of the field: the typed text must not choose another. */
+  const committing = useRef(false);
 
   const setRefs = useCallback(
     (node: HTMLInputElement | null): void => {
@@ -251,7 +253,9 @@ function ComboboxInner<T>(
     onChange(option.value);
     setOpen(false);
     setQuery('');
+    committing.current = true;
     inputRef.current?.blur();
+    committing.current = false;
   };
 
   /** The option the typed text names, or `null`: see the note on the component. */
@@ -266,7 +270,7 @@ function ComboboxInner<T>(
 
   /** Closes the list on the way out of the field, taking the option the text names. */
   const leave = (byTab: boolean): void => {
-    const named = namedOption(byTab);
+    const named = committing.current ? null : namedOption(byTab);
     if (named) onChange(named.value);
     closeMenu();
   };

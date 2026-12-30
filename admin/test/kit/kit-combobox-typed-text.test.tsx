@@ -61,6 +61,26 @@ describe('Combobox: text typed and not picked from the list', () => {
     expect(await type('PL', 'escape')).toBe('none');
   });
 
+  it('keeps the option that was picked when the text names another one', async () => {
+    const user = userEvent.setup();
+    const changes: Array<string | null> = [];
+    const shops: ComboboxOption<string>[] = [
+      { value: 'shop', label: 'Shop' },
+      { value: 'shop_b2b', label: 'Shop B2B' },
+    ];
+    renderWithI18n(
+      <Combobox options={shops} value={null} onChange={(next): void => void changes.push(next)} ariaLabel="Channel" />,
+      shippedCoreBundle('en'),
+    );
+    const field = screen.getByRole('combobox', { name: 'Channel' });
+    await user.click(field);
+    await user.keyboard('shop');
+    await user.click(screen.getByRole('option', { name: 'Shop B2B' }));
+    await user.click(field);
+    await user.keyboard('shop{ArrowDown}{Enter}');
+    expect(changes).toEqual(['shop_b2b', 'shop_b2b']);
+  });
+
   it('takes nothing from a list the server filters, which may answer older text', async () => {
     expect(await type('PL', 'tab', true)).toBe('none');
   });
