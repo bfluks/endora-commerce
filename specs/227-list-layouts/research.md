@@ -131,8 +131,7 @@ version number*: one bit is needed. *A new field `orderedColumns` beside the old
 (`MOD/orders/src/backend/services/order-list-service.ts`) builds one `base` condition used by the rows, the total and both status
 counts; the export calls the same method. The same method also serves `orderListPort` (customer history, and the pickers of
 tasks, projects and CRM) and the assistant tool (`prompt-tools.ts`), and all pass `q`. The visibility rule is
-`quote_requests`' own (`services/quote-visibility.ts`): it narrows administrators only, checks neither `rfqs:read` nor
-`rfqs:handle`, and throws when a setting or permission cannot be read. The custom-field filters are the precedent
+`quote_requests`' own (`services/quote-visibility.ts`). The custom-field filters are the precedent
 for one module handing another a condition: `CustomFieldListFilterPort.condition` answers `{ sql, params }`.
 
 **Decision.** A small port of `quote_requests`, `quoteRequestSourceLookupPort`, for the **ambient administrator** only:
@@ -141,14 +140,14 @@ for one module handing another a condition: `CustomFieldListFilterPort.condition
   holds the number fragment (taken literally, any case), the organization reach and the visibility rule.
 - `numbersOf(quoteIds)` answers `{ id, businessId }` for those the reader may see, in one read.
 
-Both start with the same gate: the caller is an administrator holding `rfqs:read` or `rfqs:handle`, else nothing. A context that
-is not an administrator's gets nothing too, because the visibility rule does not narrow it. A missing context, or a
+Both start with the same gate: the caller is an administrator holding `rfqs:read` or `rfqs:handle`, else nothing. A customer, an API
+key and the system, also when it acts for an administrator, get nothing: this is a question of the administrator's own request. A missing context, or a
 setting or permission that cannot be read, throws, and the request fails (FR-054).
 
 Orders adds `source_quote_request_id in (<sub-select>)` to the `or` of `q`, inside `base`. So rows, total, both counts, every sort,
 pages and CSV follow from one condition. It is asked **only** when the caller passes `includeSourceQuotes`, which only the
-list route and the export route do. The other callers stay exactly as they are. Cells are looked up for the page's
-rows and not for the export, whose columns do not change (FR-046).
+list route and the export route do. The other callers stay exactly as they are. Cells belong to the option
+`adminColumns`, off by default and set by the list route alone. It covers every row field of this feature, so the export (FR-046), the buyer's history, the customer panel and the port keep today's rows.
 
 The row field is `sourceQuote: { id, businessId } | null`. It is `null` for an order with none and for a hidden one alike.
 The screen offers the column when `quote_requests` is present and the reader holds either permission. With the module off
@@ -167,8 +166,8 @@ limit on ids is reached at once:
 
 The fragment is bounded by the length of `q`.
 
-**Why a new port and not a method on `quoteRequestReadPort`.** That port's reads ask no quote permission, and its callers rely
-on it. A method there with a stricter rule would be easy to misuse. A new method would also break every fake
+**Why a new port and not a method on `quoteRequestReadPort`.** The two answer different questions: that port reads a quote for
+another module's work, this one tells what one administrator may find. A new method there would also break every fake
 and overlay that implements the port (`specs/conventions/contract-surface.md`). The spec's table says *new port method*; this is
 one, on a port of its own.
 
@@ -196,6 +195,8 @@ itself first. A path that is not readable (`organizations_tree_path_readable`) g
 - `condition({ adminUserIds, unassigned })`: a sub-select of organization ids, for the order list's filter.
 - `options()`: the administrators who may be named to this reader: those assigned to an organization in reach.
 
+All three are for an administrator's request only; any other caller gets nothing, and a missing context throws. A deleted organization names nobody: its orders show an empty cell and count as *Nobody assigned*, and the walk skips it.
+
 *Nobody assigned* means no manager by the same rule: a branch whose managers are out of the reader's reach reads as unassigned, in the
 cell and in the filter alike. The cell and the filter share the fragment, so they cannot disagree.
 
@@ -215,7 +216,7 @@ right to reach, not about names.
 
 **Facts.** A definition has `listFilter`; the registry (`MOD/custom_fields/src/backend/services/custom-field-registry.ts`) says per
 record type whether the option exists. `adminAccess` is `edit`, `read` or `hidden`. The organization list already answers
-`customFieldValues` to every reader. Orders, quotes and projects answer none on their lists.
+`customFieldValues` and stays as it is (FR-030). Orders, quotes and projects answer none on their lists.
 
 **Decision.**
 
@@ -227,7 +228,8 @@ record type whether the option exists. `adminAccess` is `edit`, `read` or `hidde
 - Each list has `GET …/custom-field-columns` under the list's permission **and** `custom_fields:read`.
 - **Values.** The orders, quotes and projects services build `customFieldValues` for the page from the row's stored values, cut to the
   offered keys, and only when the route found `custom_fields:read`. Without the permission or without an offered field the key is
-  absent. Values are cut on the server, never in the browser. The export asks for none.
+  absent. The export asks for none. The cut keeps the row small and in step with
+  the picker. It is **not** a way to protect a value: the record's own answers are unchanged (FR-029).
 - **Cell.** `CustomFieldCell` in the kit: option labels, localized date and number, yes/no. Long text is cut at two lines, and the whole text opens
   from a focusable button. It reuses the formatting of the existing field display. The link for a web address waits for that kind of field.
 - **No flash.** Labels come from a second request. While a stored layout or a view names a `cf.` id and that request is open, the
@@ -235,8 +237,8 @@ record type whether the option exists. `adminAccess` is `edit`, `read` or `hidde
   A layout without a `cf.` id never waits.
 - Not sortable. A carried value is the order's own (FR-059); the documentation says so beside the option.
 
-**Rejected.** *Using `listFilter` for both*: the spec wants them independent. *Values for every field, hidden in the browser*: gives
-data to a reader without the right. *Offering the option on all four types at once*: a switch that does nothing until a later slice.
+**Rejected.** *Using `listFilter` for both*: the spec wants them independent. *Values for every field, hidden in the browser*: not
+what FR-030 asks, and a large row for nothing. *Offering the option on all four types at once*: a switch that does nothing until a later slice.
 
 ## R7. Ranges and product search
 
@@ -247,6 +249,7 @@ data to a reader without the right. *Offering the option on all four types at on
 - *Quotes* use the list's **existing** `currency` filter as the currency of `amountMin` / `amountMax`, so the list has one currency
   box. `quoteAmountSql` turns *no price* into 0 for the sort and would let a priceless quote match a range from 0. The filter uses the
   sum **without** that coalesce: no priced line gives `null`, which matches nothing. A partly priced quote has the amount its row shows.
+- A reversed range is `400` on both lists, as a reversed created range is.
 - Bounds are decimal text with at most two places, bound as `numeric`; no floating point.
 
 **Created range (quotes).** `createdFrom`, `createdTo`, `YYYY-MM-DD`, both included, in the platform's reporting time zone. The filter PR of
@@ -299,9 +302,8 @@ Order counts add **no** read per order: every new filter is part of the statemen
 
 ## R9. Threat model
 
-**Protected**: that a hidden quote exists, its number, its products, its assignee; the name of an organization or manager out of reach;
-custom-field values. **Attacker**: a signed-in administrator with a legitimate but narrower right, who may call the API directly,
-read timings and share saved views. An operator of the database is out of scope.
+**Protected**: that a hidden quote exists, its number, its products, its assignee; the name of an organization or manager out of reach. **Attacker**: a signed-in administrator with a legitimate but narrower right, who may call the API directly
+and share saved views. An operator of the database is out of scope.
 
 **Invariant for slice 3**: *for every request, every answer of the order list for an order with a hidden source quote equals the answer for
 the same order with none.* The test builds the two orders alike and compares whole answers (SC-002).
@@ -313,10 +315,10 @@ the same order with none.* The test builds the two orders alike and compares who
 | T3 | The cell or an extra field | `null` for both cases; no reason, no log text to the reader | 3 |
 | T4 | A limit that is hit by hidden quotes | There is no limit (R4) | 3 |
 | T5 | A reader without a quote permission, by API | The gate is in the port, not in the screen | 3 |
-| T6 | Customer history, pickers, assistant: callers with no administrator, or none checked | The flag is off there; the port answers a non-administrator with nothing | 3 |
+| T6 | Customer history, customer panel, pickers, assistant | Both options are off by default; the port answers only an administrator's request | 3 |
 | T7 | A failing setting or permission read | Throws; the list answers an error, never without the condition | 3 |
 | T8 | `%`, `_`, `\` or SQL in the text | Escaped and bound; no text is spliced | 3, 10 |
-| T9 | Response time of the search | The same statement runs for a hidden and an unknown number. Residual: whether a measurable difference remains is for the slice 3 security review to judge | 3 |
+| T9 | Behaviour that differs for a hidden and an unknown number | The same statement runs for both, and `null` depends on the reader alone | 3 |
 | T10 | A saved view or layout naming the column, or a manager's id | Grants nothing; the filter shows *unavailable* for a name not in the reader's options (FR-058) | 3, 5, 9 |
 | T11 | Salesperson options of the quote list name somebody assigned only to hidden quotes | Options are read through the list's own visibility and reach | 9 |
 | T12 | An inherited manager reveals a head office out of reach | The walk skips it; `inherited` carries no organization | 5 |
@@ -324,7 +326,7 @@ the same order with none.* The test builds the two orders alike and compares who
 | T14 | The branch marker | *Branch* without a name when `parentOutOfReach`; *Head office* counts branches in reach only | 8 |
 | T15 | Product search over hidden quotes | An added `and`, after visibility and reach, for rows and total | 10 |
 | T16 | Product search used to list the catalogue | Answers quotes only; the port's condition never leaves the server | 10 |
-| T17 | Custom-field values without `custom_fields:read` | Cut on the server by offered keys | 7, 9, 11 |
+| T17 | A new row field reaching a buyer or another screen | `adminColumns` is off by default; T202 compares whole rows | 2, 3, 5, 7 |
 | T18 | A value carried from a hidden quote to its order | Accepted by FR-059: it is the order's own value. Documented beside the option | 7 |
 
 Slice 3 has a security review of its own before merge; the reviewer gets this section.

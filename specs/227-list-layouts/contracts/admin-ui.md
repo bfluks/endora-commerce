@@ -54,7 +54,9 @@ hide, move and restore. Targets are at least 44 px on a phone; no sideways scrol
 
 `AccountManagersCell` (5a): names separated by commas; an *inherited* note as text, not colour alone. Used by organizations and orders.
 `CustomFieldCell` (7a): label of a choice, localized date and number, yes or no; long text cut, the whole opened by a focusable button.
-`AmountRangeFilter` (2b): two amounts and a currency code; a range is sent only with a valid code, and the field says so.
+`AmountRangeFilter` (2b): two amounts and the currency they are **given** by the screen. It draws no currency box: the order list puts one beside it, the quote list passes its existing filter. A range is sent only with a valid
+code and when it is not reversed; the field says what is missing.
+`SalespersonFilter` (5b): multiple choice over options and a value it is given; it knows no endpoint. Used by orders and quote requests.
 
 ## 4. Columns per list
 

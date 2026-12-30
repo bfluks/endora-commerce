@@ -40,7 +40,7 @@ Ten of eleven slices are planned here, in 18 pull requests. Slice 4 is deferred.
 | XV Untouched core | No external system is named; an instance writes its value into a read-only field | Pass |
 | XVI Command palette | No new page | Not touched |
 | Performance targets | Order and quote volumes are well inside the measured sizes. Product search over quotes is held to the 200 ms of the constitution's search target | Pass, to be shown in T1007 |
-| XVII Module off | `quote_requests` off: no port call, no column. `projects` off: its list is gone. Off-state tests in slices 3, 9 and 11 | Pass |
+| XVII Module off | `quote_requests` off: no port call, no column. `projects` off: its list is gone. Slice 3 has an off-state test of its own; the new routes of 9b, 9c and 11b join the existing off-state route tables, which already hold the lists and views | Pass |
 
 **Verdict: PASS**, before and after design. No entry in *Complexity Tracking*.
 
@@ -65,7 +65,7 @@ packages/contracts/src/
 packages/admin-kit/src/
 ├── lib/admin-preferences/        listLayouts in the store, a hook                  1a
 └── components/list-layout/ (NEW 1a), saved-views/ (2a 6a), account-managers/ (NEW 5a),
-    amount-range/ (NEW 2b), custom-field-values/CustomFieldCell.tsx (NEW 7a)
+    amount-range/ (NEW 2b), salesperson-filter/ (NEW 5b), custom-field-values/CustomFieldCell.tsx (NEW 7a)
 packages/modules/admin_users/src/backend/services/   preference document and service   1a
 packages/modules/organizations/src/
 ├── backend/routes.admin.ts, services/account-managers.ts (NEW 5a), services/hierarchy-marker.ts (NEW 8),
@@ -100,7 +100,7 @@ backend/test/{contract,integration}/, admin/test/{kit,components,modules}/
 | **7b** | Custom-field columns on orders | 7a, 2a | no |
 | **8** | Head office/branch marker | 1b | no |
 | **9a** | Quotes: layout, created, salesperson, sort, kept order | 6b, outside work | yes |
-| **9b** | Quotes: salesperson, created and amount filters | 9a | no |
+| **9b** | Quotes: salesperson, created and amount filters | 9a, 2b, 5b | no |
 | **9c** | Quotes: custom-field columns | 9a, 7a | no |
 | **10** | Quotes: product search | 9b | no |
 | **11a** | Projects: layout, title link, view columns | 6b, outside work | yes |
@@ -111,15 +111,15 @@ backend/test/{contract,integration}/, admin/test/{kit,components,modules}/
  │     ├──> 6a ─> 6b      │ (after 1b)
  │     └──> 7a ─> 7b ─────┘
  └──> 2a ─> 2b, 3   (5b, 6a, 7b also need 2a)
-6b + #3659 + the filter PR of 225-quote-decline-reasons ─> 9a ─> 9b ─> 10;  9a + 7a ─> 9c
+6b + #3659 + the filter PR of 225-quote-decline-reasons ─> 9a;  9a + 2b + 5b ─> 9b ─> 10;  9a + 7a ─> 9c
 6b + the computed-value PR of 223-project-value-and-parties ─> 11a ─> 11b
 ```
 
 Two pull requests that change the same list screen are not open at the same time. Outside slices 9 and 11, two lanes can run in parallel: the organization
-screen (1b, 5a, 6a, 7a, 8) and the order screen (2a, 2b, 3). They still share a few files: the OpenAPI baseline, the kit's `components/index.ts` and
+screen (1b, 5a, 6a, 7a, 8) and the order screen (2a, 2b, 3, 5b, 6b, 7b), where 5b, 6b and 7b wait for their partner in the first. They still share a few files: the OpenAPI baseline, the kit's `components/index.ts` and
 `saved-views/`, the core i18n files, `packages/contracts/src/saved-list-views.ts` and the upgrade notes. The second to merge rebases, then re-records the baseline and the documentation pin last.
 
-**Outside work.** Slices 9 and 11 start with a task that reads the code of that day and corrects contracts and tasks. Spec 228 (row selection) may merge at any
+**Outside work.** Slices 9 and 11 start with a task that reads the code of that day; an architect then corrects contracts and tasks, and a fresh analyze runs before the first test is written. Spec 228 (row selection) may merge at any
 moment: a structural column never enters the layout hook, so either order works (research R2). `specs/226-department-tasks/` also adds preference keys to the same
 closed list; whoever is second keeps both.
 
@@ -142,9 +142,12 @@ when read. The policy point `admin_users.staffGroupDelete` is not for clean-up. 
 ## Notes for the builder
 
 - **Same condition for every number.** On orders all filters go into `base`. A raw fragment is made anew for every statement.
-- **Callers of `OrderListService.list`**: list route, export, `orderListPort` and `prompt-tools.ts`. Quote search and the new lookups are switched on by the
-  first two only, lookups by the first only.
+- **Callers of `OrderListService.list`**: list route, export, `orderListPort` and `prompt-tools.ts`. Two options, both **off by default**:
+  `adminColumns` puts the new row fields on a row (`externalReferences`, `netAmount`, `sourceQuote`, `salespeople`, `customFieldValues`) and is set by the list route only; `includeSourceQuotes` lets `q` match quote numbers and is set
+  by the list route and the export. The port's `OrderListRow` does not change, so buyer history, the customer panel and the pickers answer what they answer today.
 - **Row types are written down three times** for orders: contract, service, screen. Change all three.
+- **Combined cases** (filter with filter, quote with custom field) are written by whichever of the two PRs merges second; both task lists say so.
+- **Reversed ranges** are refused with `400`: net amount, quote amount and created dates.
 - **OpenAPI**: a slice that changes routes or schemas re-records `backend/test/fixtures/openapi-baseline.json` as that test's header says, and the diff is reviewed.
 - **Upgrade notes** (FR-056): 5a names that account managers become visible to everybody who may open the organization list, 5b the same on orders.
 

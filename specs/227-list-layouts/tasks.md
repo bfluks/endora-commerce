@@ -29,27 +29,27 @@ is present.
 | --- | --- | --- | --- |
 | **1a** Preference and kit control | T101–T110 | — | designer |
 | **1b** Organizations | T111–T117 | 1a | designer |
-| **2a** Orders: layout, reference | T201–T210 | 1a | designer |
-| **2b** Orders: net amount | T211–T217 | 2a | — |
-| **3** Orders: source quote | T301–T316 | 2a | **security (own review)** |
+| **2a** Orders: layout, reference | T201–T211 | 1a | designer |
+| **2b** Orders: net amount | T212–T218 | 2a | — |
+| **3** Orders: source quote | T301–T317 | 2a | **security (own review)** |
 | **4** Group defaults | none, deferred | Q-16, staff groups | — |
-| **5a** Managers on organizations | T501–T509 | 1b | security |
-| **5b** Salesperson on orders | T510–T518 | 5a, 2a | security, database |
+| **5a** Managers on organizations | T501–T510 | 1b | security |
+| **5b** Salesperson on orders | T511–T520 | 5a, 2a | security, database |
 | **6a** Views on organizations | T601–T611 | 1b, 2a | — |
 | **6b** Kept order on orders | T612–T616 | 6a | — |
 | **7a** Column option, organizations | T701–T714 | 1b | designer |
 | **7b** Custom fields on orders | T715–T720 | 7a, 2a | security |
 | **8** Branch marker | T801–T806 | 1b | security |
 | **9a** Quotes: layout, columns, sort | T901–T910 | 6b, outside work | designer |
-| **9b** Quotes: filters | T911–T919 | 9a | security, database |
-| **9c** Quotes: custom fields | T920–T924 | 9a, 7a | — |
+| **9b** Quotes: filters | T911–T921 | 9a, 2b, 5b | security, database |
+| **9c** Quotes: custom fields | T922–T926 | 9a, 7a | — |
 | **10** Quotes: product search | T1001–T1011 | 9b | security, database |
 | **11a** Projects: layout | T1101–T1108 | 6b, outside work | designer |
 | **11b** Projects: custom fields | T1109–T1113 | 11a, 7a | — |
 
 **First increment**: 1a and 1b. PRs that change one list screen merge one at a time; each opens by rebasing on `origin/master`.
-Parallel lanes: `OrganizationsList.tsx` (1b, 5a, 6a, 7a, 8) and `OrdersList.tsx` (2a, 2b, 3). Orders files are never edited in the first lane, nor organization files
-in the second. **Shared by both lanes**: `BT/fixtures/openapi-baseline.json`, `KIT/components/index.ts`, `KIT/components/saved-views/`, `CON/saved-list-views.ts`, the core i18n files
+Parallel lanes: `OrganizationsList.tsx` (1b, 5a, 6a, 7a, 8) and `OrdersList.tsx` (2a, 2b, 3, 5b, 6b, 7b). Orders files are never edited in the first lane, nor organization files
+in the second; 5b, 6b and 7b wait for their partner in the first lane. **Shared by both lanes**: `BT/fixtures/openapi-baseline.json`, `KIT/components/index.ts`, `KIT/components/saved-views/`, `CON/saved-list-views.ts`, the core i18n files
 and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *OpenAPI* and the *Pages* pin last.
 
 ---
@@ -108,61 +108,68 @@ and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *Open
 
 ### Phase 2.1 — External reference (PR 2a, backend)
 
-- [ ] T201 Failing case in `BT/integration/orders/external-reference-list-search.test.ts`: a row carries the numbers of both systems, ordered; a reference still without a number is not listed; the CSV has its
+- [ ] T201 Failing case in `BT/integration/orders/external-reference-list-search.test.ts`: an admin list row carries the numbers of both systems, ordered; a reference still without a number is not listed; the CSV has its
   present header. FR-045, FR-046
-- [ ] T202 `externalReferences` in `CON/orders.ts` (`adminOrderRowSchema`, `OrderListRow`), one batched read in `ORD/src/backend/services/order-list-service.ts`, skipped for the export through a `lookups` option;
-  *OpenAPI*. FR-045, FR-061
+- [ ] T202 Failing `BT/integration/orders/order-list-row-fields.test.ts`, over one order that has every new value: the keys of a row in the buyer's own history (`/api/v1/me/customer/orders`), in the customer panel
+  (`/api/v1/admin/customers/:id/orders`) and from `orderListPort` are exactly today's; the admin list row, the control, has the new fields too. Each later PR adds its value to the order and its field to the control. *Defect: a new field
+  reaches a buyer.* FR-051, FR-056, FR-061
+- [ ] T203 `externalReferences` in `adminOrderRowSchema` of `CON/orders.ts`. `OrderListRow` of the port stays as it is; the admin row is a type of its own that extends it. `OrderListService.list` gets the option `adminColumns`, **off by
+  default**, passed by the admin list route only: without it no new field is read or put on a row, the export included. One batched read in `ORD/src/backend/services/order-list-service.ts`; *OpenAPI*. FR-045, FR-061
 
-**Verification**: T201 (integration); `BT/contract/orders/list-and-views.test.ts`.
+**Verification**: T201, T202 (integration); `BT/contract/orders/list-and-views.test.ts`.
 **Checkpoint — review** of the backend block.
 
 ### Phase 2.2 — Layout and views (PR 2a, admin)
 
-- [ ] T203 In `CON/saved-list-views.test.ts`, failing first: a view column of 67 characters passes and one of 81 does not; a sort field keeps 64. Then the bounds in
+- [ ] T204 In `CON/saved-list-views.test.ts`, failing first: a view column of 67 characters passes and one of 81 does not; a sort field keeps 64. Then the bounds in
   `CON/saved-list-views.ts` (FR-016). Failing cases in `AT/components/SavedViewsControl.test.tsx`: `onClear` is called when the view is unselected, deleted and found gone, and not when another is applied. FR-014
-- [ ] T204 `onClear` in `KIT/components/saved-views/SavedViewsControl.tsx`; the `view` layer in `KIT/components/list-layout/` with cases in `resolve-layout.test.ts`: an unordered view is drawn in built-in order and still
+- [ ] T205 `onClear` in `KIT/components/saved-views/SavedViewsControl.tsx`; the `view` layer in `KIT/components/list-layout/` with cases in `resolve-layout.test.ts`: an unordered view is drawn in built-in order and still
   leaves a `hideOnMobile` column off the phone card, an ordered one does not (*defect: an earlier view changes on phones after the upgrade*); a
   change under a view leaves the own layout alone. FR-014, FR-015, FR-016
-- [ ] T205 Failing cases in `AT/modules/orders/OrdersList.saved-views.test.tsx`: a view with columns shows them and clearing brings the own layout back; a view without columns changes no column; no preference is
+- [ ] T206 Failing cases in `AT/modules/orders/OrdersList.saved-views.test.tsx`: a view with columns shows them and clearing brings the own layout back; a view without columns changes no column; no preference is
   written meanwhile. *Defect: opening a colleague's view overwrites my layout.* FR-014, FR-015, FR-058
-- [ ] T206 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: with nothing stored the headers are today's; row selection and the row menu are not in the dialog and stay in place in a reordered layout; a shared or
+- [ ] T207 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: with nothing stored the headers are today's; row selection and the row menu are not in the dialog and stay in place in a reordered layout; a shared or
   saved view stores no `select`. FR-002, FR-007, FR-008
-- [ ] T207 `ORD/src/admin/pages/OrdersList.tsx`: `COLUMN_IDS`, `DEFAULT_VISIBLE` and the `MultiSelect` picker give way to `useListLayout('orders')`; the screen draws `[select, ...layout.columns]`; the external
+- [ ] T208 `ORD/src/admin/pages/OrdersList.tsx`: `COLUMN_IDS`, `DEFAULT_VISIBLE` and the `MultiSelect` picker give way to `useListLayout('orders')`; the screen draws `[select, ...layout.columns]`; the external
   reference column is added. `applyView` no longer falls back to the default set. FR-001, FR-002, FR-015, FR-040, FR-045
-- [ ] T208 [P] *Strings*: `ORD/i18n/`. FR-061
-- [ ] T209 [P] *Pages* of `orders`; `UP/`: views without columns now keep the reader's layout; changesets for admin-kit, contracts, `orders`. FR-062
-- [ ] T210 Walk `quickstart.md` §1 and §2 on orders. FR-009, FR-014
+- [ ] T209 [P] *Strings*: `ORD/i18n/`. FR-061
+- [ ] T210 [P] *Pages* of `orders`; the page says that a saved view draws its columns in the built-in order, and that views saved before PR 6b keep doing so; `UP/`: views without columns now keep the reader's
+  layout; changesets for admin-kit, contracts, `_i18n`, `orders`. FR-062
+- [ ] T211 Walk `quickstart.md` §1 on orders, at 360 px too, and §2 steps 1, 2 and 4. FR-009, FR-014
 
-**Verification**: T203 to T206 (UI, unit); the present `AT/modules/orders/OrdersList.*.test.tsx` and `AT/components/SavedViewsControl.*.test.tsx`.
+**Verification**: T204 to T207 (UI, unit); the present `AT/modules/orders/OrdersList.*.test.tsx` and `AT/components/SavedViewsControl.*.test.tsx`.
 **Checkpoint — review**.
 
 ### Phase 2.3 — Net amount (PR 2b)
 
-- [ ] T211 Failing cases in `CON/orders.test.ts`: a bound without a currency, a reversed range and a third decimal place are refused; equal bounds pass. FR-037, FR-043
-- [ ] T212 Failing `BT/integration/orders/admin-list-net-amount.test.ts`: orders in two currencies on and beside each bound. Rows, total, both counts and the CSV hold the same orders; the gross range still works beside
-  it; a discount does not change the amount. *Defect: 1000 of another currency slips in.* FR-042, FR-043, FR-046
-- [ ] T213 `netMin`, `netMax`, `netCurrency`, `netAmount` in `CON/orders.ts`; the condition in `base` and the row value in `order-list-service.ts`; *OpenAPI*. FR-042, FR-043
-- [ ] T214 Measure the filter on 100 000 orders (research R8). Add `orders (currency, subtotal)` only if the bar there is met; numbers in the pull request. FR-043
-- [ ] T215 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: a range without a valid code is not sent and the field says so; the export link carries the filter; a view restores it. FR-043, FR-046
-- [ ] T216 `KIT/components/amount-range/AmountRangeFilter.tsx`; the column and filter in `OrdersList.tsx`; *Strings* with the label *Goods net, before discount*. FR-037, FR-042, FR-043, FR-061
-- [ ] T217 *Pages* of `orders`: what net amount means; changesets for contracts, admin-kit, `orders`. FR-062
+- [ ] T212 Failing cases in `CON/orders.test.ts`: a bound without a currency, a reversed range and a third decimal place are refused; equal bounds pass. FR-037, FR-043
+- [ ] T213 Failing `BT/integration/orders/admin-list-net-amount.test.ts`: orders in two currencies on and beside each bound. Rows, total, both counts and the CSV hold the same orders; the gross range still works beside
+  it; a discount does not change the amount. *Defect: 1000 of another currency slips in.* With 5b already
+  in: also a net range together with a salesperson; with 3 already in: T307's case with a net range. FR-042, FR-043, FR-046
+- [ ] T214 `netMin`, `netMax`, `netCurrency` and the row field `netAmount` in `CON/orders.ts`; the condition in `base`; the value only with `adminColumns`, and T202's order and control extended; *OpenAPI*. FR-042, FR-043
+- [ ] T215 Measure the filter on 100 000 orders (research R8). Add `orders (currency, subtotal)` only if the bar there is met; numbers in the pull request. FR-043
+- [ ] T216 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: a range without a valid code, or reversed, is not sent and the field says so; the export link carries the filter; a view restores it. FR-043, FR-046
+- [ ] T217 `KIT/components/amount-range/AmountRangeFilter.tsx`, two amounts that are **given** their currency; the column, the filter and beside it the order list's currency box in `OrdersList.tsx`; *Strings* with the label *Goods net, before discount*. FR-037, FR-042, FR-043, FR-061
+- [ ] T218 *Pages* of `orders`: what net amount means; changesets for contracts, admin-kit, `_i18n`, `orders`. FR-062
 
-**Verification**: T211 (unit), T212 (integration), T215 (UI).
-**Checkpoint — review** after T214 and after T217.
+**Verification**: T212 (unit), T202, T213 (integration), T216 (UI).
+**Checkpoint — review** after T215 and after T218.
 
 ---
 
 ## Slice 3 — Orders: the source quote (US2, US3) — PR 3, own security review
 
-The reviewer reads `research.md` R4 and R9 (T1–T9) before Phase 3.1 starts.
+The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
 
 ### Phase 3.1 — What Quote Requests answers
 
 - [ ] T301 `QuoteRequestSourceLookupPort` and `IdCondition` in `CON/quote-requests.ts` per `contracts/ports.md`. FR-054
-- [ ] T302 Failing `BT/integration/quote_requests/source-lookup-port.test.ts`, a table over readers for one fragment. Visible: administrator with everything, with `rfqs:read` only, with `rfqs:handle` only, and one who sees
-  the quote through `rfqs:see_all`. Nothing: setting *own* and a colleague's quote; organization out of reach; neither permission; a customer; an API key; the system. `numberCondition` and `numbersOf` agree for every
-  row. *Defect: the visibility rule lets a caller that is no administrator, or one without quote rights, through.* FR-050, FR-053, FR-054
-- [ ] T303 Same file: `%`, `_`, `\` and a quote mark are taken literally; any case matches; a one-letter fragment matches every visible quote, with no limit. FR-044
+- [ ] T302 Failing `BT/integration/quote_requests/source-lookup-port.test.ts`, a table over readers for one fragment. **Found**: an administrator with everything; with `rfqs:read` only; with `rfqs:handle` only; with setting *own* and
+  `rfqs:see_all`; an excluded-set and an allowed-set scope that reach the organization. **Nothing**: setting *own* and a colleague's quote; an excluded-set and an allowed-set scope that do not reach it, with setting *everyone*; an empty
+  set; neither permission; a customer; an API key; the system, also when it acts for an administrator. **Throws**: an unresolved scope. `numberCondition` and `numbersOf` agree in every row. *Defect: a reader without the right to a quote
+  finds it by number.* FR-050, FR-053, FR-054
+- [ ] T303 Same file: `%`, `_`, `\` and a quote mark are taken literally; any case matches; a one-letter fragment matches every visible quote, with no limit; a fragment that no quote holds gives a
+  condition, not `null`. FR-044
 - [ ] T304 Failing unit `QR/src/backend/services/quote-request-source-lookup.test.ts`: a permission or setting read that rejects, and a missing context, reject both methods. FR-054
 - [ ] T305 `QR/src/backend/services/quote-request-source-lookup.ts` over `quoteVisibilitySql`, `orgScopeSql` and the permission reader; provided in `QR/src/backend/index.ts`. FR-050, FR-053, FR-054
 
@@ -171,30 +178,32 @@ The reviewer reads `research.md` R4 and R9 (T1–T9) before Phase 3.1 starts.
 
 ### Phase 3.2 — The order list
 
-- [ ] T306 Failing `BT/integration/orders/source-quote-hidden.test.ts`. Two orders alike, one from a hidden quote, one from none. For a reader who may not see it, and for each of: no search, the whole number, one digit of
-  it, every sort, page size 1 page by page, a status and a payment filter: the request is answered twice, once with the order's source set to
-  the hidden quote and once with it set to `null`; the two whole answers are equal, rows, `sourceQuote`, total, `counts` and `paymentStatusCounts`. The control reader finds the order and gets the
-  number. *Defect: any answer gives a hidden quote away.* FR-044, FR-051, FR-052, FR-053
-- [ ] T307 Same file: the CSV body, `x-export-row-count` and `x-export-truncated` for the same searches; the control reader's CSV holds the order and the present columns. FR-046, FR-052
-- [ ] T308 Failing case in `BT/integration/orders/order-list-port-explicit-scope.test.ts`: `orderListPort` with a visible quote's number finds nothing by it. *Defect: customer history or a picker starts searching quotes.* FR-051, FR-054
-- [ ] T309 Failing unit in `ORD/src/backend/services/order-list-service.source-quote.test.ts`: a lookup that rejects fails the list; with the accessor answering `null` (module off) the list works. FR-054, FR-060
-- [ ] T310 `sourceQuote` in `CON/orders.ts`; in `order-list-service.ts` the option `includeSourceQuotes`, the condition in the `or` of `q` inside `base`, a fresh raw fragment per statement, and the batched cells;
-  `order-export-service.ts` passes the option without cells; the list and export routes set it, `orderListPort` and `prompt-tools.ts` do not. FR-044, FR-046, FR-051 to FR-053
-- [ ] T311 `ORD/src/backend/index.ts`: accessor behind `effectiveState.isPresent('quote_requests')`; `ORD/src/manifest.ts`: the `degrades-without` entry; *OpenAPI*. FR-060
-- [ ] T312 Off state in `BT/integration/quote_requests/off-state.test.ts`: with the module off the order list answers `sourceQuote: null` and a search by the number finds nothing; back on, it is found. FR-060
-- [ ] T313 Measure the search with a one-letter and a whole number (research R8); a trigram index on `quote_requests.business_id` only if the bar is met. FR-044
+- [ ] T306 Failing `BT/integration/orders/source-quote-hidden.test.ts`, a table over the **three reasons** a quote is hidden: setting *own*; the quote's organization out of reach while the order's is in reach; neither quote permission. For each, and for
+  no search, the whole number, one digit of it, every sort, page size 1 page by page, a status and a payment filter: the request is answered twice, once with the order's source set to the hidden quote and once with it set to `null`. The two
+  whole answers are equal: rows, `sourceQuote`, total, `counts` and `paymentStatusCounts`. For each reason a control reader finds the order and gets the number. *Defect: any answer gives a hidden quote away.* FR-044, FR-051, FR-052, FR-053
+- [ ] T307 Same file, combined cases. **Whoever merges second writes each**, this PR or the other one: with 2b, the whole number together with a net range; with 5b, together with a salesperson, each for a hidden and a visible quote; with 7b, the
+  case of T717. FR-043, FR-044, FR-052, FR-059
+- [ ] T308 Same file: the CSV body, `x-export-row-count` and `x-export-truncated` for the same searches; the control reader's CSV holds the order and the present columns. FR-046, FR-052
+- [ ] T309 Failing case in `BT/integration/orders/order-list-port-explicit-scope.test.ts`: `orderListPort` with a visible quote's number finds nothing by it, while the admin list, the positive control, finds that
+  order for the same administrator. *Defect: customer history or a picker starts searching quotes.* FR-051, FR-054
+- [ ] T310 Failing unit in `ORD/src/backend/services/order-list-service.source-quote.test.ts`: a lookup that rejects fails the list; with the accessor answering `null` (module off) the list works. FR-054, FR-060
+- [ ] T311 `sourceQuote` in `CON/orders.ts`; in `order-list-service.ts` the option `includeSourceQuotes`, off by default: the condition in the `or` of `q` inside `base`, a fresh raw fragment per statement. The list and export routes set
+  it; `orderListPort` and `prompt-tools.ts` do not. The batched cells belong to `adminColumns`, so the list route alone gets them; T202's order and control extended. FR-044, FR-046, FR-051 to FR-053
+- [ ] T312 `ORD/src/backend/index.ts`: accessor behind `effectiveState.isPresent('quote_requests')`; `ORD/src/manifest.ts`: the `degrades-without` entry; *OpenAPI*. FR-060
+- [ ] T313 Off state in `BT/integration/quote_requests/off-state.test.ts`: with the module off the order list answers `sourceQuote: null` and a search by the number finds nothing; back on, it is found. FR-060
+- [ ] T314 Measure the search with a one-letter and a whole number (research R8); a trigram index on `quote_requests.business_id` only if the bar is met. FR-044
 
-**Verification**: T306 to T308, T312 (integration), T309 (unit); `BT/integration/orders/external-reference-list-search.test.ts`.
-**Checkpoint — security review** of the whole backend block, against T1–T9.
+**Verification**: T202, T306 to T309, T313 (integration), T310 (unit); `BT/integration/orders/external-reference-list-search.test.ts`.
+**Checkpoint — security review** of the whole backend block, against research R9.
 
 ### Phase 3.3 — The screen and the documents
 
-- [ ] T314 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: the column is offered with either quote permission, and not with neither or with the module off; a layout naming it survives a change made meanwhile;
+- [ ] T315 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: the column is offered with either quote permission, and not with neither or with the module off; a layout naming it survives a change made meanwhile;
   the number links to the quote; an empty cell for `null`. FR-005, FR-040, FR-053, FR-060
-- [ ] T315 The column in `OrdersList.tsx`; the search hint names quote numbers only for a reader who is offered the column; *Strings*. FR-040, FR-044, FR-061
-- [ ] T316 *Pages* of `orders` and `quote_requests`: who sees a source quote, and that a hidden one reads as none; changesets for contracts, `orders`, `quote_requests`; `quickstart.md` §4. FR-062
+- [ ] T316 The column in `OrdersList.tsx`; the search hint names quote numbers only for a reader who is offered the column; *Strings*. FR-040, FR-044, FR-061
+- [ ] T317 *Pages* of `orders` and `quote_requests`: who sees a source quote, and that a hidden one reads as none; changesets for contracts, `orders`, `quote_requests`; `quickstart.md` §4. FR-062
 
-**Verification**: T314 (UI).
+**Verification**: T315 (UI).
 **Checkpoint — review**; merge only with the security review closed.
 
 ---
@@ -212,46 +221,49 @@ The reviewer reads `research.md` R4 and R9 (T1–T9) before Phase 3.1 starts.
 - [ ] T501 `OrganizationAccountManagersPort` and `AccountManagers` in `CON/organizations.ts` per `contracts/ports.md`. FR-025
 - [ ] T502 Failing `BT/integration/organizations/account-managers.test.ts`, over a tree of three levels: own managers win over the parent's; none takes the nearest above, marked; two are named in name order; a deactivated one is named; an
   organization with an unreadable path gives only its own. For a representative **without** roll-up whose branch lies under a head office of somebody else, that head office is skipped and a reachable one above it is used; with
-  nothing reachable: none. *Defect: the governor table's answer names a manager out of reach.* FR-025, FR-057
-- [ ] T503 Same file: for every organization and reader above, `condition` finds an organization by a manager exactly when `managersOf` names them, and by *unassigned* exactly when it names nobody. FR-025
-- [ ] T504 Same file: 10 and 200 organizations take the same number of statements. FR-026
-- [ ] T505 `ORG/src/backend/services/account-managers.ts` (`effectiveManagersSql`, the port), provided in `ORG/src/backend/index.ts`; names through `adminUserReadPort.findByIds`. FR-025, FR-026
-- [ ] T506 Failing case in `BT/contract/organizations/sales-reps-reach.contract.test.ts`: a reader with `customers:read` alone gets `accountManagers` on the list, id and name only, and `/sales-reps` still answers `403`. Then the
+  nothing reachable: none. *Defect: a manager out of reach is named.* A deleted organization has no entry, and one above is skipped by the walk. FR-025, FR-057
+- [ ] T503 Same file, the caller: a customer, an API key and the system, also acting for an administrator, get nothing from all three methods; a missing context and an unresolved scope throw; for an administrator, the control, all three answer. FR-055, FR-057
+- [ ] T504 Same file: for every organization and reader above, `condition` finds an organization by a manager exactly when `managersOf` names them, and by *unassigned* exactly when it names nobody. A deleted organization is found as *unassigned* and by no manager, as its cell is empty. *Defect: orders of a deleted organization vanish from both choices.* FR-025
+- [ ] T505 Same file: 10 and 200 organizations take the same number of statements. FR-026
+- [ ] T506 `ORG/src/backend/services/account-managers.ts` (`effectiveManagersSql`, the port), provided in `ORG/src/backend/index.ts`; names through `adminUserReadPort.findByIds`. FR-025, FR-026
+- [ ] T507 Failing case in `BT/contract/organizations/sales-reps-reach.contract.test.ts`: a reader with `customers:read` alone gets `accountManagers` on the list, id and name only, and `/sales-reps` still answers `403`. Then the
   row field in `ORG/src/backend/routes.admin.ts`; *OpenAPI*. FR-024, FR-056
 
-**Verification**: T502 to T504 (integration), T506 (contract).
+**Verification**: T502 to T505, T503 (integration), T507 (contract).
 **Checkpoint — security review** of the reach rule.
 
 ### Phase 5.2 — Organizations (PR 5a, admin)
 
-- [ ] T507 Failing case in `AT/modules/organizations/organizations-list-layout.test.tsx`: the column is off at first; both names and the word *inherited* are readable text. FR-024, FR-025
-- [ ] T508 `KIT/components/account-managers/AccountManagersCell.tsx`; the column in `OrganizationsList.tsx`; *Strings*. FR-024, FR-061
-- [ ] T509 *Pages* of `organizations` (whose managers show, and to whom); `UP/`: managers are now visible to everybody who may open the list; changesets for contracts, admin-kit, `organizations`. FR-056, FR-062
+- [ ] T508 Failing case in `AT/modules/organizations/organizations-list-layout.test.tsx`: the column is off at first; both names and the word *inherited* are readable text. FR-024, FR-025
+- [ ] T509 `KIT/components/account-managers/AccountManagersCell.tsx`; the column in `OrganizationsList.tsx`; *Strings*. FR-024, FR-061
+- [ ] T510 *Pages* of `organizations` (whose managers show, and to whom); `UP/`: managers are now visible to everybody who may open the list; changesets for contracts, admin-kit, `_i18n`, `organizations`. FR-056, FR-062
 
-**Verification**: T507 (UI).
+**Verification**: T508 (UI).
 **Checkpoint — review**.
 
 ### Phase 5.3 — Orders (PR 5b)
 
-- [ ] T510 Failing `BT/integration/orders/admin-list-salesperson.test.ts`: by a manager, by two, by *nobody*, by both kinds; with a net range beside it if 2b is in; rows, total, both counts and CSV agree; an inherited manager finds the
-  branch's order. FR-041, FR-043, FR-046
-- [ ] T511 Same file: a representative asks for a colleague who manages only organizations out of reach: no row; `GET …/orders/salespeople` does not name that colleague and names one who shares an organization. FR-055, FR-058
-- [ ] T512 Failing case in `BT/contract/orders/list-and-views.test.ts`: the options answer needs `orders:read` and nothing more; `403` without. FR-055, FR-056
-- [ ] T513 `salespersonId`, `salespersonUnassigned`, `salespeople` in `CON/orders.ts`; the condition in `base`, cells per page, not for the export; the options route before `/:id` in `ORD/src/backend/routes.ts`; *OpenAPI*. FR-041, FR-043, FR-055
-- [ ] T514 Measure the filter on 10 000 organizations and 100 000 orders. Over the bar: rewrite the condition to start from the chosen managers' organizations (research R8), with T503 as the proof. FR-026
+- [ ] T511 Failing `BT/integration/orders/admin-list-salesperson.test.ts`: by a manager, by two, by *nobody*, by both kinds; rows, total, both counts and CSV agree; an inherited manager finds the
+  branch's order. With 2b already in: also together with a net range; with 3 already in: T307's case with a salesperson. FR-041, FR-043, FR-046
+- [ ] T512 Same file: a representative asks for a colleague who manages only organizations out of reach: no row; `GET …/orders/salespeople` does not name that colleague and names one who shares an organization. Somebody assigned only to a deleted
+  organization is not offered, and that organization's orders are found neither by them nor by *nobody*; a deactivated manager is offered. FR-055, FR-058
+- [ ] T513 [P] Failing cases in `CON/orders.test.ts`: a `salespersonId` that is no uuid and a 51st value are refused; 50 pass. FR-043
+- [ ] T514 Failing case in `BT/contract/orders/list-and-views.test.ts`: the options answer needs `orders:read` and nothing more; `403` without. FR-055, FR-056
+- [ ] T515 `salespersonId` (uuid, at most 50), `salespersonUnassigned` and the row field `salespeople` in `CON/orders.ts`; the condition in `base`; cells only with `adminColumns`, and T202's order and control extended; the options route before `/:id` in `ORD/src/backend/routes.ts`; *OpenAPI*. FR-041, FR-043, FR-055
+- [ ] T516 Measure the filter on 10 000 organizations and 100 000 orders. Over the bar: rewrite the condition to start from the chosen managers' organizations (research R8), with T504 as the proof. FR-026
 
-**Verification**: T510, T511 (integration), T512 (contract).
+**Verification**: T202, T511, T512 (integration), T513 (unit), T514 (contract).
 **Checkpoint — review** by security and database.
 
 ### Phase 5.4 — The order screen (PR 5b)
 
-- [ ] T515 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: the filter sends ids and *nobody*; a loaded view with an id that is not an option says *unavailable*, still sends it, and can be cleared; a failed options read leaves the list
+- [ ] T517 Failing cases in `AT/modules/orders/OrdersList.test.tsx`: the filter sends ids and *nobody*; a loaded view with an id that is not an option says *unavailable*, still sends it, and can be cleared; a failed options read leaves the list
   working. FR-043, FR-058
-- [ ] T516 Column and filter in `OrdersList.tsx`; saved-view state carries the filter. FR-040, FR-041, FR-043
-- [ ] T517 [P] *Strings*. FR-061
-- [ ] T518 [P] *Pages* of `orders`: *salesperson* is the organization's managers at the time of reading; `UP/`; changesets for contracts, `orders`. FR-056, FR-062
+- [ ] T518 `KIT/components/salesperson-filter/SalespersonFilter.tsx`, which is given its options and value and knows no endpoint, so slice 9 uses it too; column and filter in `OrdersList.tsx`; saved-view state carries the filter. FR-040, FR-041, FR-043
+- [ ] T519 [P] *Strings* of `ORD/i18n/` and the kit. FR-061
+- [ ] T520 [P] *Pages* of `orders`: *salesperson* is the organization's managers at the time of reading; `UP/`; changesets for contracts, admin-kit, `_i18n`, `orders`. FR-056, FR-062
 
-**Verification**: T515 (UI).
+**Verification**: T517 (UI).
 **Checkpoint — review**.
 
 ---
@@ -288,7 +300,7 @@ The reviewer reads `research.md` R4 and R9 (T1–T9) before Phase 3.1 starts.
 - [ ] T613 Migration `--module orders --name order_list_saved_views_columns_ordered`; entity, `CON/orders.ts`, `order-list-view-service.ts`; *OpenAPI*. FR-016
 - [ ] T614 Failing case in `AT/modules/orders/OrdersList.saved-views.test.tsx`: an earlier view stored in click order draws the built-in order; a new one draws its own. *Defect: an upgrade reorders everybody's views.* FR-016
 - [ ] T615 `OrdersList.tsx` sends and reads the mark. FR-016
-- [ ] T616 *Pages* of `orders`; changesets for contracts, `orders`. FR-062
+- [ ] T616 *Pages* of `orders`: a view saved from now on keeps its order, an earlier one keeps the built-in order; changesets for contracts, `orders`; walk `quickstart.md` §2 step 3. FR-016, FR-062
 
 **Verification**: T612 (contract), T614 (UI).
 **Checkpoint — review**.
@@ -306,14 +318,14 @@ The reviewer reads `research.md` R4 and R9 (T1–T9) before Phase 3.1 starts.
 - [ ] T705 The option in `custom-field-definition-apply.ts`, `custom-field-definition.service.ts`, `commands/definition-commands.ts`, `routes.admin.ts` and wherever a definition is copied, exported or imported with `list_filter`
   (`grep -rn listFilter CF/src`). FR-028
 - [ ] T706 Failing `CF/src/backend/services/custom-field-list-column.service.test.ts`: `hidden` is not offered, `read` and `edit` are; a type without the marker, or of an absent owner, offers none. Then the service and port. FR-029, FR-030
-- [ ] T707 Failing case in `BT/contract/organizations/custom-field-filters.contract.test.ts`: `GET …/organizations/custom-field-columns` needs both permissions; then the route; *OpenAPI*. FR-030
+- [ ] T707 Failing case in `BT/contract/organizations/custom-field-filters.contract.test.ts`: once a field is marked, `GET …/organizations/custom-field-columns` returns it, and not an unmarked one; the route needs both permissions; then the route; *OpenAPI*. FR-030
 
 **Verification**: T702, T706 (unit), T704 (integration), T707 (contract).
 **Checkpoint — review** of the backend block.
 
 ### Phase 7.2 — The form and organizations (PR 7a, admin)
 
-- [ ] T708 Failing `AT/kit/kit-custom-field-cell.test.tsx`: a choice shows its label in the reader's language; a value of a removed choice shows as stored; long text opens by keyboard; no value shows the usual dash. FR-031
+- [ ] T708 Failing `AT/kit/kit-custom-field-cell.test.tsx`: a choice shows its label, a date, a number and yes/no their form, each in the reader's language; a value of a removed choice shows as stored; long text opens by keyboard; no value shows the usual dash. FR-031
 - [ ] T709 `KIT/components/custom-field-values/CustomFieldCell.tsx` and `useCustomFieldColumns` beside `useCustomFieldListFilterFields`. FR-031
 - [ ] T710 Failing case in `AT/modules/custom_fields/CustomFieldsPage.list-filter.test.tsx`: the switch is there for an organization field and not for a page builder field or another type. Then `DefinitionBehaviourFields.tsx`,
   `definition-draft.ts`; the hint says that it is not access control, and that a carried value is the order's own. FR-028, FR-029, FR-059
@@ -321,7 +333,7 @@ The reviewer reads `research.md` R4 and R9 (T1–T9) before Phase 3.1 starts.
   twice; when that read fails the list opens without the column and a change keeps the id; mark gone and back brings the column back in its place. FR-005, FR-006, FR-011, FR-029, FR-030
 - [ ] T712 The columns in `OrganizationsList.tsx`. FR-030, FR-031
 - [ ] T713 [P] *Strings* of `CF/i18n/` and the kit. FR-061
-- [ ] T714 [P] *Pages* of `custom_fields` (the option, `hidden` is not protection, a carried value, how an outside system fills a read-only field) and `organizations`; changesets for contracts, admin-kit, `custom_fields`, `organizations`.
+- [ ] T714 [P] *Pages* of `custom_fields` (the option, `hidden` is not protection, a carried value, how an outside system fills a read-only field) and `organizations`; changesets for contracts, admin-kit, `_i18n`, `custom_fields`, `organizations`.
   FR-032, FR-033, FR-059, FR-062
 
 **Verification**: T708, T710, T711 (UI).
@@ -329,15 +341,18 @@ The reviewer reads `research.md` R4 and R9 (T1–T9) before Phase 3.1 starts.
 
 ### Phase 7.3 — Orders (PR 7b)
 
-- [ ] T715 Failing cases in `BT/contract/orders/custom-field-filters.test.ts`: a row holds the offered field's value and not another field's; without `custom_fields:read` the row has no `customFieldValues`; the columns route needs both permissions.
-  *Defect: marking one field publishes all.* FR-029, FR-030
-- [ ] T716 Registry marker for `order`; `customFieldValues` in `CON/orders.ts`; values cut in `order-list-service.ts` when the route found the permission; the route; *OpenAPI*. Extend T702's table. FR-028, FR-030
-- [ ] T717 Failing case in `BT/integration/orders/source-quote-hidden.test.ts` if slice 3 is in: a value carried from a hidden quote is on the order's row as its own, and `sourceQuote` is still `null`. FR-051, FR-059
+- [ ] T715 Failing cases in `BT/contract/orders/custom-field-filters.test.ts`: a row holds the offered field's value and not that of an unmarked field, nor of a marked one whose admin access is
+  `hidden`, both of which have a value; without `custom_fields:read` the row has no `customFieldValues`; the columns route needs both permissions.
+  *Defect: the row carries fields the list does not offer.* FR-029, FR-030
+- [ ] T716 Registry marker for `order`; `customFieldValues` in `CON/orders.ts`; values of offered fields in `order-list-service.ts`, only with `adminColumns` and when the route found the permission; the route; T202's order and
+  control extended; *OpenAPI*. Extend T702's table. FR-028, FR-030
+- [ ] T717 Failing case in `BT/integration/orders/source-quote-hidden.test.ts`: a value carried from a hidden quote is on the order's row as its own, and `sourceQuote` is still `null`. If slice 3 is not in yet, PR 3 writes it
+  with T306. FR-051, FR-059
 - [ ] T718 The columns in `OrdersList.tsx`, with one case in `AT/modules/orders/OrdersList.custom-field-filters.test.tsx`: offered and shown from the row. FR-030, FR-031
 - [ ] T719 [P] *Strings*. FR-061
 - [ ] T720 [P] *Pages* of `orders`; changesets for contracts, `custom_fields`, `orders`. FR-062
 
-**Verification**: T715 (contract), T717 (integration), T718 (UI).
+**Verification**: T715 (contract), T202, T717 (integration), T718 (UI).
 **Checkpoint — review**.
 
 ---
@@ -371,54 +386,58 @@ Starts when issue #3659 and the filter PR of `specs/225-quote-decline-reasons/` 
 
 ### Phase 9.1 — Layout, created, salesperson, sort (PR 9a)
 
-- [ ] T901 **Re-check**: read the then-current `QR/src/admin/pages/RfqList.tsx`, `rfq-admin-service.ts` (`listAll`), `CON/quote-requests.ts`, and what the screens PR of `specs/208-quote-line-editing/` touches. Correct `contracts/admin-api.md` §5, the column table and
-  tasks T902 to T1011. Note the helper that turns days into bounds in the reporting time zone. FR-034 to FR-039
-- [ ] T902 Failing cases in `BT/contract/quote_requests/admin-list-paging.test.ts`: by created in both directions with equal times, page size 1, every quote once; the row names the assignee, and `null` for none. FR-034, FR-035
-- [ ] T903 `createdAt` sorts and `assignee` in `CON/quote-requests.ts` and `rfq-admin-service.ts`, names in one read; *OpenAPI*. FR-034, FR-035
-- [ ] T904 Failing case in `BT/contract/quote_requests/list-views.test.ts` for the mark, as T612; migration `--module quote_requests --name quote_request_list_saved_views_columns_ordered`; entity, schema, service. FR-016
-- [ ] T905 Measure the created sort on 50 000 quotes; `quote_requests (created_at, id)` only if the bar is met. FR-034
+- [ ] T901 **Re-check**: read the then-current `QR/src/admin/pages/RfqList.tsx`, `rfq-admin-service.ts` (`listAll`), `CON/quote-requests.ts`, and what the screens PR of `specs/208-quote-line-editing/` touches. List what differs from
+  `contracts/admin-api.md` §5, the column table and the tasks of slices 9 and 10. Note the helper that turns days into bounds in the reporting time zone. FR-034 to FR-039
+- [ ] T902 An **architect** corrects the contracts, plan and tasks of slices 9 and 10 from T901; a fresh `speckit.analyze` runs. **T903 does not start before it is clean.** FR-034 to FR-039
+- [ ] T903 Failing cases in `BT/contract/quote_requests/admin-list-paging.test.ts`: by created in both directions with equal times, page size 1, every quote once; the row names the assignee, a deactivated one too, and `null` for none. FR-034, FR-035
+- [ ] T904 `createdAt` sorts and `assignee` in `CON/quote-requests.ts` and `rfq-admin-service.ts`, names in one read; *OpenAPI*. FR-034, FR-035
+- [ ] T905 Failing case in `BT/contract/quote_requests/list-views.test.ts` for the mark, as T612; migration `--module quote_requests --name quote_request_list_saved_views_columns_ordered`; entity, schema, service. FR-016
+- [ ] T906 Measure the created sort on 50 000 quotes; `quote_requests (created_at, id)` only if the bar is met. FR-034
 
-**Verification**: T902, T904 (contract).
+**Verification**: T903, T905 (contract).
 **Checkpoint — review** of the backend block.
 
-- [ ] T906 Failing cases in `AT/modules/quote_requests/RfqList.saved-views.test.tsx`: today's headers with nothing stored; an earlier view in built-in order; a view leaves the own layout alone, also for a reader who may only apply views. FR-002, FR-014 to FR-016
-- [ ] T907 `useListLayout('quote-requests')`, both columns and the sort in `RfqList.tsx`. FR-001, FR-034, FR-035
-- [ ] T908 Off state in `BT/integration/quote_requests/off-state.test.ts`: a layout stored for `quote-requests` is still there when the module is back. FR-060
+- [ ] T907 Failing cases in `AT/modules/quote_requests/RfqList.saved-views.test.tsx`: today's headers with nothing stored; an earlier view in built-in order; a view leaves the own layout alone, also for a reader who may only apply views. FR-002, FR-014 to FR-016
+- [ ] T908 `useListLayout('quote-requests')`, both columns and the sort in `RfqList.tsx`; walk `quickstart.md` §1 on quotes, at 360 px and by keyboard. FR-001, FR-009, FR-034, FR-035
 - [ ] T909 [P] *Strings*. FR-061
 - [ ] T910 [P] *Pages* of `quote_requests`: *salesperson* is the assignee; changesets for contracts, `quote_requests`. FR-062
 
-**Verification**: T906 (UI), T908 (integration).
+**Verification**: T907 (UI). The list and view routes already have their off-state case in `BT/integration/quote_requests/off-state.test.ts`; this PR adds no route.
 **Checkpoint — review**.
 
 ### Phase 9.2 — Filters (PR 9b)
 
 - [ ] T911 Failing `BT/integration/quote_requests/list-sales-filters.test.ts`, amount: on and beside each bound; a quote with no price is not in a range from 0, one of 0.00 is; a partly priced one is judged by the amount its row shows; another
-  currency is out; no currency is `400`. *Defect: the sort's `coalesce` makes priceless quotes match.* FR-036, FR-037
+  currency is out; no currency and a reversed range are `400`. *Defect: the sort's `coalesce` makes priceless quotes match.* FR-036, FR-037
 - [ ] T912 Same file, created: a quote made at 23:30 and one at 00:30 of the reporting zone, over a clock change; both end days included; UTC with `analytics` off. FR-036
-- [ ] T913 Same file, salesperson: by one, two, *nobody*; all filters together; total equals rows. Setting *own*: a filter by a colleague of hidden quotes gives no row and total 0, and `GET …/assignees` does not name them, but names one of a visible quote. FR-036, FR-050, FR-055
-- [ ] T914 The parameters in `CON/quote-requests.ts`; conditions in the `and` list of `listAll` after `quoteVisibilityWhere`; the sum without `coalesce`; the zone helper found in T901; the options route; *OpenAPI*. FR-036, FR-037, FR-050, FR-055
-- [ ] T915 Measure assignee and amount filters (research R8); add only what meets the bar. FR-036
+- [ ] T913 Same file, salesperson: by one, two, a deactivated one, *nobody*; all filters together; total equals rows. Setting *own*: a filter by a colleague of hidden quotes gives no row and total 0, and `GET …/assignees` does not name them, but names one of a visible quote, deactivated or not. FR-036, FR-050, FR-055
+- [ ] T914 Same file, setting *everyone*: for an excluded-set and an allowed-set reader, somebody assigned only to quotes out of reach is not in `/assignees` and filters to nothing; one assigned to a quote in reach is offered. FR-050, FR-055
+- [ ] T915 Failing cases: in `BT/contract/quote_requests/admin-list-paging.test.ts`, `GET …/assignees` is `403` with neither quote permission, answers with either, and is not read as a quote id; in `CON/quote-requests.test.ts`, an `assigneeId` that is
+  no uuid, a 51st value, and reversed amount and created ranges are refused. FR-036, FR-037, FR-055
+- [ ] T916 The parameters (`assigneeId` uuid, at most 50) in `CON/quote-requests.ts`; conditions in the `and` list of `listAll` after `quoteVisibilityWhere`; the sum without `coalesce`; the zone helper found in T901; the options route behind the list's own permission, through its reach and visibility, registered before `/:id`;
+  its row in the route table of `BT/integration/quote_requests/off-state.test.ts`; *OpenAPI*. FR-036, FR-037, FR-050, FR-055, FR-060
+- [ ] T917 Measure assignee and amount filters (research R8); add only what meets the bar. FR-036
 
-**Verification**: T911 to T913 (integration).
+**Verification**: T911 to T913, T914, the off-state file (integration), T915 (contract, unit).
 **Checkpoint — review** by security and database.
 
-- [ ] T916 Failing `AT/modules/quote_requests/RfqList.sales-filters.test.tsx`: the range uses the list's one currency box and is not sent without it; an unknown salesperson in a shared view reads *unavailable*; a view restores all three. FR-036, FR-037, FR-058
-- [ ] T917 The filters in `RfqList.tsx` with the parts of 2b and 5b. FR-036, FR-037
-- [ ] T918 [P] *Strings*. FR-061
-- [ ] T919 [P] *Pages* of `quote_requests`: what net amount and salesperson mean here; changesets for contracts, `quote_requests`. FR-062
+- [ ] T918 Failing `AT/modules/quote_requests/RfqList.sales-filters.test.tsx`: the range uses the list's one currency box and is not sent without it or when reversed; an unknown salesperson in a shared view reads *unavailable*; a view restores all three. FR-036, FR-037, FR-058
+- [ ] T919 The filters in `RfqList.tsx` with `AmountRangeFilter` of 2b, given the list's currency filter, and `SalespersonFilter` of 5b. FR-036, FR-037
+- [ ] T920 [P] *Strings*. FR-061
+- [ ] T921 [P] *Pages* of `quote_requests`: what net amount and salesperson mean here; changesets for contracts, `quote_requests`. FR-062
 
-**Verification**: T916 (UI).
+**Verification**: T918 (UI).
 **Checkpoint — review**.
 
 ### Phase 9.3 — Custom fields (PR 9c)
 
-- [ ] T920 Failing cases in `BT/contract/quote_requests/custom-field-filters.test.ts`, as T715. FR-029, FR-030
-- [ ] T921 Registry marker for `quote_request` (extend T702's table), values cut in `listAll`, the route; *OpenAPI*. FR-028, FR-030
-- [ ] T922 The columns in `RfqList.tsx`, one case in `AT/modules/quote_requests/RfqList.custom-field-filters.test.tsx`. FR-030, FR-031
-- [ ] T923 [P] *Strings*. FR-061
-- [ ] T924 [P] *Pages* of `quote_requests`: a quote's subject as a custom field; changesets for contracts, `custom_fields`, `quote_requests`. FR-032, FR-062
+- [ ] T922 Failing cases in `BT/contract/quote_requests/custom-field-filters.test.ts`, as T715. FR-029, FR-030
+- [ ] T923 Registry marker for `quote_request` (extend T702's table), values of offered fields in `listAll`, the route and its row in the route table of `BT/integration/quote_requests/off-state.test.ts`; *OpenAPI*. FR-028, FR-030, FR-060
+- [ ] T924 The columns in `RfqList.tsx`, one case in `AT/modules/quote_requests/RfqList.custom-field-filters.test.tsx`. FR-030, FR-031
+- [ ] T925 [P] *Strings*. FR-061
+- [ ] T926 [P] *Pages* of `quote_requests`: a quote's subject as a custom field; changesets for contracts, `custom_fields`, `quote_requests`. FR-032, FR-062
 
-**Verification**: T920 (contract), T922 (UI).
+**Verification**: T922 (contract), the off-state file (integration), T924 (UI).
 **Checkpoint — review**.
 
 ---
@@ -439,11 +458,10 @@ Starts when issue #3659 and the filter PR of `specs/225-quote-decline-reasons/` 
 - [ ] T1004 Failing `BT/integration/quote_requests/list-product-search.test.ts`: quotes with A, A+B, A+B+C and terms A and B give the last two, three terms only the last; one line may hold two terms; a variant's code finds its line and not
   another variant's; a stored name finds a line whose product was renamed or deleted; a stored variant label finds its line. FR-038, FR-039
 - [ ] T1005 Same file, setting *own*: a hidden quote with the product changes neither rows nor total; a reader with `rfqs:see_all` gets it. A line of a product outside the reader's product visibility on a visible quote is found. FR-050
-- [ ] T1005a Off state in `BT/integration/quote_requests/off-state.test.ts`: with the module off the list with `product` answers the platform's module-disabled response; back on, the search works. FR-060
 - [ ] T1006 `product` in `CON/quote-requests.ts` with cases in `CON/quote-requests.test.ts` (a fourth term and 101 characters refused, empty ones dropped); one `exists` per term in `listAll`; *OpenAPI*. FR-038, FR-039
 - [ ] T1007 Measure one common letter, one code and three terms on 250 000 lines; `quote_request_items (product_id)` or a trigram on `product_name` only if the bar is met. FR-038
 
-**Verification**: T1004, T1005, T1005a (integration), T1006 (unit).
+**Verification**: T1004, T1005 (integration), T1006 (unit).
 **Checkpoint — review** by security and database.
 
 ### Phase 10.3 — The screen
@@ -453,7 +471,7 @@ Starts when issue #3659 and the filter PR of `specs/225-quote-decline-reasons/` 
 - [ ] T1010 [P] *Strings*. FR-061
 - [ ] T1011 [P] *Pages* of `quote_requests`: what a term matches; changesets for contracts, `catalog`, `quote_requests`. FR-062
 
-**Verification**: T1008 (UI).
+**Verification**: T1008 (UI). No new route, so no new off-state case: the list route already has one.
 **Checkpoint — review**.
 
 ---
@@ -464,32 +482,32 @@ Starts when the computed-value PR of `specs/223-project-value-and-parties/` is o
 
 ### Phase 11.1 — Layout and views (PR 11a)
 
-- [ ] T1101 **Re-check**: read the then-current `PRJ/src/admin/pages/ProjectsList.tsx`, `PRJ/src/admin/lib/list-filters.ts`, `CON/projects.ts`, the list's page-size id and how 223 answers an unavailable value and sorts by it. Correct `contracts/`, `data-model.md` §3 and the tasks
-  below. FR-047, FR-048
-- [ ] T1102 Failing cases in `BT/integration/projects/saved-views.test.ts`: a view keeps columns and the mark; an earlier one names no columns. FR-015, FR-016
-- [ ] T1103 Migration `--module projects --name project_list_saved_views_columns` (`visible_columns` **and** `columns_ordered`); entity, `CON/projects.ts`, `project-list-view-service.ts`; *OpenAPI*. FR-016, FR-047
+- [ ] T1101 **Re-check**: read the then-current `PRJ/src/admin/pages/ProjectsList.tsx`, `PRJ/src/admin/lib/list-filters.ts`, `CON/projects.ts`, the list's page-size id and how 223 answers an unavailable value and sorts by it. List what differs from `contracts/`, `data-model.md` §3 and the
+  tasks below. FR-047, FR-048
+- [ ] T1102 An **architect** corrects the contracts, data model and tasks of slice 11 from T1101; a fresh `speckit.analyze` runs. **T1103 does not start before it is clean.** FR-047, FR-048
+- [ ] T1103 Failing cases in `BT/integration/projects/saved-views.test.ts`: a view keeps columns and the mark; an earlier one names no columns. FR-015, FR-016
+- [ ] T1104 Migration `--module projects --name project_list_saved_views_columns` (`visible_columns` **and** `columns_ordered`); entity, `CON/projects.ts`, `project-list-view-service.ts`; *OpenAPI*. FR-016, FR-047
 
-**Verification**: T1102 (integration).
+**Verification**: T1103 (integration).
 **Checkpoint — review** of the backend block.
 
-- [ ] T1104 Failing cases in `AT/modules/projects/ProjectsList.test.tsx`: today's headers with nothing stored; the title links; number and title cannot be hidden; an unavailable value says so in a reordered layout. FR-002, FR-007, FR-048
-- [ ] T1105 `useListLayout('projects-list')`, the title link and the view layer in `ProjectsList.tsx`, with one case in `ProjectsList.saved-views.test.tsx`: the columns are not part of the address, and clearing the view brings the layout back. FR-001, FR-007, FR-014, FR-047
-- [ ] T1106 Only if 223 left the list sorting by the raw stored amount: failing case in `BT/integration/projects/list-sort.test.ts` that an unavailable value's place tells nothing, then the sort. FR-048
-- [ ] T1107 Off state in `BT/integration/projects/off-state.test.ts`: a layout stored for `projects-list` is still there when the module is back. FR-060
-- [ ] T1108 *Strings*; *Pages* of `projects`, which also say that a region is a project custom field; changesets for contracts, `projects`. FR-049, FR-061, FR-062
+- [ ] T1105 Failing cases in `AT/modules/projects/ProjectsList.test.tsx`: today's headers with nothing stored; the title links; number and title cannot be hidden; an unavailable value says so in a reordered layout. FR-002, FR-007, FR-048
+- [ ] T1106 `useListLayout('projects-list')`, the title link and the view layer in `ProjectsList.tsx`, with one case in `ProjectsList.saved-views.test.tsx`: the columns are not part of the address, and clearing the view brings the layout back. FR-001, FR-007, FR-014, FR-047
+- [ ] T1107 Only if 223 left the list sorting by the raw stored amount: failing case in `BT/integration/projects/list-sort.test.ts` that an unavailable value's place tells nothing, then the sort. FR-048
+- [ ] T1108 *Strings*; *Pages* of `projects`, which also say that a region is a project custom field; changesets for contracts, `projects`; walk `quickstart.md` §1 on projects, at 360 px and by keyboard. FR-009, FR-049, FR-061, FR-062
 
-**Verification**: T1104, T1105 (UI), T1106, T1107 (integration).
+**Verification**: T1105, T1106 (UI), T1107 (integration). The list and view routes already have their off-state case in `BT/integration/projects/off-state.test.ts`; this PR adds no route.
 **Checkpoint — review**.
 
 ### Phase 11.2 — Custom fields (PR 11b)
 
 - [ ] T1109 Failing cases in a present contract or integration file of the project list, chosen in T1101, as T715; also: another answer that uses `ProjectSummarySchema` carries no `customFieldValues`. FR-029, FR-030
-- [ ] T1110 Registry marker for `project` (extend T702's table), values cut in the list service, the route; *OpenAPI*. FR-028, FR-030, FR-047
+- [ ] T1110 Registry marker for `project` (extend T702's table), values of offered fields in the list service, the route and its row in the route table of `BT/integration/projects/off-state.test.ts`; *OpenAPI*. FR-028, FR-030, FR-047, FR-060
 - [ ] T1111 The columns in `ProjectsList.tsx`, one case in `AT/modules/projects/ProjectsList.custom-field-filters.test.tsx`. FR-030, FR-031, FR-047
 - [ ] T1112 [P] *Strings*. FR-061
 - [ ] T1113 [P] *Pages* of `projects`; changesets for contracts, `custom_fields`, `projects`. FR-062
 
-**Verification**: T1109 (contract or integration), T1111 (UI).
+**Verification**: T1109 (contract or integration), the off-state file (integration), T1111 (UI).
 **Checkpoint — review**.
 
 ---
@@ -498,72 +516,75 @@ Starts when the computed-value PR of `specs/223-project-value-and-parties/` is o
 
 | Requirement | Tasks |
 | --- | --- |
-| FR-001 | T108, T109, T110, T113, T207, T907, T1105 |
-| FR-002 | T107, T108, T111, T206, T207, T906, T1104 |
+| FR-001 | T108, T109, T110, T113, T208, T908, T1106 |
+| FR-002 | T107, T108, T111, T207, T208, T907, T1105 |
 | FR-003 | T102, T103, T104, T105, T106 |
 | FR-004 | T103, T104, T109 |
-| FR-005 | T101, T107, T108, T314, T711 |
+| FR-005 | T101, T107, T108, T315, T711 |
 | FR-006 | T107, T108, T711 |
-| FR-007 | T107, T108, T109, T111, T206, T1104, T1105 |
-| FR-008 | T108, T112, T113, T206 |
-| FR-009 | T107, T109, T110, T114, T117, T210 |
+| FR-007 | T107, T108, T109, T111, T207, T1105, T1106 |
+| FR-008 | T108, T112, T113, T207 |
+| FR-009 | T107, T109, T110, T114, T117, T211, T908, T1108 |
 | FR-010 | T101, T102, T103 |
 | FR-011 | T106, T111, T117, T711 |
 | FR-012 | T104 |
 | FR-013 | T112, T610 |
-| FR-014 | T203, T204, T205, T210, T609, T906, T1105 |
-| FR-015 | T204, T205, T207, T609, T906, T1102 |
-| FR-016 | T203, T204, T601, T602, T605, T607, T608, T609, T612, T613, T614, T615, T904, T906, T1102, T1103 |
+| FR-014 | T204, T205, T206, T211, T609, T907, T1106 |
+| FR-015 | T205, T206, T208, T609, T907, T1103 |
+| FR-016 | T204, T205, T601, T602, T605, T607, T608, T609, T612, T613, T614, T615, T616, T905, T907, T1103, T1104 |
 | FR-017 | T602, T603, T604, T605, T606, T609, T610 |
-| FR-024 | T113, T506, T507, T508, T803, T804 |
-| FR-025 | T501, T502, T503, T505, T507 |
-| FR-026 | T504, T505, T514, T801, T802 |
+| FR-024 | T113, T507, T508, T509, T803, T804 |
+| FR-025 | T501, T502, T504, T506, T508 |
+| FR-026 | T505, T506, T516, T801, T802 |
 | FR-027 | T801, T802, T803, T804 |
-| FR-028 | T701, T702, T703, T704, T705, T710, T716, T921, T1110 |
-| FR-029 | T706, T710, T711, T715, T920, T1109 |
-| FR-030 | T706, T707, T711, T712, T715, T716, T718, T920, T921, T922, T1109, T1110, T1111 |
-| FR-031 | T708, T709, T712, T718, T922, T1111 |
-| FR-032 | T714, T924 |
+| FR-028 | T701, T702, T703, T704, T705, T710, T716, T923, T1110 |
+| FR-029 | T706, T710, T711, T715, T922, T1109 |
+| FR-030 | T706, T707, T711, T712, T715, T716, T718, T922, T923, T924, T1109, T1110, T1111 |
+| FR-031 | T708, T709, T712, T718, T924, T1111 |
+| FR-032 | T714, T926 |
 | FR-033 | T714 |
-| FR-034 | T901, T902, T903, T905, T907 |
-| FR-035 | T901, T902, T903, T907 |
-| FR-036 | T901, T911, T912, T913, T914, T915, T916, T917 |
-| FR-037 | T211, T216, T901, T911, T914, T916, T917 |
-| FR-038 | T901, T1004, T1006, T1007, T1008, T1009 |
-| FR-039 | T901, T1001, T1002, T1003, T1004, T1006 |
-| FR-040 | T207, T314, T315, T516 |
-| FR-041 | T510, T513, T516 |
-| FR-042 | T212, T213, T216 |
-| FR-043 | T211, T212, T213, T214, T215, T216, T510, T513, T515, T516 |
-| FR-044 | T303, T306, T310, T313, T315 |
-| FR-045 | T201, T202, T207 |
-| FR-046 | T201, T212, T215, T307, T310, T510 |
-| FR-047 | T1101, T1103, T1105, T1110, T1111 |
-| FR-048 | T1101, T1104, T1106 |
+| FR-034 | T901, T902, T903, T904, T906, T908 |
+| FR-035 | T901, T902, T903, T904, T908 |
+| FR-036 | T901, T902, T911, T912, T913, T915, T916, T917, T918, T919 |
+| FR-037 | T212, T217, T901, T902, T911, T915, T916, T918, T919 |
+| FR-038 | T901, T902, T1004, T1006, T1007, T1008, T1009 |
+| FR-039 | T901, T902, T1001, T1002, T1003, T1004, T1006 |
+| FR-040 | T208, T315, T316, T518 |
+| FR-041 | T511, T515, T518 |
+| FR-042 | T213, T214, T217 |
+| FR-043 | T212, T213, T214, T215, T216, T217, T307, T511, T513, T515, T517, T518 |
+| FR-044 | T303, T306, T307, T311, T314, T316 |
+| FR-045 | T201, T203, T208 |
+| FR-046 | T201, T213, T216, T308, T311, T511 |
+| FR-047 | T1101, T1102, T1104, T1106, T1110, T1111 |
+| FR-048 | T1101, T1102, T1105, T1107 |
 | FR-049 | T1108 |
-| FR-050 | T302, T305, T913, T914, T1005 |
-| FR-051 | T306, T308, T310, T717 |
-| FR-052 | T306, T307, T310 |
-| FR-053 | T302, T305, T306, T310, T314 |
-| FR-054 | T301, T302, T304, T305, T308, T309 |
-| FR-055 | T511, T512, T513, T913, T914 |
-| FR-056 | T506, T509, T512, T518 |
-| FR-057 | T502, T801, T802 |
-| FR-058 | T205, T511, T515, T916 |
-| FR-059 | T710, T714, T717 |
-| FR-060 | T309, T311, T312, T314, T908, T1107, T1005a |
-| FR-061 | T110, T115, T202, T208, T216, T315, T508, T517, T610, T713, T719, T805, T909, T918, T923, T1010, T1108, T1112 |
-| FR-062 | T110, T116, T209, T217, T316, T509, T518, T611, T616, T714, T720, T806, T910, T919, T924, T1011, T1108, T1113 |
+| FR-050 | T302, T305, T913, T914, T916, T1005 |
+| FR-051 | T202, T306, T309, T311, T717 |
+| FR-052 | T306, T307, T308, T311 |
+| FR-053 | T302, T305, T306, T311, T315 |
+| FR-054 | T301, T302, T304, T305, T309, T310 |
+| FR-055 | T503, T512, T514, T515, T913, T914, T915, T916 |
+| FR-056 | T202, T507, T510, T514, T520 |
+| FR-057 | T502, T503, T801, T802 |
+| FR-058 | T206, T512, T517, T918 |
+| FR-059 | T307, T710, T714, T717 |
+| FR-060 | T310, T312, T313, T315, T916, T923, T1110 |
+| FR-061 | T110, T115, T202, T203, T209, T217, T316, T509, T519, T610, T713, T719, T805, T909, T920, T925, T1010, T1108, T1112 |
+| FR-062 | T110, T116, T210, T218, T317, T510, T520, T611, T616, T714, T720, T806, T910, T921, T926, T1011, T1108, T1113 |
 | FR-018 to FR-023, FR-063, FR-064 | **Deferred** with slice 4 |
 
 | Criterion | Proven by |
 | --- | --- |
-| SC-001 | T105, T106, T111, T206, T906, T1104; by hand T117, T210 |
-| SC-002 | T306, T307, T717 |
-| SC-003 | T111, T206, T614, T906, T1102, T1104 |
-| SC-004 | T109, T114; by hand T117, T210. Every list uses the one control |
-| SC-005 | T504 |
-| SC-006 | T704, T711, T718, T922, T1111 |
+| SC-001 | T105, T106, T111, T207, T907, T1105; by hand T117, T211, T908, T1108 |
+| SC-002 | T306, T307, T308, T717 |
+| SC-003 | T111, T207, T614, T907, T1103, T1105 |
+| SC-004 | T109, T114; by hand T117, T211, T908, T1108 |
+| SC-005 | T505 |
+| SC-006 | T704, T707, T711, T718, T924, T1111 |
 | SC-007 | T1004, T1005 |
 
 User story 4 is deferred. FR-023 and FR-033 ask nothing of core but its absence: FR-033 is met by documentation (T714).
+
+FR-060: the lists and saved views of both modules already stand in the off-state route tables of `BT/integration/quote_requests/off-state.test.ts` and `BT/integration/projects/off-state.test.ts`. Stored layouts survive because nothing reads or
+rewrites them when a module goes off; T107 and T315 prove that an unavailable column's entry is kept.

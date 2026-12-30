@@ -490,7 +490,7 @@ Each can ship alone, in one small pull request or a few; `plan.md` splits them (
 | 6 | Saved views on organizations; kept column order there and on orders | 1, 2 | `saved-list-views.ts`, new entity and routes in `organizations`, order views | `SavedViewsControl`: kept order | New table; order sign on order views and in the view contract |
 | 7 | Custom fields as columns, on organizations and orders | 1, 2 | `custom_fields` definitions and form, `custom-fields.ts`, both list screens | Cell for a custom-field value | New definition column. New option, port answer and row field |
 | 8 | Organizations: head office/branch marker | 1 | Organization list route, `OrganizationsList.tsx` | none | No migration. New row fields |
-| 9 | Quotes: layout, created, salesperson, filters, sort, custom-field columns | 6, 7, #3659, the filter PR of `225-quote-decline-reasons` | `RfqList.tsx`, `rfq-admin-service.ts`, `quote-requests.ts` | none | Order sign on quote views; indexes if measured. New parameters and row fields |
+| 9 | Quotes: layout, created, salesperson, filters, sort, custom-field columns | 2, 5, 6, 7, #3659, the filter PR of `225-quote-decline-reasons` | `RfqList.tsx`, `rfq-admin-service.ts`, `quote-requests.ts` | none | Order sign on quote views; indexes if measured. New parameters and row fields |
 | 10 | Quotes: product search | 9 | `rfq-admin-service.ts`, catalogue read port | none | Index if measured. New port that finds products and variants by a fragment |
 | 11 | Projects: layout, title as a link, custom-field columns | 6, 7, the computed-value PR of `223-project-value-and-parties` | `ProjectsList.tsx`, `projects.ts` | none | Columns and order sign on project views. New row field |
 

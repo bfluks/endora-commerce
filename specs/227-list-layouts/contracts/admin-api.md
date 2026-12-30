@@ -24,11 +24,12 @@ listLayouts?: Record<AdminListId, string[] | null>  // write: per list; null for
 | Parameter | Slice | Rule |
 | --- | --- | --- |
 | `netMin`, `netMax`, `netCurrency` | 2b | `subtotal` between the bounds, both included, in that currency. `400` when a bound has no currency or the range is reversed. A currency alone filters nothing |
-| `salespersonId` (repeated) | 5b | Any of up to 50 administrators is an effective account manager of the order's organization |
+| `salespersonId` (repeated) | 5b | uuid, at most 50; else `400`. Any of these administrators is an effective account manager of the order's organization |
 | `salespersonUnassigned=true` | 5b | The organization has none. Together with ids: either |
 | `q` | 3 | Also matches the number of the source quote, for quotes this reader may see. No new parameter and no sign in the answer |
 
-New row fields, all optional in the schema:
+New row fields, all optional in the schema and answered by `GET /api/v1/admin/orders` **only**. The service leaves them out unless that route asks (`adminColumns`, off by default): not in the CSV, the buyer's order history,
+the customer panel's orders or `orderListPort`, whose `OrderListRow` is unchanged.
 
 | Field | Slice | Value |
 | --- | --- | --- |
@@ -36,12 +37,12 @@ New row fields, all optional in the schema:
 | `externalReferences: { system: string; reference: string }[]` | 2a | Only systems that gave a number, ordered by system |
 | `sourceQuote: { id, businessId } \| null` | 3 | `null` for none **and** for hidden |
 | `salespeople: AccountManagers` | 5b | see §3 |
-| `customFieldValues: Record<string, unknown>` | 7b | Offered fields only, `custom_fields:read` only; else the key is absent |
+| `customFieldValues: Record<string, unknown>` | 7b | Offered fields only, `custom_fields:read` only; else the key is absent. This keeps the row small and in step with the picker; it does not protect a value (FR-029) |
 
 Counts, pagination and the CSV's columns keep their shape.
 
 - **NEW** `GET /api/v1/admin/orders/salespeople` (5b), `orders:read`: `{ data: { id, name }[] }`, by name. Only administrators assigned to an
-  organization in the reader's reach.
+  organization in the reader's reach that is not deleted; a deactivated one is included. Registered before `/:id`.
 - **NEW** `GET /api/v1/admin/orders/custom-field-columns` (7b), `orders:read` and `custom_fields:read`: `{ data: CustomFieldListColumn[] }`.
 
 ## 3. Organizations list
@@ -85,14 +86,15 @@ Projects also gain `visibleColumns` (11a), which their views do not have today.
 | Parameter | Slice | Rule |
 | --- | --- | --- |
 | `sort=createdAt:asc\|desc` | 9a | Ties by id |
-| `assigneeId` (repeated, 50), `assigneeUnassigned=true` | 9b | As the order parameters, over the assignee |
+| `assigneeId` (repeated), `assigneeUnassigned=true` | 9b | uuid, at most 50; else `400`. As the order parameters, over the assignee |
 | `createdFrom`, `createdTo` | 9b | `YYYY-MM-DD`, both days included, reporting time zone. Reversed: `400` |
-| `amountMin`, `amountMax` | 9b | The amount the row shows, bounds included. Needs `currency`, the existing filter: else `400`. No amount never matches |
+| `amountMin`, `amountMax` | 9b | The amount the row shows, bounds included. Needs `currency`, the existing filter: else `400`. Reversed: `400`. No amount never matches |
 | `product` (repeated, 3) | 10 | 1–100 characters each. Every term on some line. A fourth: `400` |
 
 New row fields: `assignee: { id, name } | null` (9a), `customFieldValues` (9c). `createdAt` is already there.
 
-- **NEW** `GET /api/v1/admin/quote-requests/assignees` (9b): `{ data: { id, name }[] }`, of quotes the reader may see.
+- **NEW** `GET /api/v1/admin/quote-requests/assignees` (9b): `rfqs:read` or `rfqs:handle`, else `403`: `{ data: { id, name }[] }`, the assignees of quotes within the reader's reach **and** `quote_requests.visibility`,
+  deactivated ones included. Registered before `/:id`.
 - **NEW** `GET /api/v1/admin/quote-requests/custom-field-columns` (9c), the list's permission and `custom_fields:read`.
 
 ## 6. Projects list (slice 11)
