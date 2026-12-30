@@ -14,6 +14,7 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { withModuleOff, type OffStateAxis } from '../../helpers/off-state.js';
+import { servedPaletteKeywords } from '../../helpers/palette-keywords.js';
 
 /**
  * The **server-side** half of feature 091 batch 14's off-state proof — the
@@ -41,17 +42,17 @@ import { withModuleOff, type OffStateAxis } from '../../helpers/off-state.js';
  * `customers` had no palette row at all and already declared both of its
  * actions; it is untouched.
  *
- * ## One narrowing, and it is the schema's rather than a choice
+ * ## The any-of pair, restored
  *
  * The `/organizations` row carried an **any-of pair** —
  * `['customers:read', 'customers:manage']` — because the route is
- * `requireAdminAny` of the two. `ModuleActionSchema.requiredPermission` is a
- * single string, so `open-organizations` names `customers:read` and a role
- * holding only `customers:manage` loses the palette entry while keeping the
- * sidebar one, whose declaration takes the whole `PermissionRequirement`. The
- * pairing case below therefore reads **sufficiency** and not equality, which is
- * the rule `check:action-route-permissions` already applies one layer up:
- * holding the action's code alone must open the target.
+ * `requireAdminAny` of the two. `ModuleActionSchema.requiredPermission` was a
+ * single string when this batch landed, so `open-organizations` named
+ * `customers:read` alone; since issue #3451 an action may list codes, and
+ * since issue #3603 it names the pair again. The pairing case below reads
+ * **sufficiency** and not equality, which is the rule
+ * `check:action-route-permissions` already applies one layer up: holding any
+ * one of the action's codes alone must open the target.
  *
  * ## The axis, and why two of the three have the platform one
  *
@@ -83,10 +84,13 @@ import { withModuleOff, type OffStateAxis } from '../../helpers/off-state.js';
  * the precedent for a backend test reading a frontend shape through its
  * contract type.
  */
-function opensWith(requirement: PermissionRequirement | undefined, code: string): boolean {
-  if (requirement === undefined) return true;
-  if (typeof requirement === 'string') return requirement === code;
-  return requirement.length === 0 || requirement.includes(code);
+/** Every code an action is offered to (one, or an any-of list — issue #3451) must open the route alone. */
+function opensWith(requirement: PermissionRequirement | undefined, declared: string | readonly string[]): boolean {
+  return [declared].flat().every((code) => {
+    if (requirement === undefined) return true;
+    if (typeof requirement === 'string') return requirement === code;
+    return requirement.length === 0 || requirement.includes(code);
+  });
 }
 
 interface Subject {
@@ -107,7 +111,27 @@ const SUBJECTS: readonly Subject[] = [
   },
   {
     module: 'organizations',
-    actions: ['open-organizations'],
+    // `specs/177-tax-id-scope/` (`contracts/admin-surfaces.md` §3) added the
+    // scope screen and the personal-to-company conversion, each with its own
+    // route in the module's admin layer. Issue #1040 added the tax-ID
+    // correction (`change-organization-tax-id`), targeting the details route.
+    // `specs/192-organization-merge/` FR-082 added the merge flow and the
+    // merges list (`merge-organizations`, `open-record-merges`).
+    // `specs/188-policy-points/` WP-B added the moderation queue
+    // (`open-moderation-queue`, the static route `/organizations/moderation`).
+    actions: [
+      'change-organization-tax-id',
+      'convert-personal-organization',
+      'merge-organizations',
+      'new-organization',
+      'open-moderation-queue',
+      // `specs/191-membership-join-requests/` WP-6 — the operator's join-request queue.
+      'open-organization-join-requests',
+      'open-organizations',
+      'open-record-merges',
+      'open-registration-registry-lookup-settings',
+      'open-tax-id-scope',
+    ],
     axis: 'platform-unavailable',
     admin: organizationsAdmin,
   },
@@ -118,6 +142,32 @@ const SUBJECTS: readonly Subject[] = [
     admin: salesChannelsAdmin,
   },
 ];
+
+/**
+ * Actions that deliberately open a screen another module owns, and the owner —
+ * the `cms` shape `batch-sixteen-palette-off-state.test.ts` records.
+ *
+ * Feature 173 added `organizations`' entry to its registration-lookup settings.
+ * The generic Settings screen has no per-group address, so the entry opens it.
+ * It is still `organizations`' own action and goes when the module does, and
+ * the screen's owner is a **binding** dependency of `organizations`, so it
+ * cannot be withdrawn underneath the row. Both halves are asserted where the
+ * exemption is taken.
+ */
+const FOREIGN_TARGETS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  organizations: { 'open-registration-registry-lookup-settings': 'settings' },
+};
+
+/** Whether `action` of `moduleId` is an exempt foreign target, asserting why. */
+function exemptForeignTarget(moduleId: string, actionId: string): boolean {
+  const owner = FOREIGN_TARGETS[moduleId]?.[actionId];
+  if (owner === undefined) return false;
+  const manifest = REGISTERED_MANIFESTS.find((entry) => entry.manifest.id === moduleId)?.manifest;
+  expect(manifest?.dependencies ?? [], `${moduleId} must depend on ${owner} to advertise its screen`).toContain(
+    owner,
+  );
+  return true;
+}
 
 describe('batch 14 contributes no palette action while off (Constitution XVII item 5)', () => {
   let h: BackendServerHandle;
@@ -173,6 +223,7 @@ describe('batch 14 contributes no palette action while off (Constitution XVII it
       const actions = manifest?.actions ?? [];
       expect(actions.map((action) => action.id).sort()).toEqual([...subject.actions]);
       for (const action of actions) {
+        if (exemptForeignTarget(subject.module, action.id)) continue;
         const target = (subject.admin.routes ?? []).find(
           (route) => route.path === action.targetRoute,
         );
@@ -191,8 +242,8 @@ describe('batch 14 contributes no palette action while off (Constitution XVII it
       // **Sufficiency and not equality**, which is
       // `check:action-route-permissions`' own reading and which this batch is
       // the first to need on this side of the seam: `/organizations` declares
-      // an any-of pair and `ModuleActionSchema.requiredPermission` is a single
-      // string, so `open-organizations` can only ever name one member of it.
+      // an any-of pair and `open-organizations` names one member of it (an
+      // action may list several since issue #3451; each must open the target).
       // The honest question is the operator's — does holding the advertised
       // code alone open the advertised screen — and `satisfiesPermission` is
       // the predicate the sidebar, the palette and the route gate already
@@ -210,6 +261,7 @@ describe('batch 14 contributes no palette action while off (Constitution XVII it
       )?.manifest;
       for (const action of manifest?.actions ?? []) {
         if (`${subject.module}:${action.id}` in ACTION_PERMISSION_DISAGREEMENTS) continue;
+        if (exemptForeignTarget(subject.module, action.id)) continue;
         const target = (subject.admin.routes ?? []).find(
           (route) => route.path === action.targetRoute,
         );
@@ -252,19 +304,23 @@ describe('batch 14 contributes no palette action while off (Constitution XVII it
 
     const organizations = actionOf('organizations', 'open-organizations');
     expect(organizations?.targetRoute).toBe('/organizations');
-    // The narrowing, asserted rather than glossed: the row named an any-of pair
-    // and the action can name one code. `customers:read` is the member that
-    // opens the roster for the role the row was written for.
-    expect(organizations?.requiredPermission).toBe('customers:read');
-    for (const keyword of ['org', 'organization', 'organizacja', 'klient']) {
+    // Issue #3603 — the row's any-of pair, which the action can name since #3451.
+    expect(organizations?.requiredPermission).toEqual(['customers:read', 'customers:manage']);
+    for (const keyword of ['org', 'organization']) {
       expect(organizations?.keywords, keyword).toContain(keyword);
+    }
+    // Issues #560/#573 — the Polish words left the manifest for the module's
+    // own bundle, under the action's `keywordsKey`; the palette serves them to
+    // a Polish operator beside the English ones, so the ⌘K answer is unchanged.
+    for (const keyword of ['organizacja', 'klient']) {
+      expect(servedPaletteKeywords('organizations', 'open-organizations', 'pl'), keyword).toContain(keyword);
     }
 
     const salesChannels = actionOf('sales_channels', 'open-sales-channels');
     expect(salesChannels?.targetRoute).toBe('/sales-channels');
     expect(salesChannels?.requiredPermission).toBe('sales_channels:read');
     for (const keyword of ['sales', 'channel', 'kanał']) {
-      expect(salesChannels?.keywords, keyword).toContain(keyword);
+      expect(servedPaletteKeywords('sales_channels', 'open-sales-channels', 'pl'), keyword).toContain(keyword);
     }
   });
 
@@ -313,6 +369,7 @@ describe('batch 14 contributes no palette action while off (Constitution XVII it
       )?.manifest;
       const routes = new Set((subject.admin.routes ?? []).map((route) => route.path));
       for (const action of manifest?.actions ?? []) {
+        if (exemptForeignTarget(subject.module, action.id)) continue;
         expect(routes.has(action.targetRoute), `${subject.module}: ${action.targetRoute}`).toBe(
           true,
         );

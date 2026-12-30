@@ -1,6 +1,9 @@
 import {
   ADMIN_SEARCH_MAX_LIMIT,
+  ADMIN_SEARCH_NUMBER_FIELD,
   AdminSearchHitSchema,
+  adminSearchNumberOf,
+  isAdminSearchTextLongEnough,
   type AdminI18nTranslatePort,
   type AdminSearchCapability,
   type AdminSearchGroup,
@@ -10,7 +13,7 @@ import {
   type AdminSearchResponse,
   type AdminSearchStoredConfiguration,
   type PermissionReadPort,
-  type SupportedAdminLanguage,
+  type TranslationLanguage,
 } from '@endora-commerce/contracts';
 import { rethrowIfModuleDisabled } from '@endora-commerce/platform/kernel';
 import { resolveConfiguration, type ResolvedEntityConfiguration } from './configuration-resolver.js';
@@ -49,7 +52,7 @@ export interface AdminSearchServiceDeps {
 }
 
 export interface AdminSearchCaller {
-  readonly language: SupportedAdminLanguage;
+  readonly language: TranslationLanguage;
   readonly adminUserId: string;
   readonly requestId: string | null;
 }
@@ -107,21 +110,29 @@ export class AdminSearchService {
       tookMs: Date.now() - started,
     });
 
-    if (text.length < snapshot.minimumQueryLength) {
+    if (!isAdminSearchTextLongEnough(text, snapshot.minimumQueryLength)) {
       return { data: { query: text, groups: [] }, meta: meta(true) };
     }
 
     const wanted = request.entityTypes === undefined ? null : new Set(request.entityTypes);
     // A type that is absent, not permitted or disabled is silently not
     // searched: naming it would disclose what exists.
-    const selected = wanted === null ? enabled : enabled.filter((e) => wanted.has(e.provider.entityType));
+    const requested = wanted === null ? enabled : enabled.filter((e) => wanted.has(e.provider.entityType));
+    const number = adminSearchNumberOf(text);
+    const selected =
+      number === null
+        ? requested
+        : requested
+            .filter((e) => e.fields.includes(ADMIN_SEARCH_NUMBER_FIELD))
+            .map((e) => ({ ...e, fields: [ADMIN_SEARCH_NUMBER_FIELD] }));
 
-    const likeEscaped = escapeLikePattern(text);
-    const uuid = isUuid(text);
+    const searched = number ?? text;
+    const likeEscaped = escapeLikePattern(searched);
+    const uuid = isUuid(searched);
     const outcomes = await Promise.all(
       selected.map((entry) =>
         this.#run(entry, {
-          text,
+          text: searched,
           likeEscaped,
           isUuid: uuid,
           limit,
@@ -179,7 +190,7 @@ export class AdminSearchService {
       likeEscaped: string;
       isUuid: boolean;
       limit: number;
-      language: SupportedAdminLanguage;
+      language: TranslationLanguage;
       adminUserId: string;
       requestId: string | null;
     },
@@ -257,7 +268,7 @@ export class AdminSearchService {
     return safe;
   }
 
-  #label(provider: AdminSearchProvider, language: SupportedAdminLanguage): Promise<string> {
+  #label(provider: AdminSearchProvider, language: TranslationLanguage): Promise<string> {
     return this.deps.i18n.translate(provider.moduleId, provider.labelKey, language);
   }
 }

@@ -34,7 +34,7 @@ const PRODUCT = {
   id: PRODUCT_ID,
   sku: 'WID-1',
   slug: 'widget',
-  name: { 'en-US': 'Widget' },
+  name: 'Widget',
   status: 'active',
   type: 'simple',
 };
@@ -60,9 +60,41 @@ describe('RfqDetail Modify — a kept line shows its product', () => {
   it('fills the product field of a kept line without any interaction', async () => {
     renderRfqDetail(RfqDetail);
     await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
-    const line = await screen.findByRole('group', { name: 'Widget' });
+    const line = await screen.findByRole('row', { name: 'Widget (Blue)' });
     const field = line.querySelector<HTMLInputElement>('input[role="combobox"]');
     expect(field).not.toBeNull();
     await waitFor(() => expect(field!.value).toBe('Widget'));
+  });
+
+  // Defect (fourth review round): the list opened from a line's product field was partly covered by
+  // the next line's sticky identity cell (`z-10`, later in the page), so options were only partly
+  // clickable. The cell holding an open list rises above every other sticky cell and the save bar
+  // (30), as other lists do, and stays under the top bar (35).
+  it('raises the sticky cell of a product field while its list is open, above the other sticky cells', async () => {
+    renderRfqDetail(RfqDetail);
+    await userEvent.click(await screen.findByRole('tab', { name: /rfq\.detail\.tabs\.modify/ }));
+    const line = await screen.findByRole('row', { name: 'Widget (Blue)' });
+    const field = line.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const cell = field.closest('th, td')!;
+    expect(cell.className).toContain('sticky');
+    expect(cell.className).toContain('z-10');
+    // The raise keys on the combobox's own state, so it holds only while the list is open.
+    expect(cell.className).toContain('has-[[role=combobox][aria-expanded=true]]:z-[31]');
+    await userEvent.click(field);
+    await waitFor(() => expect(field).toHaveAttribute('aria-expanded', 'true'));
+  });
+
+  /**
+   * Issue #943 — the name comes with the quote: the form hands it to the picker
+   * (`knownLabels`), which asks the catalogue for nothing. At 1,000 lines that
+   * was a thousand product requests.
+   */
+  it('reads the kept line\'s product name from the quote, not from the catalogue', async () => {
+    renderRfqDetail(RfqDetail, 'en', undefined, { search: '?tab=modify' });
+    const line = await screen.findByRole('row', { name: 'Widget (Blue)' });
+    const field = line.querySelector<HTMLInputElement>('input[role="combobox"]');
+    expect(field!.value).toBe('Widget');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getSpy.mock.calls.filter((c) => c[0] === `/api/v1/admin/catalog/products/${PRODUCT_ID}`)).toEqual([]);
   });
 });

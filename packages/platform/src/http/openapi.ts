@@ -1,11 +1,12 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, RouteOptions } from 'fastify';
 import { OpenApiGeneratorV31, OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import type { OpenAPIV3_1 } from 'openapi-types';
+import { describeRequest, REQUEST_DESCRIBED } from './request-shapes.js';
 
 /**
- * Shared OpenAPI registry. Modules call `openApiRegistry.register(...)` during bootstrap
- * so the live OpenAPI document served at /api/v1/_openapi.json is always generated from
- * the same Zod schemas the Fastify routes validate against (R-05, Principle V).
+ * Shared OpenAPI registry. Every route registers its method and address here through the hook below.
+ * What the route accepts is read from the Zod schemas it validates with (R-05, Principle V) when the
+ * document is built, not at start (`request-shapes.ts`).
  */
 export const openApiRegistry = new OpenAPIRegistry();
 
@@ -22,7 +23,50 @@ const HTTP_METHODS = new Set([
 
 type HttpMethod = 'get' | 'post' | 'put' | 'delete' | 'patch' | 'head' | 'options' | 'trace';
 
-const seenRoutes = new Set<string>();
+/** The routes registered so far, by `<method> <path>`. */
+const seenRoutes = new Map<string, RouteOptions>();
+
+/**
+ * The two refusals of the sales-channel access rule (feature 154,
+ * `specs/154-sales-channel-access/contracts/storefront-api.md` §3), as shared
+ * response components: any non-administrative route that does not declare
+ * `salesChannelAccess: 'open'` can answer either. Registered once, here, rather
+ * than on every auto-registered path, whose responses this file does not know.
+ */
+const STRING = { type: 'string' as const };
+const SALES_CHANNEL_REFUSAL_SCHEMA = {
+  type: 'object' as const,
+  required: ['error'],
+  properties: {
+    error: {
+      type: 'object' as const,
+      required: ['code', 'message', 'details'],
+      properties: {
+        code: STRING,
+        message: STRING,
+        details: {
+          type: 'object' as const,
+          required: ['channelCode'],
+          properties: { channelCode: STRING },
+        },
+        requestId: STRING,
+      },
+    },
+  },
+};
+
+openApiRegistry.registerComponent('responses', 'SalesChannelSignInRequired', {
+  description:
+    '403 `SALES_CHANNEL_SIGN_IN_REQUIRED` — an anonymous request on a sales channel closed to ' +
+    'anonymous visitors. `details.channelCode` names the channel.',
+  content: { 'application/json': { schema: SALES_CHANNEL_REFUSAL_SCHEMA } },
+});
+openApiRegistry.registerComponent('responses', 'SalesChannelNotPermitted', {
+  description:
+    "403 `SALES_CHANNEL_NOT_PERMITTED` — a customer request on a sales channel the customer's " +
+    'Organization is not assigned to. `details.channelCode` names the channel.',
+  content: { 'application/json': { schema: SALES_CHANNEL_REFUSAL_SCHEMA } },
+});
 
 /**
  * Registers an `onRoute` hook so every Fastify route auto-publishes into the OpenAPI
@@ -45,7 +89,7 @@ export function attachOpenApiAutoRegistration(app: FastifyInstance): void {
 
       const key = `${method} ${path}`;
       if (seenRoutes.has(key)) continue;
-      seenRoutes.add(key);
+      seenRoutes.set(key, route);
 
       try {
         openApiRegistry.registerPath({
@@ -73,7 +117,10 @@ export interface OpenApiMetadata {
   serverUrl: string;
 }
 
-function buildDocument(meta: OpenApiMetadata): OpenAPIV3_1.Document {
+function buildDocument(
+  meta: OpenApiMetadata,
+  report: (facts: { route: string; part: string; err: unknown }) => void,
+): OpenAPIV3_1.Document {
   const generator = new OpenApiGeneratorV31(openApiRegistry.definitions);
   const doc = generator.generateDocument({
     openapi: '3.1.0',
@@ -82,53 +129,63 @@ function buildDocument(meta: OpenApiMetadata): OpenAPIV3_1.Document {
       version: meta.version,
       description:
         'B2B Platform API. Generated at runtime from the Zod schemas in @endora-commerce/contracts. ' +
-        'Source of truth: specs/001-b2b-platform-foundation/contracts/.',
+        'Source of truth: specs/001-b2b-platform-foundation/contracts/. ' +
+        `An operation marked \`${REQUEST_DESCRIBED}: false\` may accept more than it lists.`,
     },
     servers: [{ url: meta.serverUrl }],
   });
-  return doc as unknown as OpenAPIV3_1.Document;
+  const document = doc as unknown as OpenAPIV3_1.Document;
+  const schemas: Record<string, OpenAPIV3_1.SchemaObject> = {};
+  for (const [key, route] of seenRoutes) {
+    const [method, path] = key.split(' ') as [OpenAPIV3_1.HttpMethods, string];
+    const operation = document.paths?.[path]?.[method];
+    // A module that registered a fuller description of its own keeps it.
+    if (!operation || operation.parameters || operation.requestBody) continue;
+    const name = (key.match(/\w+/g) ?? []).join('_');
+    Object.assign(
+      operation,
+      describeRequest(route, schemas, name, (part, err) => report({ route: key, part, err })),
+    );
+  }
+  if (Object.keys(schemas).length > 0) {
+    document.components = { ...document.components, schemas: { ...document.components?.schemas, ...schemas } };
+  }
+  return document;
 }
 
-export function registerOpenApiRoutes(app: FastifyInstance, meta: OpenApiMetadata): void {
-  // Build the document lazily on first request — by then every module has registered
-  // its routes via the onRoute hook installed in attachOpenApiAutoRegistration().
+/**
+ * The API description, decorated on the root instance by `buildServer`.
+ *
+ * Building the document and serving it are two different owners' work. The
+ * document is the server's: it is generated from every route Fastify registered,
+ * under the title, version and server URL the composition root passed to
+ * `buildServer`. **Serving** it is gated — on `platform.api_description.read`,
+ * which an administrator holds through an admin role and an API key through its
+ * scopes — and a gate is `auth`'s `requireAdmin` port, which only exists once
+ * the modules have been composed. So `buildServer` provides the document here,
+ * and `_lifecycle` mounts the routes that serve it
+ * (`../lifecycle/routes.api-description.ts`; who may read it is
+ * `api-description.ts`). A composition
+ * that mounts no `_lifecycle` serves no API description at all, which is the
+ * closed end of the question rather than an open one.
+ */
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** The OpenAPI document for every route this server registered. Built on first call. */
+    apiDescription: () => OpenAPIV3_1.Document;
+  }
+}
+
+export function provideApiDescription(app: FastifyInstance, meta: OpenApiMetadata): void {
+  // Built lazily on first request — by then every module has registered its
+  // routes via the onRoute hook installed in attachOpenApiAutoRegistration().
   let cached: OpenAPIV3_1.Document | undefined;
-  const getDoc = (): OpenAPIV3_1.Document => {
+  app.decorate('apiDescription', (): OpenAPIV3_1.Document => {
     if (!cached) {
-      cached = buildDocument(meta);
+      cached = buildDocument(meta, (facts) =>
+        app.log.warn(facts, 'openapi: a request schema cannot be published; the route is listed without it'),
+      );
     }
     return cached;
-  };
-
-  app.get('/api/v1/_openapi.json', async (_req, reply) => {
-    // Return the payload rather than calling `reply.send()` and then resolving
-    // the async handler with `undefined` — Fastify 5 treats the latter as a
-    // second send and raises ERR_HTTP_HEADERS_SENT.
-    reply.header('Content-Type', 'application/json');
-    return getDoc();
-  });
-
-  app.get('/api/v1/_docs', async (_req, reply) => {
-    // Minimal HTML shell rendering the spec via Swagger UI hosted on a CDN.
-    // Intentionally not adding a swagger-ui dependency (Principle IV) since this is dev-only.
-    reply
-      .header('Content-Type', 'text/html; charset=utf-8')
-      .send(
-        `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"/>
-  <title>B2B Platform API</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist/swagger-ui.css"/>
-</head>
-<body>
-  <div id="swagger-ui"></div>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist/swagger-ui-bundle.js"></script>
-  <script>
-    window.onload = () => SwaggerUIBundle({ url: '/api/v1/_openapi.json', dom_id: '#swagger-ui' });
-  </script>
-</body>
-</html>`,
-      );
   });
 }

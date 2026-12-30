@@ -1,4 +1,9 @@
 import type { Config, ComponentConfig } from '@puckeditor/core';
+import {
+  withTranslatedFields,
+  type BlockFieldLabelResolver,
+  type SharedFieldLabelResolver,
+} from '@endora-commerce/page-builder-core';
 
 type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
 
@@ -23,7 +28,10 @@ function translateOrFallback(t: TranslateFn, key: string, fallback: string): str
 }
 
 /**
- * Apply i18n labels to Puck component titles (drawer / outline).
+ * Apply i18n labels to Puck component titles (drawer / outline) and, with a
+ * `fieldLabelFor`, to the blocks' field and option labels (feature 163, R-24);
+ * a field the page builder owns falls back to `sharedFieldLabelFor` (R17), and
+ * a label with no key keeps the config's English.
  *
  * **Categories are no longer touched here.** Their titles are resolved where the
  * palette is derived, in the owning module's scope, because a section's
@@ -36,6 +44,8 @@ export function applyPageBuilderTranslations(
   config: Config,
   t: TranslateFn,
   labelFor?: BlockLabelResolver,
+  fieldLabelFor?: BlockFieldLabelResolver,
+  sharedFieldLabelFor: SharedFieldLabelResolver = () => undefined,
 ): Config {
   const components = Object.fromEntries(
     Object.entries(config.components ?? {}).map(([name, cfg]) => {
@@ -44,13 +54,11 @@ export function applyPageBuilderTranslations(
           ? ((cfg as ComponentConfig).label as string)
           : name;
       const declared = labelFor?.(name);
-      return [
-        name,
-        {
-          ...cfg,
-          label: declared ?? translateOrFallback(t, `pageBuilder.components.${name}`, fallback),
-        },
-      ];
+      const labelled = {
+        ...cfg,
+        label: declared ?? translateOrFallback(t, `pageBuilder.components.${name}`, fallback),
+      } as ComponentConfig;
+      return [name, fieldLabelFor ? withTranslatedFields(name, labelled, fieldLabelFor, sharedFieldLabelFor) : labelled];
     }),
   );
 

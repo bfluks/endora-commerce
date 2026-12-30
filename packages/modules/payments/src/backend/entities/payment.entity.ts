@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -15,6 +16,7 @@ export class Payment {
     | 'providerDetails'
     | 'failureReason'
     | 'attemptNo'
+    | 'gatewayUrl'
     | 'refundedAmount';
 
   @PrimaryKey({ type: 'uuid' })
@@ -67,6 +69,21 @@ export class Payment {
   /** Retry sequence per order: 1 = first attempt. */
   @Property({ type: 'integer' })
   attemptNo: number = 1;
+
+  /**
+   * Where the gateway takes this attempt's payment, as its adapter answered it: the buyer who
+   * left that page is sent back to it while the attempt is open. Whoever holds it may be able to
+   * pay, so it goes to nobody but the buyer who may pay the order (`PaymentRetryService`): never
+   * into a log, an audit entry, an event or an admin answer. Any write that ends the attempt
+   * clears it, whichever service makes it.
+   */
+  @Property({
+    type: 'text',
+    nullable: true,
+    hidden: true,
+    onUpdate: (payment: Payment) => (payment.status === 'awaiting_payment' ? (payment.gatewayUrl ?? null) : null),
+  })
+  gatewayUrl?: string | null;
 
   @Property({ type: 'datetime', onCreate: () => new Date() })
   createdAt: Date = new Date();
