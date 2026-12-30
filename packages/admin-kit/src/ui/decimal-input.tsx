@@ -66,7 +66,8 @@ export const DecimalInput = forwardRef<HTMLInputElement, DecimalInputProps>(func
   const t = useTranslation('core');
   const { language } = useTranslationContext();
   const [typed, setTyped] = useState<string | null>(null);
-  const [left, setLeft] = useState(false);
+  // A field drawn with a refused value (a table row moved to another section draws it anew) says so at once.
+  const [left, setLeft] = useState(() => problemOf(shownText(value, language), { min, max, places }) !== null);
   const { watch, afterPress } = useAfterPress();
   const element = useRef<HTMLInputElement | null>(null);
   const seen = useRef(value);

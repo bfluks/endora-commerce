@@ -98,6 +98,14 @@ describe('DecimalInput', () => {
     expect(field()).toHaveValue('12,5');
   });
 
+  it('says at once what is wrong with a value it is drawn with, and nothing in the middle of the correction', async () => {
+    renderWithI18n(<Host hold="text" initial="12x" />, EN);
+    expect(field()).toHaveAttribute('aria-invalid', 'true');
+    expect(field()).toHaveAccessibleDescription('“12x” is not a number. Write a number, such as 150.50.');
+    await userEvent.type(field(), 'y');
+    expect(field()).not.toHaveAttribute('aria-invalid');
+  });
+
   it('takes the focus to the first field a save has to refuse', async () => {
     renderWithI18n(<Host hold="number" initial="1" />, EN);
     expect(focusInvalidDecimal(document)).toBe(false);
