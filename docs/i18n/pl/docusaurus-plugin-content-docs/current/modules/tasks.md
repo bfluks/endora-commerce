@@ -1,6 +1,6 @@
 ---
 title: Zadania
-description: Zadania dla administratorów — wiele osób przypisanych, terminy, priorytety, etykiety, przebieg określony przez operatora, lista i tablica, komentarze, podzadania, powiązania, przypomnienia i dzienne podsumowanie — które inne moduły mogą przejmować przez kontekst zadania
+description: Zadania dla administratorów — wiele osób przypisanych, terminy, priorytety, etykiety, przebieg określony przez operatora, lista, tablica i kalendarz, komentarze, podzadania, powiązania, przypomnienia i dzienne podsumowanie — które inne moduły mogą przejmować przez kontekst zadania
 ---
 
 # Zadania (`tasks`)
@@ -9,8 +9,8 @@ Moduł Zadania przechowuje **zadania**: pracę do wykonania przez osoby
 korzystające z panelu administracyjnego. Zadanie ma tytuł, sformatowany opis,
 dowolną liczbę osób przypisanych, termin (opcjonalnie z godziną), datę
 rozpoczęcia, priorytet, etykiety, pola niestandardowe i załączniki. Przechodzi
-przez statusy określone przez operatora, jest pokazywane jako lista albo jako
-tablica, można je omawiać w komentarzach, dzielić na podzadania, wiązać
+przez statusy określone przez operatora, jest pokazywane jako lista, jako
+tablica albo w kalendarzu tygodnia lub miesiąca, można je omawiać w komentarzach, dzielić na podzadania, wiązać
 z szansami sprzedażowymi, zamówieniami, zapytaniami ofertowymi i organizacjami
 klientów, których dotyczy, a ono samo przypomina o sobie.
 
@@ -48,7 +48,7 @@ jednego z jego etapów. Ten rekord to **kontekst** zadania. Zadanie bez
 kontekstu widzi każdy, kto może przeglądać zadania. Zadanie z kontekstem widzą
 tylko osoby, którym moduł będący właścicielem kontekstu pozwala zobaczyć ten
 rekord: kto nie widzi projektu, nie widzi też nigdzie jego zadań — ani na
-liście, ani na tablicy, ani w wyszukiwaniu, ani w odwołaniu, ani pod ich
+liście, ani na tablicy, ani w kalendarzu, ani w wyszukiwaniu, ani w odwołaniu, ani pod ich
 adresem. Dla takiej osoby to zadanie nie istnieje.
 
 Dwa rodzaje zadań widzi jeszcze mniej osób:
@@ -78,7 +78,7 @@ przeglądać zadania, oraz **Konfiguracja zadań** (`/tasks/settings`) dla tych,
 którzy je konfigurują.
 
 **Zadania** (`/tasks`) pokazuje każde zadanie, które możesz zobaczyć, jako
-**listę** albo **tablicę** — przełącza się je polem *Widok*. Wybór jest
+**listę**, **tablicę** albo **kalendarz** — przełącza się je polem *Widok*. Wybór jest
 zapamiętywany dla ciebie na każdym urządzeniu, na którym się logujesz, a filtry
 ustawione przed przełączeniem zostają.
 
@@ -103,14 +103,39 @@ ustawione przed przełączeniem zostają.
   użyj menu przeniesienia na karcie. Przejście, na które przebieg nie pozwala,
   jest odrzucane, a karta zostaje na miejscu. Bez uprawnienia do zmieniania
   zadań tablicę można oglądać, ale nie przenosić kart.
-- **Filtry**, te same dla listy i tablicy. Zawsze widoczne: wyszukiwanie po
+- **Kalendarz** pokazuje **tydzień**, siedem dni od poniedziałku, albo
+  **miesiąc** z sześciu pełnych tygodni, z zaznaczonym dniem dzisiejszym. Każde
+  zadanie jest w dniu swojego terminu — najpierw te bez godziny, potem według
+  godziny — z godziną, numerem, tytułem i statusem oraz słowami *Po terminie*,
+  *Szkic* i *Prywatne*; jest odnośnikiem do zadania, którego *Wstecz* wraca do
+  tego samego tygodnia albo miesiąca. Strzałki poprzedniego i następnego
+  zakresu, *Dziś* i *Przejdź do daty* przesuwają kalendarz. Adres zawiera widok i dzień, więc
+  odświeżony albo udostępniony adres otwiera ten sam zakres, a *Wstecz*
+  w przeglądarce wraca do poprzedniego. Dzień miesiąca pokazuje trzy zadania
+  i *+N więcej*, co otwiera tydzień tego dnia. Dni i godziny są w strefie
+  czasowej zadań (zob. *Ogólne* w *Konfiguracji zadań*), którą ekran nazywa:
+  zadanie z terminem 23:30 w tej strefie jest tego dnia dla każdego, gdziekolwiek
+  jest. Obok dni dwie liczby — otwarte zadania bez terminu i otwarte zadania po
+  terminie sprzed pierwszego pokazanego dnia — otwierają listę dokładnie tych
+  zadań; zero nie jest odnośnikiem, a filtr, który nie zostawia miejsca na
+  liczbę (tylko zamknięte zadania, *nie po terminie*, tylko zadania z terminem),
+  daje zero. Pokazywane są tylko otwarte zadania, chyba że filtr statusu prosi
+  o inne. Kalendarz służy tylko do odczytu: niczego się nie przeciąga i nie
+  zmienia się w nim terminów. Tydzień albo miesiąc pokazuje najwyżej 500 zadań;
+  powyżej ekran o tym mówi i nazywa dzień, od którego dni nie pokazują
+  wszystkich zadań — zawęź filtry. Gdzie kalendarz jest węższy, niż potrzebuje
+  siedem kolumn tygodnia — telefon, wąskie okno, duże powiększenie — jest listą
+  dni, każdy pod nagłówkiem; lista miesiąca zawiera dni tego miesiąca, w których
+  są zadania. Odnośnik, który wskazuje widok, otwiera go bez zmiany tego, co
+  zapamiętane, tak samo jak lista otwarta z liczby.
+- **Filtry**, te same dla listy, tablicy i kalendarza. Zawsze widoczne: wyszukiwanie po
   numerze lub tytule, status, osoby przypisane (ktokolwiek, ty, nikt albo
   osoba wyszukana po imieniu i nazwisku),
   termin od i do oraz tylko zadania po terminie. *Więcej filtrów* otwiera
   pozostałe — otwarte lub zamknięte, utworzone przez (ktokolwiek, ty
   albo osoba wyszukana po imieniu i nazwisku),
   priorytet, etykiety (każda wybrana), tylko podzadania, tylko zadania główne
-  albo tylko zadania z podzadaniami, rekord, do którego zadania należą (projekt),
+  albo tylko zadania z podzadaniami, tylko zadania bez terminu, rekord, do którego zadania należą (projekt),
   rekord, z którym są powiązane (najpierw jego rodzaj, potem szansa sprzedażowa,
   zamówienie albo zapytanie ofertowe po numerze albo organizacja po nazwie —
   organizacja klienta prywatnego jest oznaczona *Klient prywatny*), zadanie, którego są
@@ -125,7 +150,7 @@ ustawione przed przełączeniem zostają.
   i nazwisku, nigdy po adresie e-mail.
 - **Zapisane widoki** przechowują zestaw filtrów pod nazwą, tylko dla ciebie
   albo udostępniony każdemu, kto może przeglądać zadania, i działają tak samo
-  dla listy i tablicy. Zmienić albo usunąć widok może tylko osoba, która go
+  dla listy, tablicy i kalendarza. Zmienić albo usunąć widok może tylko osoba, która go
   zapisała, albo administrator platformy. Widok, który wskazuje status,
   priorytet albo etykietę, której już nie ma, nadal się otwiera — pomija tę
   wartość i mówi o tym. Osoba, której nie ma przy żadnym zadaniu widocznym dla
@@ -134,8 +159,8 @@ ustawione przed przełączeniem zostają.
 **Moje zadania** (`/tasks/mine`) to twoja otwarta praca: opublikowane zadania
 przypisane do ciebie, które nie są zamknięte, najpierw te z najbliższym
 terminem, na końcu te bez terminu, dopóki nie wybierzesz innej kolejności,
-jako lista albo tablica, z tymi samymi
-filtrami. Ten ekran ma **własne zapisane widoki**: widok zapisany tutaj jest
+jako lista, tablica albo kalendarz, z tymi samymi
+filtrami; jego kalendarz zawiera te same zadania, według dnia terminu. Ten ekran ma **własne zapisane widoki**: widok zapisany tutaj jest
 dostępny tylko tutaj, a zapisany na ekranie **Zadania** — tylko tam, więc oba
 mogą mieć tę samą nazwę. Udostępniony widok *Moich zadań* pokazuje każdemu jego
 własną pracę. Twoich szkiców tu nie ma — znajdziesz je filtrem *Tylko moje
@@ -288,8 +313,18 @@ istniejących etykiet; nową tworzy tylko ktoś, kto konfiguruje zadania.
 
 **Pola niestandardowe.** Pola niestandardowe, które operator określi dla
 **zadań** na ekranie *Pola niestandardowe*, są pokazywane i zapisywane na
-zadaniu tak jak na szansie sprzedażowej, mogą filtrować listę i tablicę, gdy są
-oznaczone jako filtry listy, i mogą być pokazywane na karcie tablicy.
+zadaniu tak jak na szansie sprzedażowej, mogą filtrować listę, tablicę
+i kalendarz, gdy są oznaczone jako filtry listy, i mogą być pokazywane na karcie
+tablicy.
+
+**Rodzaj zadania** — telefon, wizyta, reklamacja — nie wymaga kodu: utwórz na
+ekranie *Pola niestandardowe* pole zadań typu **jednokrotnego wyboru**
+z rodzajami jako opcjami, oznacz je jako filtr listy i dodaj do **Karty na
+tablicy** (zob. *Konfiguracja zadań*). Listę, tablicę i kalendarz można wtedy
+filtrować według niego, zapisany widok może zachować ten filtr, a karty tablicy
+je pokazują. Filtrowanie według pola niestandardowego wymaga uprawnienia *Podgląd
+pól niestandardowych* (`custom_fields:read`), jak dla każdego pola
+niestandardowego.
 
 **Załączniki.** Do zadania można dołączyć plik do 25 MB — przesłany albo
 wybrany z biblioteki multimediów przez kogoś, kto może ją czytać; plik wybrany
@@ -521,7 +556,7 @@ zostają w swoim projekcie bez etapu — każda zmiana trafia do dziennika zmian
 
 | Kod | Na co pozwala |
 | --- | --- |
-| `tasks:read` | Przeglądanie zadań — listy, tablicy, *Moich zadań*, pojedynczego zadania, jego komentarzy, załączników i historii — z uwzględnieniem kontekstu każdego zadania, szkiców i zadań prywatnych; komentowanie widocznych zadań; zapisane widoki i własne dzienne podsumowanie. |
+| `tasks:read` | Przeglądanie zadań — listy, tablicy, kalendarza, *Moich zadań*, pojedynczego zadania, jego komentarzy, załączników i historii — z uwzględnieniem kontekstu każdego zadania, szkiców i zadań prywatnych; komentowanie widocznych zadań; zapisane widoki i własne dzienne podsumowanie. |
 | `tasks:write` | Tworzenie, zmienianie, przypisywanie, wiązanie, ustawianie przypomnień i usuwanie zadań. Wymaga `tasks:read`. |
 | `tasks:configure` | Konfigurowanie przebiegu, priorytetów, etykiet, karty na tablicy i strefy czasowej. Wymaga `tasks:read`. |
 | `tasks:see_private` | Widzenie cudzych zadań prywatnych — tylko odczyt i usuwanie, nigdy zmiana, i nigdy cudze szkice. Wymaga `tasks:read`. |
@@ -556,10 +591,11 @@ dokładnie tak jak zadanie, które nie istnieje.
 
 | Metoda i ścieżka | Uprawnienie | Odpowiedź |
 | --- | --- | --- |
-| `GET /` | `tasks:read` | `{ items, nextCursor, prevCursor? }`. Filtry: `status`, `statusCategory`, `assignee` (`me`, `none` albo identyfikator; dowolny z nich), `creator` (`me` albo identyfikator), `priority` (kody albo `none`), `tagId` (każda), `dueFrom`, `dueTo`, `overdue`, `linkedKind` z `linkedId`, `parentId`, `isSubtask`, `hasSubtasks`, `draft` (własne pytającego), `private`, `customFieldFilters`, `q`; `sort` (`created`, `number`, `title`, `due`, `priority`, `status`, `updated`) i `dir`; `cursor`, `limit` (najwyżej 100). Nieznany status, priorytet albo etykieta nie pasuje do niczego. |
+| `GET /` | `tasks:read` | `{ items, nextCursor, prevCursor? }`. Filtry: `status`, `statusCategory`, `assignee` (`me`, `none` albo identyfikator; dowolny z nich), `creator` (`me` albo identyfikator), `priority` (kody albo `none`), `tagId` (każda), `dueFrom`, `dueTo`, `overdue`, `noDueDate`, `linkedKind` z `linkedId`, `parentId`, `isSubtask`, `hasSubtasks`, `draft` (własne pytającego), `private`, `customFieldFilters`, `q`; `sort` (`created`, `number`, `title`, `due`, `priority`, `status`, `updated`) i `dir`; `cursor`, `limit` (najwyżej 100). Nieznany status, priorytet albo etykieta nie pasuje do niczego. |
 | `GET /mine` | `tasks:read` | `{ data }` — otwarte, opublikowane zadania pytającego, według terminu, bez terminu na końcu (najwyżej 500); te same filtry. |
 | `GET /count` | `tasks:read` | `{ data: { count } }` — ile zadań `GET /` wymieniłby przy tych samych filtrach, na wszystkich stronach, z tą samą widocznością; bez `sort`, `cursor` i `limit`. Zakładka *Zadania* szansy sprzedażowej liczy `linkedKind=opportunity&linkedId=…&statusCategory=open`, a organizacji `linkedKind=organization&…`. |
 | `GET /board` | `tasks:read` | `{ data: { columns: [{ status, count, items, hasMore }] } }`, jedna kolumna na status w kolejności przebiegu; filtry listy i `perColumn` (najwyżej 50, domyślnie 25). |
+| `GET /calendar` | `tasks:read` | `{ data: { timeZone, today, from, to, items, truncated, counts: { undated, overdueBefore } } }` — zadania z terminem od `from` do `to` (dni w strefie czasowej zadań, oba włącznie, najwyżej 45; `400` dla dłuższego, odwróconego albo połowicznego zakresu i dla zakresu od `0001-01-01`), a bez nich własny tydzień serwera (`view=week`, domyślnie) albo miesiąc z sześciu tygodni (`view=month`); filtry listy, bez `status` i `statusCategory` tylko otwarte zadania. `items` to podsumowania listy z `dueTime` (`HH:mm` w strefie), według dnia, najpierw bez godziny, najwyżej 500; `truncated` mówi, że było ich więcej. Każda liczba to odpowiedź `GET /count` dla listy, którą otwiera jej odnośnik: `statusCategory=open&noDueDate=true` oraz `statusCategory=open&overdue=true&dueTo=` dzień przed `from` albo wcześniejsze własne `dueTo` pytającego; filtr pytającego, który jej przeczy, daje `0`. |
 | `POST /` | `tasks:write` | `{ title, description?, assigneeIds?, dueOn? \| dueAt?, startOn?, priorityCode?, tagIds?, customFieldValues?, context?, parentTaskId?, links?, draft?, private? }` → `201` `{ data: TaskDetail }`. |
 | `GET /:id` | `tasks:read` | `{ data: TaskDetail }` — z `references`, `links`, `subtaskItems`, `relatedTasks`, przypomnieniami pytającego (`reminders`) i `permissions { canChange, canDelete, canPublish }`. |
 | `PATCH /:id` | `tasks:write` | Dowolne pole treści tworzenia poza `draft`; `assigneeIds` zastępuje, `addAssigneeIds` / `removeAssigneeIds` dodają i usuwają; `parentTaskId: null` odłącza; `private` tylko autor. |
@@ -589,8 +625,9 @@ Każdy zapis odrzuca też `403` `TASK_PRIVATE_READ_ONLY` posiadacza
 `TASK_PRIVATE_ASSIGNEE` dla każdego poza autorem w zadaniu prywatnym, `422`
 `TASK_PARENT_CYCLE` i `TASK_HIERARCHY_TOO_DEEP` dla hierarchii oraz `422`
 `TASK_PRIORITY_UNKNOWN` / `TASK_TAG_UNKNOWN` dla priorytetu albo etykiety,
-których nie ma. Wybór listy albo tablicy to preferencja administratora
-`listViewModes` (`tasks`, `tasks-mine`), obsługiwana przez moduł Admin users.
+których nie ma. Wybór listy, tablicy albo kalendarza to preferencja
+administratora `listViewModes` (`tasks`, `tasks-mine`; `calendar` od 0.118.0),
+obsługiwana przez moduł Admin users.
 
 `context` zapisywany przez API musi należeć do włączonego modułu, który
 wymienia rekord jako widoczny dla ciebie, i — gdy rekord ma grupy, jak etapy

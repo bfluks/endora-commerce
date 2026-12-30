@@ -1,6 +1,6 @@
 ---
 title: Tasks
-description: Tasks for administrators — several assignees, due dates, priorities, tags, an operator-defined workflow, a list and a board, comments, sub-tasks, links, reminders and a daily digest — which other modules can own through a Task context
+description: Tasks for administrators — several assignees, due dates, priorities, tags, an operator-defined workflow, a list, a board and a calendar, comments, sub-tasks, links, reminders and a daily digest — which other modules can own through a Task context
 ---
 
 # Tasks (`tasks`)
@@ -9,7 +9,7 @@ The Tasks module keeps **tasks**: a piece of work for the people who use the
 Admin UI. A task has a title, a formatted description, any number of
 assignees, a due date (optionally with a time), a start date, a priority, tags,
 custom fields and attachments. It moves through statuses the operator defines,
-is shown as a list or as a board, can be discussed in comments, broken into
+is shown as a list, as a board or on a week or month calendar, can be discussed in comments, broken into
 sub-tasks, linked to the opportunities, orders, quote requests and customer
 organizations it is about, and reminds people of itself.
 
@@ -46,7 +46,7 @@ module owns — a project and one of its stages, for example. That record is the
 task's **context**. A task with no context is visible to everybody allowed to
 see tasks. A task with a context is visible only to the people the context's
 own module says may see that record: someone who may not see a project does
-not see its tasks either, anywhere — not in a list, on the board, in search,
+not see its tasks either, anywhere — not in a list, on the board or the calendar, in search,
 in a reference or by its address. To them such a task does not exist.
 
 Two more kinds of task are seen by fewer people:
@@ -73,9 +73,10 @@ Tasks are in the sidebar under **Projects & tasks**: **My tasks**
 tasks, and **Task configuration** (`/tasks/settings`) for those who configure
 them.
 
-**Tasks** (`/tasks`) shows every task you may see, as a **list** or a
-**board** — switch with *View*. The choice is remembered for you, on every
-device you sign in from, and so are the filters you set while switching.
+**Tasks** (`/tasks`) shows every task you may see, as a **list**, a
+**board** or a **calendar** — switch with *View*. The choice is remembered for
+you, on every device you sign in from, and so are the filters you set while
+switching.
 
 - **The list** shows each task's number, title, status, priority, tags, due
   date — marked *Overdue* once it has passed while the task is open —
@@ -95,11 +96,35 @@ device you sign in from, and so are the filters you set while switching.
   A move the workflow does not allow is refused, and the card stays where it
   was. Without the permission to change tasks the board can be viewed but not
   moved.
-- **Filters**, the same for the list and the board. Always shown: a search by
+- **The calendar** shows a **week**, seven days from Monday, or a **month** of
+  six whole weeks, today marked. Each task is on its due day — those without a
+  time first, then by time — with its time, number, title and status, and
+  *Overdue*, *Draft* and *Private* in words; it is a link to the task, whose
+  *Back* returns to the same week or month. The arrows to the previous and
+  next range, *Today* and *Go to date* move it. The address holds the view and the day, so a reloaded
+  or shared address opens the same range, and the browser's *Back* returns to
+  the range before. A day of the month shows three tasks and *+N more*, which
+  opens that day's week. Days and times are in the Tasks time zone (see
+  *General* under *Configuring Tasks*), which the screen names: a task due at
+  23:30 there is on that day for every reader, wherever they are. Beside the
+  days, two counts — open tasks without a due date, and open tasks overdue from
+  before the first day shown — each open the list of exactly those tasks; a
+  zero is not a link, and a filter that leaves no room for a count (only closed
+  tasks, *not overdue*, only tasks with a due date) makes it zero. Only open
+  tasks are shown unless the status filter asks for others. The calendar is
+  read only: nothing is dragged and no date is changed there. A week or a month
+  shows at most 500 tasks; past that the screen says so and names the day from
+  which a day does not show all its tasks — narrow the filters. Where the
+  calendar is narrower than a week's seven columns need — a phone, a narrow
+  window, a high zoom — it is a list of days, each under a heading; a month's
+  list holds the days of that month that have tasks. A link that names a view
+  opens it without changing what is remembered, and so does a count's list.
+- **Filters**, the same for the list, the board and the calendar. Always shown: a search by
   number or title, status, assignees (anyone, you, nobody, or a person found by name), due from and
   until, and only overdue tasks. *More filters* opens the rest — open or
   closed, created by (anyone, you, or a person found by name), priority, tags (every one chosen), only
-  sub-tasks, only top-level tasks or only tasks with sub-tasks, the record tasks
+  sub-tasks, only top-level tasks or only tasks with sub-tasks, only tasks
+  without a due date, the record tasks
   belong to (a project), a record they are linked to (its type first, then the
   opportunity, order or quote request by number, or the organization by name —
   a private customer's is marked *Private customer*), the task they are sub-tasks of,
@@ -111,7 +136,8 @@ device you sign in from, and so are the filters you set while switching.
   created, or are assigned to, a task you may see — somebody deactivated since
   included — by name only, never by e-mail address.
 - **Saved views** keep a set of filters under a name, for you alone or shared
-  with everyone who may view tasks, and apply to the list and the board alike.
+  with everyone who may view tasks, and apply to the list, the board and the
+  calendar alike.
   Only the person who saved a view, or a platform administrator, may change or
   delete it. A view that names a status, priority or tag that no longer exists
   still opens, leaving that value out and saying so. A person who is on no task
@@ -119,8 +145,8 @@ device you sign in from, and so are the filters you set while switching.
 
 **My tasks** (`/tasks/mine`) is your own open work: the published tasks
 assigned to you that are not closed, the soonest due first and those without a
-due date last until you sort it otherwise, as a list or a board, with the same
-filters. It keeps **saved views of its own**: one saved here is offered here
+due date last until you sort it otherwise, as a list, a board or a calendar,
+with the same filters; its calendar holds the same tasks, by due day. It keeps **saved views of its own**: one saved here is offered here
 only, and one saved on **Tasks** only there, so both may use the same name. A
 shared view of *My tasks* shows everybody their own work. Your drafts are not
 in it — find them with the *Only my drafts* filter on **Tasks**. The **Daily
@@ -262,8 +288,16 @@ only somebody who configures tasks creates one.
 
 **Custom fields.** The custom fields an operator defines for **tasks** on the
 *Custom fields* screen are shown and saved on a task like an opportunity's, can
-filter the list and the board when marked as list filters, and can be shown on
-a board card.
+filter the list, the board and the calendar when marked as list filters, and
+can be shown on a board card.
+
+**A type of task** — a call, a visit, a complaint — needs no code: create a
+**single-choice** custom field of tasks on the *Custom fields* screen with the
+types as its options, mark it as a list filter, and add it to the **Board card**
+(see *Configuring Tasks*). The list, the board and the calendar can then be
+filtered by it, a saved view can keep that filter, and the board's cards show
+it. Filtering by a custom field needs *View custom fields*
+(`custom_fields:read`), as for every custom field.
 
 **Attachments.** A file of up to 25 MB can be attached to a task — uploaded, or
 chosen from the media library by somebody who may read it; a file chosen from
@@ -474,7 +508,7 @@ recorded in the audit log.
 
 | Code | What it allows |
 | --- | --- |
-| `tasks:read` | View tasks — the list, the board, *My tasks*, a single task, its comments, attachments and history — subject to each task's context, drafts and private tasks; comment on the tasks you see; keep saved views and your daily digest. |
+| `tasks:read` | View tasks — the list, the board, the calendar, *My tasks*, a single task, its comments, attachments and history — subject to each task's context, drafts and private tasks; comment on the tasks you see; keep saved views and your daily digest. |
 | `tasks:write` | Create, change, assign, link, remind and delete tasks. Requires `tasks:read`. |
 | `tasks:configure` | Configure the workflow, priorities, tags, board card and time zone. Requires `tasks:read`. |
 | `tasks:see_private` | See other people's private tasks — read and delete only, never change, and never their drafts. Requires `tasks:read`. |
@@ -507,10 +541,11 @@ does not exist.
 
 | Method and path | Permission | What it answers |
 | --- | --- | --- |
-| `GET /` | `tasks:read` | `{ items, nextCursor, prevCursor? }`. Filters: `status`, `statusCategory`, `assignee` (`me`, `none` or an id; any of), `creator` (`me` or an id), `priority` (codes or `none`), `tagId` (every one), `dueFrom`, `dueTo`, `overdue`, `linkedKind` with `linkedId`, `parentId`, `isSubtask`, `hasSubtasks`, `draft` (the caller's own), `private`, `customFieldFilters`, `q`; `sort` (`created`, `number`, `title`, `due`, `priority`, `status`, `updated`) and `dir`; `cursor`, `limit` (at most 100). An unknown status, priority or tag matches nothing. |
+| `GET /` | `tasks:read` | `{ items, nextCursor, prevCursor? }`. Filters: `status`, `statusCategory`, `assignee` (`me`, `none` or an id; any of), `creator` (`me` or an id), `priority` (codes or `none`), `tagId` (every one), `dueFrom`, `dueTo`, `overdue`, `noDueDate`, `linkedKind` with `linkedId`, `parentId`, `isSubtask`, `hasSubtasks`, `draft` (the caller's own), `private`, `customFieldFilters`, `q`; `sort` (`created`, `number`, `title`, `due`, `priority`, `status`, `updated`) and `dir`; `cursor`, `limit` (at most 100). An unknown status, priority or tag matches nothing. |
 | `GET /mine` | `tasks:read` | `{ data }` — the caller's open, published tasks, by due moment, undated last (at most 500); the same filters. |
 | `GET /count` | `tasks:read` | `{ data: { count } }` — how many tasks `GET /` would list under the same filters, across every page, with the same visibility; no `sort`, `cursor` or `limit`. The opportunity's *Tasks* tab counts `linkedKind=opportunity&linkedId=…&statusCategory=open`, the organization's `linkedKind=organization&…`. |
 | `GET /board` | `tasks:read` | `{ data: { columns: [{ status, count, items, hasMore }] } }`, one column per status in workflow order; the list's filters and `perColumn` (at most 50, default 25). |
+| `GET /calendar` | `tasks:read` | `{ data: { timeZone, today, from, to, items, truncated, counts: { undated, overdueBefore } } }` — the tasks due from `from` to `to` (days in the Tasks time zone, both included, at most 45; `400` for more, a reversed range, half a range or a range from `0001-01-01`), or, without them, the server's own week (`view=week`, the default) or month of six weeks (`view=month`); the list's filters, open tasks only without `status` and `statusCategory`. `items` are the list's summaries with `dueTime` (`HH:mm` in the zone), by day, those without a time first, at most 500; `truncated` says there were more. Each count is what `GET /count` answers for the list its link opens: `statusCategory=open&noDueDate=true`, and `statusCategory=open&overdue=true&dueTo=` the day before `from` or the caller's own earlier `dueTo`; a filter of the caller's that contradicts one makes it `0`. |
 | `POST /` | `tasks:write` | `{ title, description?, assigneeIds?, dueOn? \| dueAt?, startOn?, priorityCode?, tagIds?, customFieldValues?, context?, parentTaskId?, links?, draft?, private? }` → `201` `{ data: TaskDetail }`. |
 | `GET /:id` | `tasks:read` | `{ data: TaskDetail }` — with `references`, `links`, `subtaskItems`, `relatedTasks`, the caller's `reminders` and `permissions { canChange, canDelete, canPublish }`. |
 | `PATCH /:id` | `tasks:write` | Any field of the create body but `draft`; `assigneeIds` replaces, `addAssigneeIds` / `removeAssigneeIds` adjust; `parentTaskId: null` detaches; `private` by the creator only. |
@@ -540,8 +575,9 @@ Every write also refuses `403` `TASK_PRIVATE_READ_ONLY` to a holder of
 `TASK_PRIVATE_ASSIGNEE` for anybody but the creator on a private task, `422`
 `TASK_PARENT_CYCLE` and `TASK_HIERARCHY_TOO_DEEP` for the hierarchy, and `422`
 `TASK_PRIORITY_UNKNOWN` / `TASK_TAG_UNKNOWN` for a priority or a tag that does
-not exist. The list/board choice is the admin preference `listViewModes`
-(`tasks`, `tasks-mine`), served by the Admin users module.
+not exist. The list, board or calendar choice is the admin preference
+`listViewModes` (`tasks`, `tasks-mine`; `calendar` since 0.118.0), served by
+the Admin users module.
 
 A `context` written through the API must belong to a switched-on module that
 lists the record as one you may see, and — when the record has groups, such as

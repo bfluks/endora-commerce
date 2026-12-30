@@ -1,0 +1,5 @@
+---
+"@endora-commerce/mod-tasks": minor
+---
+
+*Tasks* and *My tasks* have a calendar beside the list and the board (spec 226, User Story 4): a week from Monday or a month of six weeks, each task on its due day in the Tasks time zone, with its time, number, title and status and *Overdue*, *Draft* and *Private* in words; read only. Two counts open the list of the open tasks without a due date and of those overdue from before the range; a count the reader's own filter contradicts is 0. At most 500 tasks a range: past that the screen names the day from which days are not shown whole. Where its own width is too small for a grid it is a list of days. The choice is remembered per screen (`listViewModes`); a link with `view` and `date` opens a week or month without changing it. `GET /api/v1/admin/tasks/calendar` (`tasks:read`) serves it; the list, *My tasks*, the board and the count take `noDueDate`, offered as *No due date* under *More filters*. A migration adds an index on `tasks.due_on`. The documentation says how to set up a type of task with a single-choice custom field.
