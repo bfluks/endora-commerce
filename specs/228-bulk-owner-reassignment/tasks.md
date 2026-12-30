@@ -179,7 +179,7 @@ FR-006, FR-010, FR-029, FR-033.
 - [x] T037 [P] Audit keys and `CRM/src/backend/forms/opportunity-writer-completeness.test.ts`.
 - [x] T038 [P] Off-state: `BT/integration/crm/off-state.test.ts` and `quote-requests-off.test.ts` (unpaired ones still
   move with quotes off).
-- [ ] T039 Close (contracts, crm).
+- [x] T039 Close (contracts, crm).
 
 **Verification**: answers for paired and unpaired ones, contract layer; the follow and the bell, integration layer.
 FR-011, FR-012, FR-013, FR-029, FR-033.

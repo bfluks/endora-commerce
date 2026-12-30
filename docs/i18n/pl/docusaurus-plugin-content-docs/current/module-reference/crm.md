@@ -48,6 +48,7 @@ Operator włącza i wyłącza ten moduł na **/platform/modules**. Decyduje o ty
 | `analytics` | nie | degrades-without `reportingTimeZonePort` — analityka CRM, oznaczenie „po terminie” i filtry dat na liście i tablicy szans liczą dni w UTC zamiast w strefie czasowej raportów. |
 | `projects` | nie | degrades-without `projectCommandPort` — szansa sprzedażowa zapytania ofertowego nie jest dodawana do jego projektu ani z niego usuwana. |
 | `projects` | nie | degrades-without `projectReadPort` — odwołania do projektów są pokazywane jako niedostępne, a po @@ nie są proponowane projekty. |
+| `quote_requests` | nie | refuses-without `quoteRequestCommandPort` — zbiorcza zmiana osoby odpowiedzialnej pomija szanse sprzedażowe, które podążają za ofertą, jako szanse, których właściciel podąża za ofertą, a tej nie możesz zmienić; pozostałe są przenoszone |
 | `quote_requests` | nie | degrades-without `quoteRequestCustomFieldCarryPort` — wartości szans sprzedażowych nie są przenoszone do zapytań ofertowych utworzonych z tych szans |
 | `quote_requests` | nie | degrades-without `quoteRequestReadPort` — zapytania ofertowe powiązane z szansami sprzedażowymi są pokazywane jako niedostępne, przestają liczyć się do wartości wyliczanych i nie można ich już wiązać ani tworzyć z szansy. Szanse i ich zamówienia działają dalej |
 | `tasks` | nie | degrades-without `taskReadPort` — odwołania do zadań są pokazywane jako niedostępne, a po @@ nie są proponowane zadania. |
