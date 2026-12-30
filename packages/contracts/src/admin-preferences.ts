@@ -44,8 +44,8 @@ export const ADMIN_LIST_VIEW_MODES_MAX = 128;
 /**
  * How a list that offers both shows its records (`specs/165-task-management/`
  * R-14). A list absent from the map shows its default. `calendar` is the third
- * view of *Tasks* and *My tasks* (`specs/226-department-tasks/` FR-033); a
- * list that does not offer it shows its default when it is remembered.
+ * view of *Tasks* and *My tasks* (`specs/226-department-tasks/` FR-033), the
+ * only lists that offer it.
  */
 export const ADMIN_LIST_VIEW_MODES = ['list', 'board', 'calendar'] as const;
 export const adminListViewModeSchema = z.enum(ADMIN_LIST_VIEW_MODES);

@@ -7,7 +7,7 @@ import { Migration } from '@mikro-orm/migrations';
  * Tasks that have one. No column is added and nothing is rewritten.
  *
  * Building it holds writes to `tasks` for as long as it reads the table — well
- * under a second at 20 000 rows; the upgrade notes say so.
+ * under a second at 20 000 rows.
  */
 export class Migration20261230T140045TasksDueOnIndex extends Migration {
   override async up(): Promise<void> {
