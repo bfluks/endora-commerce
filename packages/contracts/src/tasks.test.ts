@@ -223,6 +223,11 @@ describe('226 §4 GET /tasks/calendar — TaskCalendarQuery', () => {
     rejects(tasks.TaskCalendarQuerySchema, { from: '2025-12-31', to: '2025-02-01' });
   });
 
+  it('refuses a range from the first day of the calendar, which has no day before for the overdue count, and takes the next', () => {
+    rejects(tasks.TaskCalendarQuerySchema, { from: '0001-01-01', to: '0001-01-07' });
+    accepts(tasks.TaskCalendarQuerySchema, { from: '0001-01-02', to: '0001-01-08' });
+  });
+
   it('answers the server\'s own week or month by a view alone, the week when nothing is named', () => {
     expect(tasks.TaskCalendarQuerySchema.parse({ view: 'month' }).view).toBe('month');
     expect(tasks.TaskCalendarQuerySchema.parse({}).view).toBe('week');

@@ -124,7 +124,7 @@ closing is refused with `422`.
 
 | Query | Rule |
 | --- | --- |
-| `from`, `to` | days, both included; `to >= from`; at most 45 days, else `400`; given together or not at all |
+| `from`, `to` | days, both included; `to >= from`; at most 45 days, else `400`; given together or not at all; `from` after `0001-01-01`, else `400` (the overdue count needs the day before) |
 | `view` | `week` (default) or `month`; used only without `from` and `to`: the server takes its own today and answers that week (from Monday) or that month (six weeks) |
 | the list's filters | as `GET /tasks`; without `status` and `statusCategory` only open tasks |
 | `person` (PR 5a) | repeatable, at most 50; replaces `assignee`; both together are `400` |
@@ -155,6 +155,7 @@ closing is refused with `422`.
   | `overdueBefore` | `statusCategory=open&overdue=true&dueTo=<the day before from, or the reader's own dueTo when earlier>` |
 
   On *My tasks* `statusCategory` is implied and is not sent.
+
 - `items` and `offered.items` together are at most 500.
 - My tasks asks with `assignee=me&statusCategory=open&draft=false`, as its board does today.
 - `noDueDate=true` is a new filter of the list, *My tasks*, the board and the count.

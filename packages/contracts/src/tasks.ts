@@ -395,6 +395,8 @@ export type TaskCountQuery = z.infer<typeof TaskCountQuerySchema>;
 export const TASK_CALENDAR_DAYS_MAX = 45;
 /** The most Tasks one calendar read answers; `truncated` says there were more (FR-042). */
 export const TASK_CALENDAR_ITEMS_MAX = 500;
+/** The first day of the calendar: a range may not start on it, as it has no day before (§4, the overdue count). */
+const TASK_CALENDAR_FIRST_DAY = '0001-01-01';
 /** What the calendar shows when the read names no range: the server's own week (from Monday) or month (six weeks). */
 export const TASK_CALENDAR_VIEWS = ['week', 'month'] as const;
 export const taskCalendarViewSchema = z.enum(TASK_CALENDAR_VIEWS);
@@ -404,7 +406,7 @@ export type TaskCalendarView = z.infer<typeof taskCalendarViewSchema>;
  * `GET /tasks/calendar` (`specs/226-department-tasks/contracts/admin-api.md`
  * §4) — the list's filters, and a range of days in the Tasks time zone, both
  * included: given together or not at all, at most
- * {@link TASK_CALENDAR_DAYS_MAX} days. Without a range the server answers its
+ * {@link TASK_CALENDAR_DAYS_MAX} days, never from the calendar's first day. Without a range the server answers its
  * own week or month (`view`). Without `status` and `statusCategory` only open
  * Tasks are answered (FR-039).
  */
@@ -428,7 +430,12 @@ export const TaskCalendarQuerySchema = z
       (calendarDaysBetween(query.from, query.to) >= 0 &&
         calendarDaysBetween(query.from, query.to) < TASK_CALENDAR_DAYS_MAX),
     { message: `to is on or after from, at most ${TASK_CALENDAR_DAYS_MAX} days in all`, path: ['to'] },
-  );
+  )
+  // The overdue count reaches to the day before `from`, which the first day of the calendar does not have.
+  .refine((query) => query.from === undefined || query.from > TASK_CALENDAR_FIRST_DAY, {
+    message: `from is after ${TASK_CALENDAR_FIRST_DAY}`,
+    path: ['from'],
+  });
 export type TaskCalendarQuery = z.infer<typeof TaskCalendarQuerySchema>;
 
 /** The fields `POST /tasks` and `PATCH /tasks/:id` share. */
