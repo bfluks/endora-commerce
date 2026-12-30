@@ -52,11 +52,12 @@
  * HTTP surface — a real sign-in, `POST /organizations/mine/addresses`, a cart
  * line, `POST /orders` with the credit-limit method — because those are the two
  * the issue names and the path decides what else is written beside them (stock
- * allocations, the reservation, the payment, the session). Every further table
- * that can come to reference the demo organisation or one of its accounts gets
- * one row, written directly: the population was read off this database's own
- * foreign-key catalogue and its `uuid` columns, and reaching each through its
- * own route would be forty features' fixtures in one file.
+ * allocations, the reservation, the payment, the session). An operator also
+ * starts an impersonation of that buyer over HTTP, producing a real audit entry.
+ * Every further table that can come to reference the demo organisation or one
+ * of its accounts gets one row, written directly: the population was read off
+ * this database's own foreign-key catalogue and its `uuid` columns, and reaching
+ * each through its own route would be forty features' fixtures in one file.
  *
  * ## Why it is in-process
  *
@@ -67,6 +68,9 @@
  * dispatcher's own.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -74,6 +78,7 @@ import {
   DEMO_BUYER_EMAIL,
   DEMO_BUYER_PASSWORD,
 } from '@endora-commerce/demo-composition';
+import type { ObjectStoragePort } from '@endora-commerce/contracts';
 import { cliFailureExitCode, dispatchCli, type CliComposition } from '@endora-commerce/platform/cli';
 import {
   DEMO_FORCE_DELETE_FINANCIAL_RECORDS_FLAG as FORCE,
@@ -82,8 +87,10 @@ import {
 } from '@endora-commerce/platform/demo';
 import { resolvedManifestEntries } from '../../../src/lifecycle/registered-manifests.js';
 import { deploymentRoot } from '../../../src/overlay/overlay-roots.js';
+import { useTemporaryAssetStore } from '../../helpers/crm-attachment-upload.js';
 import { withModulesDeactivated } from '../../helpers/modules-deactivated.js';
 import { promotionServiceFor } from '../../helpers/promotion-service.js';
+import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
 import {
   setupBackendServer,
   teardownBackendServer,
@@ -108,21 +115,43 @@ const REAL_ORG_TAX_ID = 'PL7777777777';
 /**
  * The `uuid` columns that may still hold the id of a row the reset deleted.
  *
- * Each is a **record of something that happened**, kept on purpose: deleting it
- * would be rewriting history rather than withdrawing data. Anything else that
- * turns up fails the test — re-record an entry only with its reason.
+ * Each is kept on purpose, for one of two reasons. Most are a **record of
+ * something that happened**: deleting it would be rewriting history rather
+ * than withdrawing data. The rest are **another organisation's**: a reference
+ * row derived from a real customer's own text, which a reset never edits
+ * (issue #466) — deleting the row would be matching that organisation's data,
+ * and would not change what is shown, since the row is written again from the
+ * text on its next save. Anything else that turns up fails the test —
+ * re-record an entry only with its reason.
  *
  * Two-way: an entry nothing produces any more fails as well.
  */
 const KEPT_REFERENCES: Readonly<Record<string, string>> = {
-  // The audit trail is append-only: it names what a write was made to and who
-  // it was made for, whether or not either still exists.
-  'audit_log_entries.object_id': 'append-only audit trail',
-  'audit_log_entries.impersonated_customer_account_id': 'append-only audit trail',
+  // The audit trail is append-only (its one exception, erasing an anonymised
+  // subject's values in place, issue #844, keeps every id): it names what a
+  // write was made to and who it was made for, whether or not either still exists.
+  'audit_log_entries.object_id': 'append-only audit trail, except anonymisation redaction',
+  'audit_log_entries.impersonated_customer_account_id': 'append-only audit trail, except anonymisation redaction',
+  // The customer who acted for themselves (`specs/170-organization-roles/`
+  // migration M1): the demo buyer's own writes name them, as they name an
+  // impersonated one.
+  'audit_log_entries.actor_customer_account_id': 'append-only audit trail, except anonymisation redaction',
   // A log of messages that were really sent, and of bell entries an
   // administrator was really shown.
   'email_deliveries.document_id': 'delivery log of messages already sent',
   'admin_notifications.subject_id': 'notification history of events that happened',
+  // What a placement left for a handler to do (issue #3448). The row holds ids only, a handler
+  // that finds no such order does nothing, and it is purged a week after it was delivered.
+  'command_outbox.object_id': 'outbox row of a delivery, purged by its own retention',
+  'command_outbox.organization_id': 'outbox row of a delivery, purged by its own retention',
+  'command_outbox.actor_customer_account_id': 'outbox row of a delivery, purged by its own retention',
+  // Another organisation's Opportunity or Project whose text names the demo's
+  // Order or Quote Request (issue #466): the token stays in that text, and the
+  // row the reference index derives from it stays with it.
+  'crm_opportunity_references.target_id':
+    "derived from another organisation's text, which a reset never edits; renders as unavailable",
+  'project_references.target_id':
+    "derived from another organisation's text, which a reset never edits; renders as unavailable",
 };
 
 interface ColumnInfo {
@@ -155,6 +184,15 @@ type Owner = 'demo' | 'real' | 'nobody';
 interface TrackedRow {
   readonly table: string;
   readonly where: Readonly<Record<string, unknown>>;
+}
+
+/** The real customer's records whose text names the demo's documents (issue #466). */
+interface CrossReferences {
+  readonly opportunityId: string;
+  readonly commentId: string;
+  readonly projectId: string;
+  readonly referenceIds: readonly string[];
+  readonly text: string;
 }
 
 describe('demo reset on a demo that has been used (issue #143)', () => {
@@ -430,7 +468,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     unchanged?: boolean;
   }
 
-  /** The demo the cases are made on: its organisation, one order, and the two pro formas placement issued. */
+  /** The demo the cases are made on: its organisation, one order, and two pro formas issued for its orders. */
   interface FinancialSubject {
     readonly organizationId: string;
     readonly orderId: string;
@@ -445,7 +483,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
         const id = await insert('demo', table, given);
         return async () => void (await db.query(`delete from "${table}" where id = $1`, [id]));
       };
-    /** An external life given to a pro forma that placement issued — one per order and kind, so it cannot be a new row. */
+    /** An external life given to an issued pro forma — one per order and kind, so it cannot be a new row. */
     const stamped =
       (invoiceId: string, column: string, value: string) => async (): Promise<() => Promise<void>> => {
         await db.query(`update invoices set "${column}" = $2 where id = $1`, [invoiceId, value]);
@@ -484,7 +522,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
         ),
         counted: { [INVOICES]: 1 },
       },
-      // The row itself, and the placement's own pro forma it is about — which
+      // The row itself, and the pro forma it is about — which
       // has just acquired an external life.
       {
         name: 'an accounting-system row',
@@ -559,6 +597,18 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     return await buy('credit_limit');
   }
 
+  /** An order with the pro forma an operator issued for it. */
+  async function buyWithProforma(paymentMethodCode: 'credit_limit' | 'bank_transfer'): Promise<string> {
+    const orderId = await buy(paymentMethodCode);
+    await insert('demo', 'invoices', {
+      order_id: orderId,
+      kind: 'proforma',
+      number: `PRO ${orderId.slice(0, 8)}`,
+      status: 'ready',
+    });
+    return orderId;
+  }
+
   /** The same, paying by the demo payment method with this code. */
   async function buy(paymentMethodCode: 'credit_limit' | 'bank_transfer'): Promise<string> {
     const buyer = await signInAsBuyer();
@@ -596,6 +646,16 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     return (placed.json() as { data: { id: string } }).data.id;
   }
 
+  async function impersonationAuditIds(customerAccountId: string): Promise<string[]> {
+    const rows = await query<{ id: string }>(
+      `select id from audit_log_entries
+        where action = 'impersonation.start' and actor_admin_user_id = $1
+          and impersonated_customer_account_id = $2`,
+      [TEST_ADMIN_ID, customerAccountId],
+    );
+    return rows.map((row) => row.id);
+  }
+
   /**
    * One row in every table that can come to reference a tenant's organisation,
    * its accounts or its orders — the same set for the demo and for the real
@@ -609,7 +669,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       `select id from sales_channels where system_default limit 1`,
     );
     const salesChannelId = channel!.id;
-    const [priceList] = await query<{ id: string }>(`select id from price_lists limit 1`);
+    const [priceList] = await query<{ id: string }>(`select id from price_lists where is_system limit 1`);
     const [warehouse] = await query<{ id: string }>(
       `select id from warehouses where code <> 'pl-krk' order by created_at limit 1`,
     );
@@ -617,18 +677,42 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     // ── a colleague in the same organisation ───────────────────────────────
     const colleagueId = await add('customer_accounts', {
       organization_id: organizationId,
-      role: 'regular_user',
+      // Left to the database: the default trigger (M3, as M5 redefines it)
+      // names the Organization's own Member role (`specs/170-organization-roles/`).
+      // A filler uuid would name no role, and the composite foreign key refuses it.
+      organization_role_id: null,
     });
+    // An invitation has no default since M4 dropped its legacy `role`: it names
+    // the Organization's own Member role, as the invitation Command does.
+    const [memberRole] = await query<{ id: string }>(
+      `select id from organization_roles where organization_id = $1 and kind = 'member'`,
+      [organizationId],
+    );
     await add('organization_invitations', {
       organization_id: organizationId,
       invited_by_customer_account_id: customerAccountId,
-      role: 'regular_user',
+      organization_role_id: memberRole!.id,
     });
     await add('organization_sales_rep_assignments', { organization_id: organizationId });
-    await add('sales_channel_organizations', {
-      organization_id: organizationId,
-      sales_channel_id: salesChannelId,
-    });
+    // Feature 154 — the demo seed binds its organisation to the default channel
+    // itself (the buyer could not shop without it), so for the demo the row is
+    // already there: it is tracked rather than written a second time.
+    const [bound] = await query<{ present: number }>(
+      `select 1 as present from sales_channel_organizations
+       where organization_id = $1 and sales_channel_id = $2`,
+      [organizationId, salesChannelId],
+    );
+    if (bound) {
+      tracked.get(owner)!.push({
+        table: 'sales_channel_organizations',
+        where: { organization_id: organizationId, sales_channel_id: salesChannelId },
+      });
+    } else {
+      await add('sales_channel_organizations', {
+        organization_id: organizationId,
+        sales_channel_id: salesChannelId,
+      });
+    }
     await add('sales_channel_customer_accounts', {
       customer_account_id: customerAccountId,
       sales_channel_id: salesChannelId,
@@ -637,7 +721,6 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     // ── the account's own belongings ───────────────────────────────────────
     for (const accountId of [customerAccountId, colleagueId]) {
       await add('sessions', { customer_account_id: accountId });
-      await add('customer_addresses', { customer_account_id: accountId, kind: 'delivery' });
     }
     await add('password_reset_tokens', { customer_account_id: customerAccountId });
     await add('email_verification_tokens', { customer_account_id: customerAccountId });
@@ -670,7 +753,9 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       target_id: organizationId,
       mode: 'net_only',
     });
-    await add('price_list_assignments', {
+    // Feature 160 — an operator's price book naming the organisation in its
+    // audience set (the member row cascades with the organisation).
+    await add('price_list_audience_members', {
       organization_id: organizationId,
       price_list_id: priceList!.id,
     });
@@ -692,12 +777,14 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       quote_request_id: quoteRequestId,
       created_by_customer_account_id: customerAccountId,
     });
-    await add('quote_request_notification_events', {
+    await add('quote_request_notifications', {
+      organization_id: organizationId,
       quote_request_id: quoteRequestId,
       source_event_id: quoteEventId,
-      recipient_customer_account_id: customerAccountId,
-      channel: 'email',
-      status: 'queued',
+      change: 'submitted',
+      recipient_kind: 'customer',
+      recipient_id: customerAccountId,
+      channel: 'customer_email',
     });
     const cartId = await add('carts', {
       organization_id: organizationId,
@@ -810,9 +897,15 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       return_case_id: returnCaseId,
       author_customer_account_id: customerAccountId,
     });
+    // `specs/180-off-platform-complaints/` — a case's file carries its tenant and
+    // its uploader, and is stored under `returns/<organization>/<id>`.
     await add('return_case_attachments', {
       return_case_id: returnCaseId,
       return_case_item_id: returnItemId,
+      organization_id: organizationId,
+      customer_account_id: customerAccountId,
+      storage_backend: 'local',
+      storage_locator: `returns/${organizationId}/${randomUUID()}`,
     });
     await add('return_shipments', { return_case_id: returnCaseId });
     await add('refunds', {
@@ -823,6 +916,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     await add('credit_limit_return_topups', {
       organization_id: organizationId,
       return_case_id: returnCaseId,
+      resolution: 'credit',
     });
 
     // ── the integration surface ────────────────────────────────────────────
@@ -919,10 +1013,263 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     });
   }
 
-  /** Every usage counter of `promotions`, as `<scope type> <scope key>` → count. */
+  /**
+   * A Project of one tenant, with a Stage, a Task in it and what an
+   * administrator hangs on it — written in one transaction, because an open
+   * Project must have a current Stage by the time it commits
+   * (`projects_open_has_current_stage`, deferred).
+   *
+   * `organizations` is who the Project is for, each row tracked as the owner
+   * given beside it; an empty list is an internal Project.
+   */
+  async function aProject(
+    owner: Owner,
+    organizations: ReadonlyArray<readonly [Owner, string]>,
+  ): Promise<string> {
+    const add = (table: string, given: Record<string, unknown>): Promise<string> =>
+      insert(owner, table, given);
+    await db.query('begin');
+    try {
+      const projectId = await add('projects', { state: 'open', visibility: 'inherit' });
+      const stageId = await add('project_stages', {
+        project_id: projectId,
+        position: 0,
+        color: '#336699',
+      });
+      await db.query(`update projects set current_stage_id = $1 where id = $2`, [stageId, projectId]);
+      for (const [organizationOwner, organizationId] of organizations) {
+        await insert(organizationOwner, 'project_organizations', {
+          project_id: projectId,
+          organization_id: organizationId,
+        });
+      }
+      await add('project_members', { project_id: projectId });
+      await add('project_comments', { project_id: projectId, kind: 'note' });
+      await add('project_stage_entries', { project_id: projectId, to_stage_id: stageId, kind: 'enter' });
+      await add('tasks', {
+        status: 'todo',
+        context_type: 'project',
+        context_id: projectId,
+        context_group_id: stageId,
+      });
+      await db.query('commit');
+      return projectId;
+    } catch (error) {
+      await db.query('rollback');
+      throw error;
+    }
+  }
+
+  /**
+   * Projects an administrator opened for the demo organisation, for the real
+   * customer, for both at once, and for nobody (feature 163).
+   *
+   * `project_organizations.organization_id` is `on delete restrict`, so the
+   * demo's Project refuses the organisation's deletion; its Task names it by a
+   * bare `uuid` and would be left naming a Project that is gone. The Project
+   * the two organisations share is the real customer's as much as the demo's:
+   * it stays, and only what is the demo organisation's on it — its place on
+   * the Project and the link to its record — goes.
+   */
+  async function useProjects(demo: Tenant, real: Tenant): Promise<void> {
+    for (const [owner, tenant] of [
+      ['demo', demo],
+      ['real', real],
+    ] as const) {
+      const projectId = await aProject(owner, [[owner, tenant.organizationId]]);
+      await insert(owner, 'project_links', {
+        project_id: projectId,
+        record_kind: 'order',
+        record_id: tenant.orderId,
+        organization_id: tenant.organizationId,
+      });
+      await insert(owner, 'project_references', {
+        project_id: projectId,
+        source_kind: 'description',
+        target_type: 'order',
+        target_id: tenant.orderId,
+      });
+    }
+    const sharedId = await aProject('real', [
+      ['real', real.organizationId],
+      ['demo', demo.organizationId],
+    ]);
+    for (const [owner, tenant] of [
+      ['demo', demo],
+      ['real', real],
+    ] as const) {
+      const [quote] = await query<{ id: string }>(
+        `select id from quote_requests where organization_id = $1 limit 1`,
+        [tenant.organizationId],
+      );
+      await insert(owner, 'project_links', {
+        project_id: sharedId,
+        record_kind: 'quote_request',
+        record_id: quote!.id,
+        organization_id: tenant.organizationId,
+      });
+    }
+    // An internal Project: a predicate that matched "no organisation" would take it.
+    await aProject('nobody', []);
+  }
+
+  /**
+   * Join requests across the demo boundary (`specs/191-membership-join-requests/`).
+   *
+   * The real customer's buyer asked to join the demo organisation, and an
+   * earlier request of theirs was approved into it: one names the demo
+   * organisation as the target, the other as the target and the placement, and
+   * both foreign keys are `on delete restrict`. A request is the target's record
+   * (R-13), so both are the demo's and go with it; the real customer's own
+   * approved request, into its own organisation, stays.
+   */
+  async function useJoinRequests(demo: Tenant, real: Tenant): Promise<void> {
+    const memberRoleOf = async (organizationId: string): Promise<string> =>
+      (
+        await query<{ id: string }>(
+          `select id from organization_roles where organization_id = $1 and kind = 'member'`,
+          [organizationId],
+        )
+      )[0]!.id;
+    const approvedInto = async (owner: 'demo' | 'real', organizationId: string): Promise<void> => {
+      await insert(owner, 'organization_join_requests', {
+        organization_id: organizationId,
+        customer_account_id: real.customerAccountId,
+        state: 'approved',
+        origin: 'registration',
+        routing: 'operator',
+        operator_reason: 'setting',
+        decided_at: new Date(),
+        decided_by_kind: 'operator',
+        placement_organization_id: organizationId,
+        granted_organization_role_id: await memberRoleOf(organizationId),
+        submitted_at: new Date(),
+      });
+    };
+    await insert('demo', 'organization_join_requests', {
+      organization_id: demo.organizationId,
+      customer_account_id: real.customerAccountId,
+      state: 'pending',
+      origin: 'registration',
+      routing: 'organization_administrators',
+      submitted_at: new Date(),
+    });
+    await approvedInto('demo', demo.organizationId);
+    await approvedInto('real', real.organizationId);
+  }
+
+  /**
+   * The real customer's own records whose text names the demo's documents
+   * (issue #466): an Opportunity's description and a note, and a Project's
+   * description, each with `[[order:…]]` and `[[quote_request:…]]` tokens for
+   * the demo organisation's Order and Quote Request, and the reference rows
+   * derived from them.
+   *
+   * They are another organisation's, so the reset must not touch them — not the
+   * text, and not the rows derived from it, which would be written again from
+   * that text on its next save anyway. After the reset the tokens name
+   * documents that are gone, and render as unavailable.
+   */
+  async function useReferencesToTheDemo(demo: Tenant, real: Tenant): Promise<CrossReferences> {
+    const [quote] = await query<{ id: string }>(
+      `select id from quote_requests where organization_id = $1 limit 1`,
+      [demo.organizationId],
+    );
+    const tokens = `See [[order:${demo.orderId}]] and [[quote_request:${quote!.id}]].`;
+    const [status] = await query<{ code: string }>(
+      `select code from crm_opportunity_statuses order by code limit 1`,
+    );
+    const opportunityId = await insert('real', 'crm_opportunities', {
+      organization_id: real.organizationId,
+      customer_account_id: real.customerAccountId,
+      status_code: status!.code,
+      source: 'manual',
+      value_mode: 'manual',
+      description: tokens,
+    });
+    const commentId = await insert('real', 'crm_opportunity_comments', {
+      opportunity_id: opportunityId,
+      kind: 'note',
+      body: tokens,
+    });
+    const referenceIds: string[] = [];
+    for (const [sourceKind, sourceId] of [
+      ['description', null],
+      ['comment', commentId],
+    ] as const) {
+      for (const [targetType, targetId] of [
+        ['order', demo.orderId],
+        ['quote_request', quote!.id],
+      ] as const) {
+        referenceIds.push(
+          await insert('real', 'crm_opportunity_references', {
+            opportunity_id: opportunityId,
+            source_kind: sourceKind,
+            source_id: sourceId,
+            target_type: targetType,
+            target_id: targetId,
+          }),
+        );
+      }
+    }
+    const projectId = await aProject('real', [['real', real.organizationId]]);
+    await db.query(`update projects set description = $1 where id = $2`, [tokens, projectId]);
+    for (const [targetType, targetId] of [
+      ['order', demo.orderId],
+      ['quote_request', quote!.id],
+    ] as const) {
+      referenceIds.push(
+        await insert('real', 'project_references', {
+          project_id: projectId,
+          source_kind: 'description',
+          target_type: targetType,
+          target_id: targetId,
+        }),
+      );
+    }
+    return { opportunityId, commentId, projectId, referenceIds, text: tokens };
+  }
+
+  /** The real customer's texts and reference rows that name the demo's documents, as they stand. */
+  async function crossReferencesNow(cross: CrossReferences): Promise<{
+    texts: string[];
+    references: string[];
+  }> {
+    const texts = [
+      ...(await query<{ t: string }>(`select description as t from crm_opportunities where id = $1`, [cross.opportunityId])),
+      ...(await query<{ t: string }>(`select body as t from crm_opportunity_comments where id = $1`, [cross.commentId])),
+      ...(await query<{ t: string }>(`select description as t from projects where id = $1`, [cross.projectId])),
+    ].map((row) => row.t);
+    const references = (
+      await query<{ r: string }>(
+        `select 'crm ' || source_kind || ' ' || target_type || ' ' || target_id as r
+           from crm_opportunity_references where id = any($1::uuid[])
+         union all
+         select 'projects ' || source_kind || ' ' || target_type || ' ' || target_id
+           from project_references where id = any($1::uuid[])
+         order by 1`,
+        [cross.referenceIds],
+      )
+    ).map((row) => row.r);
+    return { texts, references };
+  }
+
+  /**
+   * Every usage counter of the operator's promotion, as `<scope type> <scope
+   * key>` → count.
+   *
+   * Of **that promotion**, not of the table: `setupBackendServer` does not
+   * truncate `promotion_usage_counters`, so counters other files left on this
+   * database are still there, and which ones depends on which files ran here
+   * first. A counter's key is the promotion id, alone for the `global` scope
+   * and followed by `:` for every other, so the promotion's own are exactly
+   * the keys below — and the assertion is still "only those", over them.
+   */
   async function promotionCounters(): Promise<Record<string, number>> {
     const rows = await query<{ scope_type: string; scope_key: string; count: number }>(
-      `select scope_type, scope_key, count from promotion_usage_counters`,
+      `select scope_type, scope_key, count from promotion_usage_counters
+        where scope_key = $1 or starts_with(scope_key, $1 || ':')`,
+      [operatorPromotionId],
     );
     return Object.fromEntries(
       rows.map((row) => [`${row.scope_type} ${row.scope_key}`, Number(row.count)]),
@@ -941,7 +1288,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       `select id from sales_channels where system_default limit 1`,
     );
     const salesChannelId = channel!.id;
-    const [priceList] = await query<{ id: string }>(`select id from price_lists limit 1`);
+    const [priceList] = await query<{ id: string }>(`select id from price_lists where is_system limit 1`);
     const token = (): string => randomBytes(12).toString('hex');
 
     // A guest's cart and comparison.
@@ -962,7 +1309,8 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     await add('webhooks', {});
     await add('api_keys', {});
     await add('promotions', {});
-    await add('price_list_assignments', { price_list_id: priceList!.id });
+    // Feature 160 — an operator's channel binding of a price book.
+    await add('sales_channel_price_lists', { sales_channel_id: salesChannelId, price_list_id: priceList!.id });
     // An administrator's session names no customer account.
     await add('sessions', {});
     // Documents that name an order and no organisation of their own.
@@ -1024,9 +1372,15 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     await db.query(`update organizations set path = '/' || id || '/' where id = $1`, [
       organizationId,
     ]);
+    const [administrator] = await query<{ id: string }>(
+      `select id from organization_roles where organization_id = $1 and kind = 'administrator'`,
+      [organizationId],
+    );
     const customerAccountId = await insert('real', 'customer_accounts', {
       organization_id: organizationId,
-      role: 'organization_admin',
+      // The buyer administers the organisation: its predefined Administrator
+      // role, which the organisation's own insert created (M2's trigger).
+      organization_role_id: administrator!.id,
     });
     const creditLimitId = await insert('real', 'credit_limits', {
       organization_id: organizationId,
@@ -1060,9 +1414,20 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
   let nobodysRowsMissing: string[];
   let reset: DemoRun;
   let leftBehind: Record<string, number>;
+  let impersonationAuditBeforeReset: string[];
+  let impersonationAuditAfterReset: string[];
   let demoRowsStillThere: string[];
   let realRowsMissing: string[];
+  let crossReferences: CrossReferences;
+  let crossReferencesBeforeReset: { texts: string[]; references: string[] };
+  let crossReferencesAfterReset: { texts: string[]; references: string[] };
   let demoOrganizationsAfterReset: number;
+/** Feature 154 — the demo organisation's sales channels after seeding, by code. */
+let demoChannelsAfterSeed: string[];
+/** Feature 154 — its channel rows once the reset has run. */
+let demoChannelRowsAfterReset: number;
+/** The system-default channel's code after seeding. */
+let demoDefaultChannelCode: string;
   let reservedAfterReset: Record<string, number>;
   let reseeded: DemoRun;
   let orderAfterReseed: string;
@@ -1077,6 +1442,8 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
   let unforced: { run: DemoRun; leftBehind: Record<string, number> };
   let demoRowsAfterUnforcedReset: number;
   let refusedOverEverything: DemoRun;
+  /** Issue #2700 — a demo upload's file in object storage: before, after a refused reset, after the reset. */
+  const uploadStored: boolean[] = [];
   let forced: { run: DemoRun; leftBehind: Record<string, number> };
   let financialRowsAfterForcedReset: number;
 
@@ -1116,10 +1483,24 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     // The demo is used, and so is the instance around it.
     demoOrderId = await buyOnCredit();
     const demoIs = await demoTenant(demoOrderId);
+    demoDefaultChannelCode = (
+      await query<{ code: string }>(`select code from sales_channels where system_default`)
+    )[0]!.code;
+    demoChannelsAfterSeed = (
+      await query<{ code: string }>(
+        `select sc.code from sales_channel_organizations sco
+         join sales_channels sc on sc.id = sco.sales_channel_id
+         where sco.organization_id = $1 order by sc.code`,
+        [demoIs.organizationId],
+      )
+    ).map((row) => row.code);
     await useEverythingElse('demo', demoIs);
     const real = await realTenant();
     await useEverythingElse('real', real);
     await useWithoutAnOrganization(real);
+    await useProjects(demoIs, real);
+    await useJoinRequests(demoIs, real);
+    crossReferences = await useReferencesToTheDemo(demoIs, real);
     const [channel] = await query<{ id: string }>(
       `select id from sales_channels where system_default limit 1`,
     );
@@ -1167,7 +1548,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       refusals[parent] = { run, countsBefore, countsAfter };
     }
     // And once more with nothing in its way but what the demo's own orders
-    // wrote: every placement opens a payment and a pro-forma invoice.
+    // wrote: every placement opens a payment.
     {
       const countsBefore = await tableCounts();
       const run = await demo('reset');
@@ -1227,13 +1608,24 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     orderAfterRefusal = await buyOnCredit();
     countersBeforeReset = await promotionCounters();
 
+    const impersonation = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/organizations/${demoIs.organizationId}/impersonate`,
+      cookies: { b2b_session: 'stub-admin-session' },
+      payload: { customerAccountId: demoIs.customerAccountId },
+    });
+    expect(impersonation.statusCode, impersonation.body).toBe(200);
+    impersonationAuditBeforeReset = await impersonationAuditIds(demoIs.customerAccountId);
+
     // The reset that counts, with two modules switched off by the operator:
     // `crm`, whose rows hold a foreign key that refuses the organisation's
     // deletion, and `returns`, whose rows hold none and would be left naming
     // an order that is gone.
+    crossReferencesBeforeReset = await crossReferencesNow(crossReferences);
     const before = await idsByTable();
     reset = await withModulesDeactivated(['crm', 'returns'], () => demo('reset', FORCE));
     const after = await idsByTable();
+    impersonationAuditAfterReset = await impersonationAuditIds(demoIs.customerAccountId);
     countersAfterReset = await promotionCounters();
     realTenantIds = real;
     const deleted: string[] = [];
@@ -1244,7 +1636,16 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     leftBehind = await referencesTo(deleted);
     demoRowsStillThere = await trackedRows('demo', true);
     realRowsMissing = await trackedRows('real', false);
+    crossReferencesAfterReset = await crossReferencesNow(crossReferences);
     nobodysRowsMissing = await trackedRows('nobody', false);
+    demoChannelRowsAfterReset = Number(
+      (
+        await query<{ n: string }>(
+          `select count(*)::text as n from sales_channel_organizations where organization_id = $1`,
+          [demoIs.organizationId],
+        )
+      )[0]!.n,
+    );
     demoOrganizationsAfterReset = Number(
       (
         await query<{ n: string }>(
@@ -1292,10 +1693,10 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     if (cleared.code !== 0 || again.code !== 0) return;
     // Three orders through the real placement path, two on credit and one by
     // bank transfer, with invoicing on and nothing paid: a `deferred` payment
-    // or an `awaiting_payment` one, and a pro-forma invoice, each.
-    const creditOrderId = await buy('credit_limit');
-    await buy('credit_limit');
-    await buy('bank_transfer');
+    // or an `awaiting_payment` one, each, and a pro-forma invoice issued for each.
+    const creditOrderId = await buyWithProforma('credit_limit');
+    await buyWithProforma('credit_limit');
+    await buyWithProforma('bank_transfer');
     const fresh = await demoTenantWithoutOrder();
     placedButUnpaid = await query<{ what: string; n: string }>(
       `select 'payment ' || status as what, count(*)::text as n from payments
@@ -1382,9 +1783,9 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
 
     // ── every financial record at once: withdrawn with the flag ─────────────
     if ((await demo('seed')).code !== 0) return;
-    const lastOrderId = await buy('credit_limit');
-    await buy('credit_limit');
-    await buy('bank_transfer');
+    const lastOrderId = await buyWithProforma('credit_limit');
+    await buyWithProforma('credit_limit');
+    await buyWithProforma('bank_transfer');
     const last = await demoTenantWithoutOrder();
     const [lastProforma] = await query<{ id: string }>(
       `select id from invoices where order_id = $1 and kind = 'proforma'`,
@@ -1405,8 +1806,28 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
     })) {
       await financial.make();
     }
-    refusedOverEverything = await demo('reset');
-    forced = await scanned(() => demo('reset', FORCE));
+    const store = await useTemporaryAssetStore(h);
+    try {
+      const locator = `returns/${last.organizationId}/${randomUUID()}`;
+      const objects = await h.container.resolve<ObjectStoragePort>('objectStoragePort').getForBackend('local');
+      const bytes = Buffer.from('an upload');
+      await objects.put({ locator, mimeType: 'image/png', visibility: 'private', stream: Readable.from([bytes]), sizeBytes: bytes.length });
+      await insert('demo', 'return_case_attachments', {
+        organization_id: last.organizationId,
+        customer_account_id: last.customerAccountId,
+        expires_at: new Date(Date.now() + 86_400_000),
+        storage_backend: 'local',
+        storage_locator: locator,
+      });
+      const stored = () => uploadStored.push(existsSync(join(store.baseDir, locator)));
+      stored();
+      refusedOverEverything = await demo('reset');
+      stored();
+      forced = await scanned(() => demo('reset', FORCE));
+      stored();
+    } finally {
+      await store.undo();
+    }
     financialRowsAfterForcedReset = Number(
       (
         await query<{ n: string }>(
@@ -1431,6 +1852,11 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
   it('seeds a demo the buyer can sign in to and buy from on credit', () => {
     expect(seeded.code, seeded.err).toBe(0);
     expect(demoOrderId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it('assigns the demo organisation the system-default sales channel when it seeds it (feature 154)', () => {
+    // The demo's retail store adopts the instance's system-default channel.
+    expect(demoChannelsAfterSeed).toEqual([demoDefaultChannelCode]);
   });
 
   describe.each(['orders', 'organizations', 'products'])(
@@ -1492,8 +1918,8 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       const { run } = refusals['financial records']!;
       expect(run.code).toBe(1);
       // Exactly the one paid payment and the one final invoice written
-      // directly. The order placed over HTTP opened a payment (`deferred`) and
-      // a pro-forma invoice of its own, and neither is counted.
+      // directly. The order placed over HTTP opened a payment (`deferred`), which
+      // is not counted.
       expect(run.err).toMatch(/^ {2}invoices and corrections[^\n]*: 1$/m);
       expect(run.err).toMatch(/^ {2}payments that were paid or refunded: 1$/m);
       expect(run.err).toMatch(/^ {2}accounting-system records: 3$/m);
@@ -1530,15 +1956,30 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       expect(reset.out).not.toContain('is not installed');
       // The two switched-off modules included.
       expect(reset.out).toMatch(/^ {2}Sales Opportunities opened for the demo organisation$/m);
-      expect(reset.out).toMatch(/^ {2}return cases of the demo organisation$/m);
+      expect(reset.out).toMatch(/^ {2}return cases of the demo organisation; 1 attachment file to remove from storage: /m);
+    });
+
+    it('names the files it could not remove while `returns` was off (issue #2700)', () => {
+      expect(reset.out).toMatch(
+        /^Files in storage:\n {2}returns — 0 removed, 1 left\n {6}left: local returns\/[0-9a-f-]{36}\/[0-9a-f-]{36} — 'returns' is not present in this instance$/m,
+      );
     });
 
     it('removes the demo organisation', () => {
       expect(demoOrganizationsAfterReset).toBe(0);
     });
 
+    it("removes the demo organisation's sales-channel assignment with it (feature 154)", () => {
+      expect(demoChannelRowsAfterReset).toBe(0);
+    });
+
     it('leaves no column anywhere naming a row it deleted, beyond the kept records', () => {
       expect(Object.keys(leftBehind).sort()).toEqual(Object.keys(KEPT_REFERENCES).sort());
+    });
+
+    it('keeps the audit entry for the operator impersonating the demo buyer', () => {
+      expect(impersonationAuditBeforeReset).toHaveLength(1);
+      expect(impersonationAuditAfterReset).toEqual(impersonationAuditBeforeReset);
     });
 
     it('removes every row the demo organisation and its accounts were used to create', () => {
@@ -1551,6 +1992,21 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
 
     it('removes nothing that belongs to another organisation on the same instance', () => {
       expect(realRowsMissing).toEqual([]);
+    });
+
+    // Issue #466: a real customer's text naming the demo's Order and Quote
+    // Request is that customer's, and the reset never edits it. Its reference
+    // rows are derived from it and stay with it; they render as unavailable.
+    it("leaves another organisation's references to the demo's documents, text and rows, as they were", () => {
+      expect(crossReferencesBeforeReset.texts).toEqual([
+        crossReferences.text,
+        crossReferences.text,
+        crossReferences.text,
+      ]);
+      expect(crossReferencesBeforeReset.references).toHaveLength(6);
+      expect(crossReferencesAfterReset).toEqual(crossReferencesBeforeReset);
+      expect(leftBehind['crm_opportunity_references.target_id']).toBe(4);
+      expect(leftBehind['project_references.target_id']).toBe(2);
     });
 
     it('removes nothing that belongs to no organisation at all', () => {
@@ -1606,7 +2062,7 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
   });
 
   describe('orders placed and nothing paid: two on credit and one by bank transfer, invoicing on', () => {
-    it('hold deferred and awaiting payments and a pro forma per order, as placement left them', () => {
+    it('hold deferred and awaiting payments and a pro forma per order', () => {
       expect(placedButUnpaid).toEqual([
         { what: 'invoice proforma', n: '3' },
         { what: 'payment awaiting_payment', n: '1' },
@@ -1688,6 +2144,14 @@ describe('demo reset on a demo that has been used (issue #143)', () => {
       for (const column of Object.keys(forced.leftBehind)) {
         expect(Object.keys(KEPT_REFERENCES), column).toContain(column);
       }
+    });
+  });
+
+  describe('the file of a demo upload (issue #2700)', () => {
+    it('stays through a refused reset and is removed by the one that commits', () => {
+      expect(uploadStored).toEqual([true, true, false]);
+      expect(refusedOverEverything.out).not.toContain('Files in storage');
+      expect(forced.run.out).toMatch(/^Files in storage:\n {2}returns — 1 removed$/m);
     });
   });
 

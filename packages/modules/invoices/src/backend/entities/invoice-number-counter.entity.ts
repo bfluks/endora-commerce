@@ -1,4 +1,5 @@
-import { Entity, OptionalProps, PrimaryKey, Property, Unique } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -21,7 +22,8 @@ export class InvoiceNumberCounter {
   salesChannelId!: string;
 
   @Property({ type: 'string', length: 16 })
-  kind!: 'proforma' | 'invoice' | 'correction';
+  /** The number series; `debit_note` since issue #2787 (PR 3). */
+  kind!: 'proforma' | 'invoice' | 'correction' | 'debit_note';
 
   @Property({ type: 'integer' })
   periodYear!: number;

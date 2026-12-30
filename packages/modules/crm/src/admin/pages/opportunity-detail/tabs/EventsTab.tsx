@@ -2,25 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bell, CalendarDays, CalendarPlus, Pencil, Trash2 } from 'lucide-react';
 import type { OpportunityEvent, OpportunityEventReminder } from '@endora-commerce/contracts';
-import { cn, useAuth } from '@endora-commerce/admin-kit/lib';
+import { cn, useAuth, useNarrowScreen } from '@endora-commerce/admin-kit/lib';
 import { Alert, AlertDescription, Button } from '@endora-commerce/admin-kit/ui';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
+import {
+  ModalDialog,
+  ReferenceText,
+  dayKeyOf,
+  type CalendarView,
+  type DayKey,
+} from '@endora-commerce/admin-kit/components';
 import { crmCalendarApi } from '../../../calendar-api.js';
 import { EventCalendar } from '../../../components/calendar/EventCalendar.js';
 import { useEntryWhen } from '../../../components/calendar/EventChip.js';
 import { EventDialog } from '../../../components/EventDialog.js';
-import { ModalDialog } from '@endora-commerce/admin-kit/components';
-import {
-  dayKeyOf,
-  entryDayKey,
-  type CalendarEntry,
-  type CalendarView,
-  type DayKey,
-} from '../../../lib/calendar/date-math.js';
+import { entryDayKey, type CalendarEntry } from '../../../lib/calendar/date-math.js';
 import { dateTimeLabel } from '../../../lib/calendar/format.js';
 import { errorMessage } from '../../../lib/labels.js';
-import { useNarrowScreen } from '../../../lib/use-narrow-screen.js';
+import { opportunityHref } from '../../../lib/opportunity-address.js';
 import type { OpportunityTabProps } from '../tabs.js';
+
+/** An Event's description refers to nothing the server resolves: it is formatted text alone. */
+const NO_REFERENCES = [] as const;
 
 /** The query parameter that names the Event a link points at. */
 export const EVENT_PARAM = 'event';
@@ -33,9 +36,21 @@ const TAB_VIEWS: readonly CalendarView[] = ['month', 'week'];
 
 const CALENDAR_PATH = '/crm/calendar';
 
-/** Where a press on one of this Opportunity's Events leads: this tab, with the Event marked. */
-function eventHref(opportunityId: string, eventId: string): string {
-  return `/crm/opportunities/${opportunityId}?tab=events&${EVENT_PARAM}=${eventId}`;
+/**
+ * Where a press on one of this Opportunity's Events leads: this tab, with the Event marked — on
+ * the quote's page for a quote's Opportunity in quote-led mode (`specs/209-quote-led-crm/`
+ * R-13). A reader who may not open the quote is on the Opportunity's own page, and stays there.
+ */
+function eventHref(
+  opportunity: OpportunityTabProps['opportunity'],
+  eventId: string,
+  can: (code: string) => boolean,
+): string {
+  return (
+    opportunityHref(opportunity, can, { tab: 'events', event: eventId }) ??
+    opportunityHref({ id: opportunity.id }, can, { tab: 'events', event: eventId }) ??
+    ''
+  );
 }
 
 /**
@@ -147,11 +162,11 @@ export function EventsTab(props: OpportunityTabProps): ReactNode {
         startsAt: event.startsAt,
         endsAt: event.endsAt,
         allDayDate: event.allDayDate,
-        href: eventHref(opportunityId, event.id),
+        href: eventHref(opportunity, event.id, hasPermission),
         context: null,
         hasReminder: event.reminder !== null,
       })),
-    [events, opportunityId],
+    [events, opportunity, hasPermission],
   );
 
   /** What became of a reminder, in words (FR-141). */
@@ -176,7 +191,7 @@ export function EventsTab(props: OpportunityTabProps): ReactNode {
       setRemoving(null);
       await reread();
     } catch (failure) {
-      setRemoveError(errorMessage(failure, t('events.remove.error')));
+      setRemoveError(errorMessage(failure, t('events.remove.error'), t));
     } finally {
       setRemoveBusy(false);
     }
@@ -201,9 +216,9 @@ export function EventsTab(props: OpportunityTabProps): ReactNode {
             </p>
             <h4 className="text-sm font-medium [overflow-wrap:anywhere]">{event.name}</h4>
             {event.description ? (
-              <p className="line-clamp-2 whitespace-pre-line text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                {event.description}
-              </p>
+              <div className="line-clamp-2 text-sm text-muted-foreground">
+                <ReferenceText text={event.description} references={NO_REFERENCES} />
+              </div>
             ) : null}
             {event.reminder ? (
               <p className="flex items-start gap-1.5 text-xs text-muted-foreground">

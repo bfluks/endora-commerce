@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { dateTimeLabel, dayHeadingLabel, timeLabel } from './format.js';
+import { dateTimeLabel, timeLabel } from './format.js';
 
 /**
  * How the calendar writes a time (`specs/143-crm-sales-opportunities/`, User
@@ -33,10 +33,5 @@ describe('the calendar’s time format', () => {
     expect(timeLabel(AFTERNOON, 'en')).toBe('01:05 PM');
     expect(timeLabel(AFTER_MIDNIGHT, 'en')).toBe('12:30 AM');
     expect(dateTimeLabel(AFTERNOON, 'en')).toMatch(/01:05 PM$/);
-  });
-
-  it('names a day in the language asked', () => {
-    expect(dayHeadingLabel('2026-10-08', 'en')).toBe('Thursday, October 8');
-    expect(dayHeadingLabel('2026-10-08', 'pl')).toBe('czwartek, 8 października');
   });
 });

@@ -3,26 +3,27 @@ import { z } from 'zod';
 import {
   availabilityNotificationRequestSchema,
   inventoryDisplayModeSchema,
-  isProductVisibleTo,
+  requestScopeLanguage,
   type CatalogCategoryReadPort,
+  type CatalogProductAvailabilityPort,
   type CatalogProductReadPort,
+  type ChannelWarehouse,
   type CustomerAccountReadPort,
   type InventoryDisplayMode,
   type StorefrontProductStock,
 } from '@endora-commerce/contracts';
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { AvailabilityNotificationService } from './services/availability-notification-service.js';
-import type { WarehouseChannelService } from './services/warehouse-channel-service.js';
 import type { StockLevelService } from './services/stock-level-service.js';
 import type { SalesChannelResolutionPort } from '@endora-commerce/platform/kernel';
 import { getResolvedChannel } from '@endora-commerce/platform/kernel';
 import { productAudienceOf } from '@endora-commerce/platform/http';
-import { StockLevel } from './entities/stock-level.entity.js';
 import { resolveDisplayBand } from './services/display-band-resolver.js';
 import { resolveThresholds } from './services/threshold-resolver.js';
 import { InventoryThreshold } from './entities/inventory-threshold.entity.js';
 import { INVENTORY_SETTING_CODES } from '../manifest.js';
 import type { SettingsReadPort } from '@endora-commerce/platform/kernel';
+import { orderableStock, productStockMode } from './services/stock-scope.js';
 
 export interface InventoryRoutesDeps {
   emFactory: () => EntityManager;
@@ -32,6 +33,12 @@ export interface InventoryRoutesDeps {
   catalogCategories: CatalogCategoryReadPort;
   /** `customerAccountReadPort`, owned by `customer_accounts` (feature 075). */
   customerAccounts: CustomerAccountReadPort;
+  /**
+   * `catalogProductAvailabilityPort`, owned by `catalog` (feature 163) — the
+   * stock figure answers only about a product available at the request's
+   * (channel, language) to the caller.
+   */
+  catalogAvailability: CatalogProductAvailabilityPort;
   availabilityService: AvailabilityNotificationService;
   requireCustomer: (req: FastifyRequest, reply: unknown) => Promise<void>;
   resolveCustomerContext: (req: FastifyRequest) => {
@@ -41,18 +48,10 @@ export interface InventoryRoutesDeps {
   /** Optional — present in production composition. Used to resolve the
    *  channel for the storefront-public stock readout. */
   channelResolver?: SalesChannelResolutionPort;
-  warehouseChannelService?: WarehouseChannelService;
   stockLevelService?: StockLevelService;
   settingsService?: SettingsReadPort;
-  /**
-   * Feature 026 US4 — Per-request resolver that returns the warehouse-id
-   * allow-list for the caller's Organization, or `null` when no restriction
-   * applies (anonymous request, no-org Customer, or org has no warehouses
-   * explicitly assigned). When the returned list is non-empty, the
-   * storefront stock-figure endpoint intersects its candidate warehouse
-   * set with this list before summing on-hand.
-   */
-  resolveOrganizationWarehouseAllowList?: (req: FastifyRequest) => Promise<string[] | null>;
+  /** {@link InventoryStockReadPort.listOrderWarehouses} for the caller's organization (issue #3840). */
+  listOrderWarehouses: (req: FastifyRequest, salesChannelId: string) => Promise<ChannelWarehouse[]>;
 }
 
 export async function registerInventoryRoutes(
@@ -64,11 +63,11 @@ export async function registerInventoryRoutes(
     catalogProducts,
     catalogCategories,
     customerAccounts,
+    catalogAvailability,
     availabilityService,
     requireCustomer,
     resolveCustomerContext,
     channelResolver,
-    warehouseChannelService,
     settingsService,
   } = deps;
 
@@ -105,6 +104,8 @@ export async function registerInventoryRoutes(
         // six modules that serve a product to a buyer share, so an account with
         // no organisation cannot be answered differently here than next door.
         audience: productAudienceOf(request),
+        // Feature 163 — the language the availability question is asked in.
+        languageTag: channelLanguageOf(request),
       });
       reply.status(202);
       return {
@@ -156,6 +157,8 @@ export async function registerInventoryRoutes(
         // become whatever a future edit to that `catch` made it.
         // `productAudienceOf` reads the actor and nothing else.
         audience: productAudienceOf(request),
+        // Feature 163 — the language the availability question is asked in.
+        languageTag: channelLanguageOf(request),
       });
       reply.status(202);
       return {
@@ -190,7 +193,19 @@ export async function registerInventoryRoutes(
       // Issue #227 — this route is anonymous and answers "how many of this
       // product are there". Both halves of that are a disclosure about a
       // product an operator restricted: that it exists, and how it is selling.
-      if (!product || !isProductVisibleTo(product, productAudienceOf(request))) {
+      // Feature 163 — so the product has to be available at the request's
+      // (channel, language) to this caller now; every "no" is this one 404.
+      const requestChannel = getResolvedChannel(request);
+      const available = product
+        ? await catalogAvailability.filterAvailable([product.id], {
+            channelId: requestChannel.id,
+            // Issue #1011 — the channel language the whole `Accept-Language` asks for:
+            // q-weighted, matched exactly then by base language, else the channel's default.
+            languageCode: requestScopeLanguage(requestChannel, request.headers['accept-language']),
+            audience: productAudienceOf(request),
+          })
+        : new Set<string>();
+      if (!product || !available.has(product.id)) {
         reply.status(404);
         return {
           error: {
@@ -202,44 +217,11 @@ export async function registerInventoryRoutes(
       }
 
       const channelId = await resolveChannelId(request, channelResolver);
-      let candidateWarehouseIds = warehouseChannelService
-        ? await warehouseChannelService.resolveCandidateWarehouseIds(channelId)
-        : [];
+      // The warehouses an order of this caller is placed against, asked where placement asks.
+      const warehouseIds = (await deps.listOrderWarehouses(request, channelId)).map(({ warehouseId }) => warehouseId);
 
-      // Feature 026 US4 — intersect with the caller's Organization allow-
-      // list when one is configured. Empty per-org assignment (or no
-      // resolver wired) falls through to the platform defaults above.
-      if (deps.resolveOrganizationWarehouseAllowList) {
-        const allowList = await deps.resolveOrganizationWarehouseAllowList(request);
-        if (allowList && allowList.length > 0) {
-          const allowSet = new Set(allowList);
-          if (candidateWarehouseIds.length === 0) {
-            candidateWarehouseIds = [...allowSet];
-          } else {
-            candidateWarehouseIds = candidateWarehouseIds.filter((id) => allowSet.has(id));
-          }
-        }
-      }
-
-      let cumulativeOnHand = 0;
-      if (candidateWarehouseIds.length > 0) {
-        // `em.execute`, not `em.getKnex()`: a knex handle takes its own pooled
-        // connection, so this sum would answer from outside any transaction a
-        // caller holds open while the `em.find` fallback below answers from
-        // inside it — one route, two views of `stock_levels` (issue #207).
-        const placeholders = candidateWarehouseIds.map(() => '?').join(', ');
-        const sumRows = (await em.execute(
-          `select sum(on_hand) as on_hand
-             from stock_levels
-            where product_id = ? and warehouse_id in (${placeholders})`,
-          [productId, ...candidateWarehouseIds],
-        )) as Array<{ on_hand: string | null }>;
-        cumulativeOnHand = Number(sumRows[0]?.on_hand ?? 0);
-      } else {
-        // Fallback when no channel binding is wired yet.
-        const rows = await em.find(StockLevel, { productId });
-        cumulativeOnHand = rows.reduce((s, r) => s + r.onHand, 0);
-      }
+      // Issue #377 — what an order can still take, not what lies on the shelf.
+      const orderable = await orderableStock(em, productId, warehouseIds);
 
       const displayMode = await readDisplayMode(channelId, settingsService);
 
@@ -265,37 +247,55 @@ export async function registerInventoryRoutes(
         globalThresholds,
       });
 
-      const displayBand = resolveDisplayBand({
-        manageStock: product.manageStock,
-        cumulativeOnHand,
-        thresholds,
-      });
-
       // Effective backorder = per-product flag AND the global negative-stock
       // gate; this is what order placement enforces, so the storefront must
       // not advertise backorder when the global gate is off.
       const allowNegativeStock = await readAllowNegativeStock(channelId, settingsService);
       const effectiveBackorderEnabled = product.backorderEnabled && allowNegativeStock;
 
-      const isOutOfStock = product.manageStock && cumulativeOnHand <= 0;
-      const showNotifyButton =
-        product.manageStock &&
-        !effectiveBackorderEnabled &&
-        cumulativeOnHand <= 0;
+      const shownFor = (pieces: number) => {
+        const isOutOfStock = product.manageStock && pieces <= 0;
+        return {
+          displayBand: resolveDisplayBand({ manageStock: product.manageStock, cumulativeOnHand: pieces, thresholds }),
+          exactOnHand: displayMode === 'exact' ? pieces : null,
+          isOutOfStock,
+          showNotifyButton: isOutOfStock && !effectiveBackorderEnabled,
+        };
+      };
+      // Issue #377 — a variant without a row has none, so the variants are the catalogue's.
+      const variants =
+        (await productStockMode(em, productId)) === 'per_variant'
+          ? (await catalogProducts.listVariantsByProductIds([productId])).map(({ id }) => ({
+              variantId: id,
+              ...shownFor(orderable.ofVariant.get(id) ?? 0),
+            }))
+          : undefined;
 
       const payload: StorefrontProductStock = {
         productId,
         manageStock: product.manageStock,
         backorderEnabled: effectiveBackorderEnabled,
         displayMode,
-        displayBand,
-        exactOnHand: displayMode === 'exact' ? cumulativeOnHand : null,
-        isOutOfStock,
-        showNotifyButton,
+        ...shownFor(orderable.total),
+        ...(variants ? { variants } : {}),
       };
       return { data: payload };
     },
   );
+}
+
+/**
+ * The channel language the request's `Accept-Language` asks for, or `undefined` without the
+ * header (the subscription is then judged in the channel's default, as before). Issue #1011 —
+ * `requestScopeLanguage` over the whole header, as the catalogue resolves it since #397: the
+ * tags in descending `q`, each matched against the resolved channel's languages (exactly, then
+ * by base language), the first one the channel offers winning, else the channel's default. This
+ * used to be the header's first tag alone, so `en;q=0.2, pl-PL;q=0.9` asked about English.
+ */
+function channelLanguageOf(request: FastifyRequest): string | undefined {
+  const header = request.headers['accept-language'];
+  if (header === undefined || header.length === 0) return undefined;
+  return requestScopeLanguage(getResolvedChannel(request), header);
 }
 
 async function resolveChannelId(

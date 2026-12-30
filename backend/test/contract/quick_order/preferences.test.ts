@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   setupBackendServer,
@@ -5,8 +6,13 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { ERROR_CODES } from '@endora-commerce/contracts';
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
-import { Address, PaymentMethod } from '../../helpers/package-entities.js';
+import {
+  Address,
+  Organization,
+  PaymentMethod,
+} from '../../helpers/package-entities.js';
 
 /**
  * Feature 039 (US2) — default ordering preferences: role-scoped upsert,
@@ -19,7 +25,8 @@ describe('Quick-order default preferences', () => {
   let h: BackendServerHandle;
   let paymentId: string;
   let ownAddressId: string;
-  let foreignAddressId: string | null = null;
+  let foreignAddressId: string;
+  let personalAddressId: string;
 
   beforeAll(async () => {
     h = await setupBackendServer();
@@ -28,8 +35,38 @@ describe('Quick-order default preferences', () => {
     paymentId = payment!.id;
     const ownAddress = await em.findOne(Address, { organizationId: TEST_ORGANIZATION_ID });
     ownAddressId = ownAddress!.id;
-    const foreign = await em.findOne(Address, { organizationId: { $ne: TEST_ORGANIZATION_ID } });
-    foreignAddressId = foreign?.id ?? null;
+    // Another organisation's address: a row the foreign keys accept and the
+    // caller does not own. The organisation is flushed first — `organizationId`
+    // is a plain uuid column, so MikroORM cannot order the inserts by FK.
+    const foreignOrg = em.create(Organization, {
+      name: 'Quick Order Foreign Co',
+      taxId: 'PL0000000769',
+      status: 'active',
+      vatStatus: 'vat_payer',
+      registeredAddress: {
+        street: 'ul. Obca 769',
+        city: 'Krakow',
+        postalCode: '30-769',
+        country: 'PL',
+      },
+    });
+    await em.persist(foreignOrg).flush();
+    const foreign = em.create(Address, {
+      organizationId: foreignOrg.id,
+      kind: 'delivery',
+      recipientName: 'Quick order foreign address',
+      street: 'ul. Obca 769',
+      city: 'Krakow',
+      postalCode: '30-769',
+      country: 'PL',
+    });
+    await em.persist(foreign).flush();
+    foreignAddressId = foreign.id;
+    // Issue #769 — an address id from outside the caller's Organization book, as a
+    // former personal-book id is since `specs/173-b2c-address-book-merge/` release 2
+    // dropped that book. The preference table's address columns reference the
+    // organisation book (`addresses`) only, so this id can never be stored there.
+    personalAddressId = randomUUID();
   });
 
   afterAll(async () => {
@@ -76,9 +113,8 @@ describe('Quick-order default preferences', () => {
     expect(body.data.billingAddressId).toBe(ownAddressId);
   });
 
-  it('drops an address belonging to another organization from the resolved view', async () => {
-    if (!foreignAddressId) return; // no cross-org address in the seed → nothing to assert
-    await h.app.inject({
+  it('refuses an address belonging to another organization with 403 ADDRESS_NOT_OWNED', async () => {
+    const put = await h.app.inject({
       method: 'PUT',
       url: '/api/v1/quick-order/preferences',
       cookies: COOKIE,
@@ -88,12 +124,90 @@ describe('Quick-order default preferences', () => {
         defaultShippingAddressId: foreignAddressId,
       },
     });
+    expect(put.statusCode).toBe(403);
+    expect((put.json() as { error: { code: string } }).error.code).toBe(
+      ERROR_CODES.ADDRESS_NOT_OWNED,
+    );
     const res = await h.app.inject({
       method: 'GET',
       url: '/api/v1/quick-order/preferences/resolved',
       cookies: COOKIE,
     });
     expect((res.json() as { data: { shippingAddressId: string | null } }).data.shippingAddressId).toBeNull();
+  });
+
+  it('refuses an id outside the Organization book as a default with 403 ADDRESS_NOT_OWNED, not a database error (issue #769)', async () => {
+    for (const field of ['defaultBillingAddressId', 'defaultShippingAddressId'] as const) {
+      const put = await h.app.inject({
+        method: 'PUT',
+        url: '/api/v1/quick-order/preferences',
+        cookies: COOKIE,
+        payload: { scope: 'customer', scopeId: TEST_CUSTOMER_ID, [field]: personalAddressId },
+      });
+      expect(put.statusCode).toBe(403);
+      expect((put.json() as { error: { code: string } }).error.code).toBe(
+        ERROR_CODES.ADDRESS_NOT_OWNED,
+      );
+    }
+    // Nothing was written: the earlier organisation-book default still stands.
+    const raw = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/quick-order/preferences?scope=customer&scopeId=${TEST_CUSTOMER_ID}`,
+      cookies: COOKIE,
+    });
+    expect((raw.json() as { data: { defaultBillingAddressId: string } }).data.defaultBillingAddressId).toBe(
+      ownAddressId,
+    );
+  });
+
+  it('reads a deleted address as none, for either scope, so what was read can be saved again (issue #1294)', async () => {
+    const em = h.em().fork();
+    const doomed = em.create(Address, {
+      organizationId: TEST_ORGANIZATION_ID,
+      kind: 'billing',
+      recipientName: 'Quick order doomed address',
+      street: 'ul. Krotka 1294',
+      city: 'Krakow',
+      postalCode: '30-129',
+      country: 'PL',
+    });
+    await em.persist(doomed).flush();
+    const admin = { b2b_session: 'stub-admin-session' };
+    const url = '/api/v1/admin/quick-order/preferences';
+    const targets = [
+      { scope: 'organization', scopeId: TEST_ORGANIZATION_ID },
+      { scope: 'customer', scopeId: TEST_CUSTOMER_ID },
+    ];
+    const read = async (target: { scope: string; scopeId: string }) => {
+      const res = await h.app.inject({ method: 'GET', url: `${url}?scope=${target.scope}&scopeId=${target.scopeId}`, cookies: admin });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json() as { data: Record<string, string | null> }).data;
+    };
+    for (const target of targets) {
+      const put = await h.app.inject({
+        method: 'PUT',
+        url,
+        cookies: admin,
+        payload: { ...target, defaultBillingAddressId: doomed.id, defaultShippingAddressId: ownAddressId },
+      });
+      expect(put.statusCode, put.body).toBe(200);
+      expect((await read(target)).defaultBillingAddressId).toBe(doomed.id);
+    }
+
+    // A buyer's or an administrator's deletion alike: the address book's own delete.
+    const gone = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/v1/admin/organizations/${TEST_ORGANIZATION_ID}/addresses/${doomed.id}`,
+      cookies: admin,
+    });
+    expect(gone.statusCode, gone.body).toBe(204);
+
+    for (const target of targets) {
+      const held = await read(target);
+      expect(held).toMatchObject({ defaultBillingAddressId: null, defaultShippingAddressId: ownAddressId });
+      const again = await h.app.inject({ method: 'PUT', url, cookies: admin, payload: { ...target, ...held } });
+      expect(again.statusCode, again.body).toBe(200);
+    }
   });
 
   it('writes an audit entry for each preference change', async () => {
@@ -130,5 +244,24 @@ describe('Quick-order default preferences', () => {
       },
     });
     expect(res.statusCode).toBe(403);
+  });
+
+  // Issue #359 — a member reads the organization defaults they inherit (the
+  // storefront names them beside "use the organization default"); managing
+  // them stays the Administrator's.
+  it('lets a regular member read their own organization’s defaults, and no other organization’s', async () => {
+    const own = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/quick-order/preferences?scope=organization&scopeId=${TEST_ORGANIZATION_ID}`,
+      cookies: { b2b_session: 'stub-regular-user-session' },
+    });
+    expect(own.statusCode).toBe(200);
+
+    const other = await h.app.inject({
+      method: 'GET',
+      url: '/api/v1/quick-order/preferences?scope=organization&scopeId=00000000-0000-4000-8000-0000000000fe',
+      cookies: { b2b_session: 'stub-regular-user-session' },
+    });
+    expect(other.statusCode).toBe(403);
   });
 });

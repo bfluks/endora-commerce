@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '../../tenancy/org-scoped.decorator.js';
 import { randomUUID } from 'crypto';
 
@@ -26,6 +27,27 @@ export class AuditLogEntry {
   @Property({ type: 'uuid', nullable: true })
   @Index()
   impersonatedCustomerAccountId?: string | null;
+
+  /**
+   * The Customer Account that performed the action **for itself** — a storefront
+   * member acting in their own Organization (`specs/170-organization-roles/`,
+   * research R-21, SC-006). Null for operator, system and API-key entries, and
+   * under impersonation, which the two columns above record.
+   */
+  @Property({ type: 'uuid', nullable: true })
+  actorCustomerAccountId?: string | null;
+
+  /**
+   * The code of the integration that asked for the write through an aggregate
+   * port (`specs/186-aggregate-ports/` R-4; issue #2672) — what tells
+   * integrations apart when the actor is the system. A code, never free text;
+   * set only from `Command.callerSource` by the Command Bus or from
+   * `RecordAuditInput`. Null when no caller named one, and on every entry
+   * recorded before the column, whose after-state may still carry the code as
+   * `source`.
+   */
+  @Property({ type: 'string', length: 64, nullable: true })
+  callerSource?: string | null;
 
   @Property({ type: 'datetime' })
   @Index()

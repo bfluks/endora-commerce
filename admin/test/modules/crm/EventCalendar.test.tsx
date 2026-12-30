@@ -5,10 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setMobileViewport } from '../../setup';
-import type {
-  CalendarEntry,
-  CalendarView,
-} from '../../../../packages/modules/crm/src/admin/lib/calendar/date-math';
+import type { CalendarView } from '@endora-commerce/admin-kit/components';
+import type { CalendarEntry } from '../../../../packages/modules/crm/src/admin/lib/calendar/date-math';
 import { NOW, TODAY, allDayEntry, entry } from './calendar-fixtures';
 import { OPPORTUNITY_ID, core, en, renderCrm } from './crm-fixtures';
 
@@ -117,8 +115,8 @@ describe('EventCalendar — the month', () => {
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveAttribute('datetime', TODAY);
     const cell = current[0]?.closest('td') as HTMLElement;
-    expect(within(cell).getByText(en('calendar.today'))).toBeInTheDocument();
-    expect(screen.getAllByText(en('calendar.today'), { selector: 'td *' })).toHaveLength(1);
+    expect(within(cell).getByText(core('calendar.today'))).toBeInTheDocument();
+    expect(screen.getAllByText(core('calendar.today'), { selector: 'td *' })).toHaveLength(1);
   });
 
   it('makes no cell a focus stop: only entries and “more” are', () => {
@@ -140,7 +138,7 @@ describe('EventCalendar — the month', () => {
     const more = within(cell).getByRole('button', {
       name: en('calendar.moreLabel', { count: 1, date: 'Thursday, October 8' }),
     });
-    expect(more).toHaveTextContent(en('calendar.more', { count: 1 }));
+    expect(more).toHaveTextContent(core('calendar.more', { count: 1 }));
   });
 
   it('opens that day when “more” is pressed — the day view where there is one, its week otherwise', async () => {
@@ -174,7 +172,7 @@ describe('EventCalendar — the week', () => {
       'Monday, October 5 — events: 1',
       'Tuesday, October 6 — no events',
       'Wednesday, October 7 — no events',
-      `${en('calendar.today')}, Thursday, October 8 — events: 4`,
+      `${core('calendar.today')}, Thursday, October 8 — events: 4`,
       'Friday, October 9 — events: 1',
       'Saturday, October 10 — no events',
       'Sunday, October 11 — no events',
@@ -279,7 +277,7 @@ describe('EventCalendar — the agenda', () => {
     // Monday the 5th is before the anchor; 20 November is past the thirty days.
     expect(screen.queryByRole('link', { name: /Kick-off/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Too far/ })).toBeNull();
-    expect(within(headings[0] as HTMLElement).getByText(en('calendar.today'))).toBeInTheDocument();
+    expect(within(headings[0] as HTMLElement).getByText(core('calendar.today'))).toBeInTheDocument();
     expect(within(headings[0] as HTMLElement).getByText(en('calendar.day.count', { count: 4 }))).toBeInTheDocument();
   });
 });
@@ -334,7 +332,7 @@ describe('EventCalendar — an entry', () => {
       expect(starts).toEqual([...starts].sort());
 
       // …and the keyboard agrees: from the skip link, Tab lands on the first entry.
-      const skip = screen.getByRole('link', { name: en('calendar.skip') });
+      const skip = screen.getByRole('link', { name: core('calendar.skip') });
       skip.focus();
       await userEvent.tab();
       expect(document.activeElement).toBe(links[0]);
@@ -343,35 +341,35 @@ describe('EventCalendar — an entry', () => {
 
   it('offers a way past all of them', async () => {
     show({ events: week(), view: 'week' });
-    await userEvent.click(screen.getByRole('link', { name: en('calendar.skip') }));
-    expect(document.activeElement).toHaveTextContent(en('calendar.end'));
+    await userEvent.click(screen.getByRole('link', { name: core('calendar.skip') }));
+    expect(document.activeElement).toHaveTextContent(core('calendar.end'));
   });
 });
 
 describe('EventCalendar — the toolbar', () => {
   it('names Previous and Next by what they move', async () => {
     show({ events: [] });
-    const toolbar = screen.getByRole('toolbar', { name: en('calendar.toolbar') });
+    const toolbar = screen.getByRole('toolbar', { name: core('calendar.toolbar') });
     for (const view of ALL_VIEWS) {
-      await userEvent.click(within(toolbar).getByRole('radio', { name: en(`calendar.view.${view}`) }));
-      expect(within(toolbar).getByRole('button', { name: en(`calendar.previous.${view}`) })).toBeInTheDocument();
-      expect(within(toolbar).getByRole('button', { name: en(`calendar.next.${view}`) })).toBeInTheDocument();
+      await userEvent.click(within(toolbar).getByRole('radio', { name: core(`calendar.view.${view}`) }));
+      expect(within(toolbar).getByRole('button', { name: core(`calendar.previous.${view}`) })).toBeInTheDocument();
+      expect(within(toolbar).getByRole('button', { name: core(`calendar.next.${view}`) })).toBeInTheDocument();
     }
   });
 
   it('moves a month, a week and a day, and comes back with Today', async () => {
     show({ events: [] });
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.month') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.month') }));
     expect(asked()).toBe('month 2026-11-08');
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('November 2026');
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.week') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.week') }));
     expect(asked()).toBe('week 2026-11-08');
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.previous.week') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.previous.week') }));
     expect(asked()).toBe('week 2026-11-01');
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.day') }));
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.day') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.day') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.day') }));
     expect(asked()).toBe('day 2026-11-02');
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.today') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.today') }));
     expect(asked()).toBe(`day ${TODAY}`);
   });
 
@@ -383,22 +381,26 @@ describe('EventCalendar — the toolbar', () => {
     expect(screen.getByRole('region', { name: /October 5\s–\s11, 2026/ })).toContainElement(title);
   });
 
-  it('goes to a chosen date through a labelled native date field', async () => {
+  // Issue #1881 — the field is the kit's DateInput: the date in the admin UI language
+  // (MM/DD/YYYY in English), typed as an operator types it.
+  it('goes to a chosen date through a labelled date field in the admin language', async () => {
     show({ events: [], view: 'week' });
-    const field = screen.getByLabelText(en('calendar.goToDate'));
-    expect(field).toHaveAttribute('type', 'date');
-    expect(field).toHaveValue(TODAY);
-    fireEvent.change(field, { target: { value: '2026-12-24' } });
+    const field = screen.getByRole('textbox', { name: core('calendar.goToDate') });
+    expect(field).not.toHaveAttribute('type', 'date');
+    expect(field).toHaveValue('10/08/2026');
+    await userEvent.clear(field);
+    await userEvent.type(field, '12/24/2026');
     await waitFor(() => expect(asked()).toBe('week 2026-12-24'));
-    expect(field).toHaveValue('2026-12-24');
+    expect(field).toHaveValue('12/24/2026');
   });
 
   it('waits for a date being typed to stop changing, and goes once — not through every date on the way', async () => {
     show({ events: [], view: 'week' });
-    const field = screen.getByLabelText(en('calendar.goToDate'));
-    // What a native field reports while "2027" is typed into its year.
-    for (const value of ['0002-10-08', '0020-10-08', '0202-10-08', '2027-10-08']) {
-      fireEvent.change(field, { target: { value } });
+    const field = screen.getByRole('textbox', { name: core('calendar.goToDate') });
+    await userEvent.clear(field);
+    // Typed one key at a time: no partial date along the way is a place to go.
+    for (const key of '10/08/2027') {
+      await userEvent.type(field, key);
       expect(asked()).toBe(`week ${TODAY}`);
     }
     await waitFor(() => expect(asked()).toBe('week 2027-10-08'));
@@ -406,28 +408,28 @@ describe('EventCalendar — the toolbar', () => {
 
   it('does not go anywhere for an emptied field, and shows where it is again once left', async () => {
     show({ events: [], view: 'week' });
-    const field = screen.getByLabelText(en('calendar.goToDate'));
-    fireEvent.change(field, { target: { value: '' } });
+    const field = screen.getByRole('textbox', { name: core('calendar.goToDate') });
+    await userEvent.clear(field);
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(asked()).toBe(`week ${TODAY}`);
     fireEvent.blur(field);
-    expect(field).toHaveValue(TODAY);
+    expect(field).toHaveValue('10/08/2026');
   });
 
   it('follows the calendar when it is moved by other means', async () => {
     show({ events: [], view: 'week' });
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.week') }));
-    expect(screen.getByLabelText(en('calendar.goToDate'))).toHaveValue('2026-10-15');
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.week') }));
+    expect(screen.getByRole('textbox', { name: core('calendar.goToDate') })).toHaveValue('10/15/2026');
   });
 
   it('offers the views as one radio group, the shown one checked', async () => {
     show({ events: [], view: 'week' });
-    const group = screen.getByRole('radiogroup', { name: en('calendar.viewSwitch') });
+    const group = screen.getByRole('radiogroup', { name: core('calendar.viewSwitch') });
     expect(within(group).getAllByRole('radio').map((radio) => (radio as HTMLInputElement).value)).toEqual([
       'month', 'week', 'day', 'agenda',
     ]);
-    expect(within(group).getByRole('radio', { name: en('calendar.view.week') })).toBeChecked();
-    await userEvent.click(within(group).getByRole('radio', { name: en('calendar.view.agenda') }));
+    expect(within(group).getByRole('radio', { name: core('calendar.view.week') })).toBeChecked();
+    await userEvent.click(within(group).getByRole('radio', { name: core('calendar.view.agenda') }));
     expect(asked()).toBe(`agenda ${TODAY}`);
   });
 
@@ -458,7 +460,7 @@ describe('EventCalendar — its states, in words', () => {
     show({ events: week(), view: 'week', date: '2026-12-10' });
     const status = screen.getByRole('status');
     expect(status).toHaveTextContent(en('calendar.empty'));
-    await userEvent.click(within(status).getByRole('button', { name: en('calendar.backToToday') }));
+    await userEvent.click(within(status).getByRole('button', { name: core('calendar.backToToday') }));
     expect(asked()).toBe(`week ${TODAY}`);
     expect(screen.getByRole('status')).toHaveTextContent(/^$/);
   });
@@ -466,7 +468,7 @@ describe('EventCalendar — its states, in words', () => {
   it('says an empty range holding today is empty, without offering the way to where it already is', () => {
     show({ events: [], view: 'week' });
     expect(screen.getByRole('status')).toHaveTextContent(en('calendar.empty'));
-    expect(screen.queryByRole('button', { name: en('calendar.backToToday') })).toBeNull();
+    expect(screen.queryByRole('button', { name: core('calendar.backToToday') })).toBeNull();
     // Still the frame, with its seven days — never an empty grid with no words.
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(7);
   });
@@ -478,7 +480,7 @@ describe('EventCalendar — its states, in words', () => {
     await userEvent.click(within(alert).getByRole('button', { name: core('common.action.retry') }));
     expect(retry).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('status')).toHaveTextContent(/^$/);
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.month') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.month') }));
     expect(asked()).toBe('month 2026-11-08');
   });
 
@@ -511,7 +513,7 @@ describe('EventCalendar — under 640 px', () => {
 
   it('moves thirty days at a time and keeps the view that was asked, for a wider screen', async () => {
     show({ events: week(), view: 'week' });
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.agenda') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.agenda') }));
     expect(asked()).toBe('week 2026-11-07');
   });
 });

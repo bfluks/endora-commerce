@@ -1,17 +1,35 @@
 import type { FastifyRequest } from 'fastify';
 import type { EntityManager } from '@mikro-orm/postgresql';
-import type {
-  CustomerAccountReadPort,
-  OrganizationDetailsPort,
-  PermissionReadPort,
+import {
+  createDegradingAdminProductVisibility,
+  CUSTOMER_ACCOUNT_ANONYMIZED_EVENT,
+  CUSTOMER_ACCOUNT_BLOCKED_EVENT,
+  CUSTOMER_ACCOUNT_DELETED_EVENT,
+  isRestrictedAdmin,
+  type AdminProductVisibilityPort,
+  type CustomerAccountReadPort,
+  type OrganizationDetailsPort,
+  type PermissionReadPort,
 } from '@endora-commerce/contracts';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import { withSystemScope } from '@endora-commerce/platform/tenancy';
 import type { AuditPort } from '@endora-commerce/platform/kernel';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
-import { lazyPort } from '@endora-commerce/platform/kernel';
+import {
+  effectiveState,
+  lazyPort,
+  deferRequireAdmin,
+} from '@endora-commerce/platform/kernel';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 import type { ApiKeyService } from './services/api-key-service.js';
 import { integrationsModule } from './plugin.js';
 import { ApiKey } from './entities/api-key.entity.js';
+import { ApiKeyOrganizationMergeParticipant, type ApiKeyMergeParticipantDeps } from './merge/organization-merge-participant.js';
+import {
+  activeKeyIdsBoundTo,
+  makeRevokeKeyForWithdrawnAccountCommand,
+  type ApiKeyWithdrawalReason,
+} from './commands/api-key-revoke-for-withdrawn-account.command.js';
 
 /**
  * `api_keys` — the module `auth` reads at every request (feature 072, wave 2,
@@ -49,6 +67,11 @@ import { ApiKey } from './entities/api-key.entity.js';
 export interface ApiKeysCradle {
   readonly emFactory: () => EntityManager;
   readonly auditLogService: AuditPort;
+  /**
+   * Runs the operator's issue and revoke (issue #2474) and the revocation of a
+   * withdrawn service account's keys.
+   */
+  readonly commandBus: Pick<CommandBus, 'run'>;
   readonly requireAdmin: RequireAdminFactory;
   /**
    * Who the acting admin is, from the production actor (feature 080, T051).
@@ -65,7 +88,29 @@ export interface ApiKeysCradle {
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // `specs/192-organization-merge/` T055 — this module's part of an
+  // Organization merge, under the key its manifest declares.
+  const mergeDeps = (): ApiKeyMergeParticipantDeps => ctx.cradle<ApiKeyMergeParticipantDeps>();
+  ctx.merge.participate(
+    'organization',
+    'bound-keys',
+    new ApiKeyOrganizationMergeParticipant({
+      emFactory: () => mergeDeps().emFactory(),
+      commandBus: { run: (command) => mergeDeps().commandBus.run(command) },
+    }),
+  );
+
   const permissions = lazyPort<PermissionReadPort>(ctx, 'permissionService');
+  // `specs/202-product-visibility-rules/` (FR-098; research R-25 decision 3) — the issuer's
+  // product visibility, through the `degrades-without` shell the manifest
+  // declares: the presence probe answers first, so with
+  // `product_visibility_rules` absent, disabled or switched off nobody is
+  // restricted and the port is never resolved. A failure while present is not
+  // caught. Read per call: a mapping change applies on the next request.
+  const productVisibility = createDegradingAdminProductVisibility({
+    isPresent: () => effectiveState.isPresent('product_visibility_rules'),
+    port: () => lazyPort<AdminProductVisibilityPort>(ctx, 'adminProductVisibilityPort'),
+  });
   ctx.di.register({
     // One registration holds the whole graph: the two gates close over the
     // same `resolveScopedKey`, so building them separately would mean two
@@ -76,16 +121,23 @@ export function registerModule(ctx: ModuleContext): void {
           integrationsModule({
             emFactory,
             auditLogService,
+            // Resolved per run rather than captured, as the merge participant
+            // does: building this graph — the gates every keyed request passes
+            // — never resolves the bus, and only the two operator writes run it.
+            commandBus: { run: (command) => ctx.cradle<ApiKeysCradle>().commandBus.run(command) },
             // Resolved per check rather than captured: `requireAdmin` is a
             // transient port gate, and a captured one keeps admitting requests
             // after `auth` is switched off.
-            requireAdmin: (permission) => async (req, reply) =>
-              ctx.cradle<ApiKeysCradle>().requireAdmin(permission)(req, reply),
+            requireAdmin: deferRequireAdmin(() => ctx.cradle<ApiKeysCradle>().requireAdmin),
             resolveAdminUserId: (request) =>
               ctx.cradle<ApiKeysCradle>().adminContextResolver(request).adminUserId,
             // `admin_roles`' gated permission read: a key's scopes are held to
             // its issuer's own permissions.
             listAdminPermissions: (adminUserId) => permissions.listPermissions(adminUserId),
+            issuerRestriction: {
+              isRestricted: (adminUserId) => isRestrictedAdmin(productVisibility, adminUserId),
+            },
+            log: ctx.log,
             // Feature 075 (D-87) — the two owners the binding rules ask about.
             // Both were `em.getKnex().raw('select … from "organizations"')` and
             // `… from "customer_accounts"` inside the service: raw SQL naming
@@ -128,6 +180,34 @@ export function registerModule(ctx: ModuleContext): void {
       )
       .singleton(),
   );
+
+  /**
+   * A bound key acts as its service account, so withdrawing the account
+   * revokes the key. `authenticate` already refuses a key whose account is
+   * blocked, deleted or anonymized; revoking it as well is what keeps an
+   * unblock or a restore from bringing it back. One Command per key, so each
+   * key's history names its own revocation.
+   *
+   * Subscribed through `ctx.subscribe`, so while this module is off nothing is
+   * revoked and the owner's write is untouched — the module behaves as if it
+   * were not installed. Run under a system scope: the announcement can come
+   * from an administrator's request, a buyer administrator's member removal or
+   * the retention sweep, and the revocation is the same consequence of each.
+   */
+  const revokeKeysOf = async (payload: unknown, reason: ApiKeyWithdrawalReason): Promise<void> => {
+    const { customerAccountId } = payload as { customerAccountId?: unknown };
+    if (typeof customerAccountId !== 'string') return;
+    const { emFactory, commandBus } = ctx.cradle<ApiKeysCradle>();
+    await withSystemScope('api_keys: revoke the keys of a withdrawn service account', async () => {
+      const ids = await activeKeyIdsBoundTo(emFactory().fork(), customerAccountId);
+      for (const apiKeyId of ids) {
+        await commandBus.run(makeRevokeKeyForWithdrawnAccountCommand({ apiKeyId, reason }));
+      }
+    });
+  };
+  ctx.subscribe(CUSTOMER_ACCOUNT_BLOCKED_EVENT, (payload) => revokeKeysOf(payload, 'service_account_blocked'));
+  ctx.subscribe(CUSTOMER_ACCOUNT_DELETED_EVENT, (payload) => revokeKeysOf(payload, 'service_account_removed'));
+  ctx.subscribe(CUSTOMER_ACCOUNT_ANONYMIZED_EVENT, (payload) => revokeKeysOf(payload, 'service_account_removed'));
 
   ctx.routes(async (app) => {
     // The factory's own plugin, not a re-registration: it mounts the admin

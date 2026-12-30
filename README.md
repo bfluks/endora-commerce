@@ -7,6 +7,8 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://www.npmjs.com/package/@endora-commerce/cli"><img src="https://img.shields.io/npm/v/@endora-commerce/cli?label=npm&amp;logo=npm" alt="npm version of @endora-commerce/cli"></a>
+  <a href="https://www.npmjs.com/package/@endora-commerce/cli"><img src="https://img.shields.io/npm/dm/@endora-commerce/cli?label=downloads&amp;logo=npm" alt="Monthly npm downloads of @endora-commerce/cli"></a>
+  <a href="https://github.com/endora-commerce/endora-commerce/graphs/commit-activity"><img src="https://img.shields.io/github/commit-activity/m/endora-commerce/endora-commerce?label=commits&amp;logo=github" alt="Commits per month"></a>
   <a href="https://docs.commerce.endora.software"><img src="https://img.shields.io/badge/docs-docs.commerce.endora.software-6322C8" alt="Documentation"></a>
   <a href="https://discord.gg/GJ2Yk9CvY"><img src="https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&amp;logoColor=white" alt="Join us on Discord"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs welcome"></a>
@@ -67,7 +69,7 @@ list; those are not installed from npm.
 
 ## 🚀 Quick start
 
-You need **Node.js ≥ 22.18** and **Docker** with Compose v2; **pnpm** is optional
+You need **Node.js ≥ 22.22.2** and **Docker** with Compose v2; **pnpm** is optional
 (`corepack enable` provides it). Then two commands — without pnpm, run the second one the way the
 first prints it (`npx --yes pnpm@<version> run dev:all`):
 
@@ -155,7 +157,9 @@ Everything past the first run is on the documentation site,
   [kernel](docs/docs/architecture/kernel.md), the
   [customisation ladder](docs/docs/architecture/customisation-ladder.md) and
   [per-deployment overlay modules](docs/docs/architecture/overlay-pattern.md).
-- **The API** — a running backend serves its OpenAPI document at `GET /api/v1/_openapi.json`.
+- **The API** — a running backend serves its OpenAPI document at `GET /api/v1/_openapi.json` to
+  administrators holding `platform.api_description.read` and to API keys with that scope; in the
+  admin it is **System → API description**.
 
 ## 💻 Hardware & system requirements
 
@@ -172,7 +176,7 @@ dependency or alters baseline resource use updates them in the same pull request
 | Disk | 20 GB free (SSD strongly preferred) | 40 GB free (NVMe SSD) |
 | OS | Linux (Ubuntu 22.04+ / Debian 12+ / Arch / Fedora), macOS 13+, Windows 11 + WSL2 | Linux |
 | Docker | Docker Engine 24+ with Docker Compose v2 | — |
-| Node.js | 22.x LTS (see `.nvmrc`) — minimum **22.18** (MikroORM 7 needs 22.17; unflagged type stripping needs 22.18) | — |
+| Node.js | 22.x LTS (see `.nvmrc`) — minimum **22.22.2** (MikroORM 7 needs 22.17; unflagged type stripping needs 22.18; jsdom 31, the admin and storefront test environment, needs 22.22.2) | — |
 | pnpm | 9.15.0, pinned by `packageManager` — any pnpm ≥ 9.7, or `corepack enable`, switches to it on its own | — |
 
 Approximate resident usage with everything running (`pnpm run dev` + Docker stack + Vitest in
@@ -184,23 +188,29 @@ catalogue), Mailpit ~20 MB, and ~500–800 MB for each of the three Node.js proc
 Target workload: a single supplier with a catalogue of hundreds of thousands of products, and
 hundreds of quote requests and hundreds of orders per month.
 
-| Resource | Minimum | Recommended |
-| --- | --- | --- |
-| CPU | 4 vCPU | 8 vCPU |
-| RAM | 8 GB | 16 GB |
-| Disk | 40 GB SSD | 100 GB NVMe SSD (with daily database backups) |
-| OS | Linux LTS (Ubuntu 22.04+ / Debian 12+) | — |
-| Network | Static public IPv4, HTTPS terminator (nginx / Caddy / Cloudflare) | — |
-| PostgreSQL | 16.x | — |
-| Redis | 7.x | — |
-| Meilisearch | 1.11.x | — |
-| Node.js | 22.x LTS (minimum 22.18) | — |
+| Resource | Minimum | Recommended | Large catalogue |
+| --- | --- | --- | --- |
+| Fits | up to tens of thousands of products | the target workload above | above 300k SKUs, or sustained traffic above one order per minute |
+| CPU | 2 vCPU | 4 vCPU | 8 vCPU |
+| RAM | 4 GB | 8 GB | 16 GB, or Meilisearch on its own node |
+| Disk | 40 GB SSD | 100 GB NVMe SSD (with daily database backups) | 100 GB+ NVMe SSD (with daily database backups) |
+| OS | Linux LTS (Ubuntu 22.04+ / Debian 12+) | — | — |
+| Network | Static public IPv4, HTTPS terminator (nginx / Caddy / Cloudflare) | — | — |
+| PostgreSQL | 16.x | — | — |
+| Redis | 7.x | — | — |
+| Meilisearch | 1.11.x | — | — |
+| Node.js | 22.x LTS (minimum 22.22.2) | — | — |
+
+The images are built in CI, so these figures cover the running stack only; building on the VPS
+itself needs more memory. Measured on 2026-11-09 with the production backend build and all modules
+installed on an empty catalogue: the backend settles at about 520 MB resident (about 600 MB at
+start-up), PostgreSQL about 200 MB, Meilisearch about 140 MB and Redis under 20 MB. The backend
+does not start with a V8 heap below about 384 MB (`--max-old-space-size`). Memory then grows with
+the catalogue, mostly in Meilisearch and PostgreSQL rather than in the Node.js processes.
 
 Container orchestration (Kubernetes, Docker Swarm, Nomad) is an operational choice, not a
 requirement; running each service directly on the VPS under systemd, with PostgreSQL, Redis and
-Meilisearch from distribution packages, is an equally valid target. Catalogues above 300k SKUs or
-sustained traffic above one order per minute should use the Recommended tier or move Meilisearch
-to its own node. Queues run on Redis (BullMQ).
+Meilisearch from distribution packages, is an equally valid target. Queues run on Redis (BullMQ).
 
 ## 🔧 Developing Endora Commerce
 
@@ -220,7 +230,7 @@ monorepo:
 
 ### Set up
 
-You need Node.js ≥ 22.18 (`nvm use` reads `.nvmrc`), Docker with Compose v2, and pnpm. Which pnpm
+You need Node.js ≥ 22.22.2 (`nvm use` reads `.nvmrc`), Docker with Compose v2, and pnpm. Which pnpm
 you have installed matters little: the root `package.json` pins `pnpm@9.15.0` in
 `packageManager`, and pnpm 9.7 or later — or `corepack enable` — runs that version inside this
 checkout by itself (`pnpm -v` there prints `9.15.0`). Without pnpm at all,
@@ -270,7 +280,7 @@ safe defaults for the Docker stack. The variables you are most likely to set:
 | --- | --- | --- |
 | `DATABASE_URL`, `REDIS_URL`, `MEILISEARCH_URL`, `MEILISEARCH_API_KEY` | backend | The three services. |
 | `SMTP_URL`, `MAIL_FROM` | backend | Outgoing e-mail (`smtp://localhost:1025` is Mailpit). Unset in development, e-mail is written to the console. |
-| `SETTINGS_SECRET_ENCRYPTION_KEY` | backend | Base64 32-byte key (`openssl rand -base64 32`) encrypting secret settings and stored credentials at rest. Writing a secret without it fails; rotating it invalidates stored secrets. |
+| `SETTINGS_SECRET_ENCRYPTION_KEY` | backend | Base64 32-byte key (`openssl rand -base64 32`) encrypting secret settings and stored credentials at rest. Writing a secret without it fails. To change it, move the old key to `SETTINGS_SECRET_ENCRYPTION_KEY_PREVIOUS` and run each module's `reencrypt-secrets` command (*Rotating the encryption keys* in the 0.115.0 upgrade notes). |
 | `ASSETS_LIBRARY_HMAC_KEY` | backend | Signs short-lived URLs for private assets on local storage (`openssl rand -hex 32`). |
 | `DEFAULT_SALES_CHANNEL_CODE`, `SALES_CHANNEL_HOST_MAP` | backend | Which sales channel is the default, and which request host maps to which channel (`shop-a.example=channel-a,…`). |
 | `PWA_VAPID_SUBJECT` | backend | The `mailto:` contact sent with Web Push messages. |

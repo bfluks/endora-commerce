@@ -1,9 +1,8 @@
-import { localDate, type DayKey } from './date-math.js';
-
 /**
- * How the calendar writes a day and a time, in the language on screen and the
- * browser's zone. `Intl.DateTimeFormat` objects are not cheap to build and a
- * month grid asks for 42 day numbers, so each is made once per language.
+ * How CRM's calendar writes a time, in the language on screen and the
+ * browser's zone; the labels of a day are admin-kit's
+ * (`specs/226-department-tasks/` research R8). `Intl.DateTimeFormat` objects
+ * are not cheap to build, so each is made once per language.
  */
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -21,36 +20,6 @@ function formatter(locale: string, name: string, options: Intl.DateTimeFormatOpt
 /** "10:00" / "10:00 AM" — the hour and the minute of an instant. */
 export function timeLabel(date: Date, locale: string): string {
   return formatter(locale, 'time', { hour: '2-digit', minute: '2-digit' }).format(date);
-}
-
-/** "Thursday, October 8" — a day as a heading names it. */
-export function dayHeadingLabel(day: DayKey, locale: string): string {
-  return formatter(locale, 'heading', { weekday: 'long', day: 'numeric', month: 'long' }).format(
-    localDate(day, 12),
-  );
-}
-
-/** "Thursday, October 8, 2026" — a day in full, where the year is not on screen beside it. */
-export function fullDayLabel(day: DayKey, locale: string): string {
-  return formatter(locale, 'full', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  }).format(localDate(day, 12));
-}
-
-/** "Thu" and "8" — what the head of a week column shows. */
-export function shortWeekdayLabel(day: DayKey, locale: string): string {
-  return formatter(locale, 'weekdayShort', { weekday: 'short' }).format(localDate(day, 12));
-}
-
-export function longWeekdayLabel(day: DayKey, locale: string): string {
-  return formatter(locale, 'weekdayLong', { weekday: 'long' }).format(localDate(day, 12));
-}
-
-export function dayNumberLabel(day: DayKey, locale: string): string {
-  return formatter(locale, 'dayNumber', { day: 'numeric' }).format(localDate(day, 12));
 }
 
 /** "Oct 8, 2026, 10:00" — a date and a time in one, for a list row or a reminder. */

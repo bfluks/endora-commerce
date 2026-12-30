@@ -34,7 +34,6 @@ const { GlobalSearchPage } = await import('../../../../packages/modules/admin_se
 
 const KEYS = [
   'page.results.title',
-  'page.results.description',
   'page.results.inputLabel',
   'page.results.inputPlaceholder',
   'page.results.typesLabel',
@@ -141,6 +140,11 @@ describe('GlobalSearchPage (spec 150)', () => {
     renderPage('/global-search?q=ac');
     await waitFor(() => expect(screen.getByText('page.results.belowMinimum')).toBeTruthy());
     expect(searchSpy).not.toHaveBeenCalled();
+  });
+
+  it('searches a "#" number shorter than the minimum', async () => {
+    renderPage('/global-search?q=%231');
+    await waitFor(() => expect(searchSpy.mock.calls[0]?.[0]).toMatchObject({ q: '#1' }));
   });
 
   it('shows loading, then an empty state', async () => {
