@@ -4,17 +4,15 @@ import {
   addDays,
   dayHeadingLabel,
   dayKeyOf,
-  daysBetween,
   isDayKey,
   localDate,
-  monthMatrix,
   rangeCovers,
   rangeTitle,
-  shiftDate,
   visibleRange,
   weekDays,
-  weekStart,
 } from '@endora-commerce/admin-kit/components';
+// Not published: the frame and the month table are their only callers.
+import { daysBetween, monthMatrix, shiftDate, weekStart } from '../../../packages/admin-kit/src/components/calendar/date-math';
 
 /**
  * A calendar's arithmetic over day keys, shared by every calendar of the Admin
