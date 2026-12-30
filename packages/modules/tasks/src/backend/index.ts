@@ -122,6 +122,10 @@ import {
   type TasksRemindersJob,
 } from './workers/tasks-reminders-worker.js';
 import { TASKS_PROJECT_MERGE_PARTICIPATION_KEY, TasksProjectMergeParticipant } from './merge/project-merge-participant.js';
+import {
+  TASKS_ORGANIZATION_MERGE_PARTICIPATION_KEY,
+  TasksOrganizationMergeParticipant,
+} from './merge/organization-merge-participant.js';
 
 /**
  * `tasks` — composed by the kernel container.
@@ -966,6 +970,18 @@ export function registerModule(ctx: ModuleContext): void {
   // Command (`task.merge_move_context`). Registration only; never called while
   // this module is off (its step is deferred and caught up), and dropped by the
   // composition where no module hosts Project merges.
+  // `specs/226-department-tasks/` FR-007 — this module's part of an Organization
+  // merge: a Task's links to the loser move to the survivor without doubles,
+  // through `task.merge_reassign`. Registration only; never called while this
+  // module is off (its step is deferred and caught up).
+  ctx.merge.participate(
+    'organization',
+    TASKS_ORGANIZATION_MERGE_PARTICIPATION_KEY,
+    new TasksOrganizationMergeParticipant({
+      emFactory: () => ctx.cradle<TasksCradle>().emFactory(),
+      commandBus: { run: (command) => ctx.cradle<TasksCradle>().commandBus.run(command) },
+    }),
+  );
   ctx.merge.participate(
     'project',
     TASKS_PROJECT_MERGE_PARTICIPATION_KEY,

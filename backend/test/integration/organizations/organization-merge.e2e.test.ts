@@ -201,6 +201,8 @@ describe('Organization merge — end to end (T072)', () => {
     const loserAdmin = id();
     const loserMember = id();
     const survivorAdmin = id();
+    const taskOnLoser = id();
+    const taskOnBoth = id();
     const account = (accountId: string, organizationId: string, roleId: string) =>
       [
         `insert into "customer_accounts" ("id","organization_id","email","password_hash","first_name","last_name","organization_role_id","created_at","updated_at")
@@ -559,6 +561,27 @@ describe('Organization merge — end to end (T072)', () => {
         `insert into "webhooks" ("id","name","url","secret","organization_id","created_at","updated_at") values (?, 'e2e', 'https://hooks.example.test/e2e', 's', ?, now(), now())`,
         [id(), loserId],
       ],
+      // tasks, `specs/226-department-tasks/` FR-007: a Task linked to the loser, and one to both (union)
+      ...[taskOnLoser, taskOnBoth].map(
+        (taskId) =>
+          [
+            `insert into "tasks" ("id","number","title","status","created_by_admin_user_id","published_at","created_at","updated_at") values (?, ?, 'E2E task', 'todo', ?, now(), now(), now())`,
+            [taskId, `TSK-E${taskId.slice(0, 8)}`, TEST_ADMIN_ID],
+          ] as const,
+      ),
+      ...(
+        [
+          [taskOnLoser, loserId],
+          [taskOnBoth, loserId],
+          [taskOnBoth, survivorId],
+        ] as const
+      ).map(
+        ([taskId, organizationId]) =>
+          [
+            `insert into "task_record_links" ("task_id","record_kind","record_id","linked_by_admin_user_id") values (?, 'organization', ?, ?)`,
+            [taskId, organizationId, TEST_ADMIN_ID],
+          ] as const,
+      ),
     ]);
     // crm, through the module's own seed helper (status history included)
     for (let n = 0; n < 2; n += 1) {

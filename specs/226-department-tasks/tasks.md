@@ -88,11 +88,11 @@ Q1 ──> 6
 
 ### Phase 1.3 — Merge
 
-- [ ] T013 [US1] Failing `BT/integration/tasks/organization-merge-participant.test.ts` with `expectMergeParticipant`: a task
+- [x] T013 [US1] Failing `BT/integration/tasks/organization-merge-participant.test.ts` with `expectMergeParticipant`: a task
   linked to both ends with one link to the survivor; one linked to the loser follows; a repeated batch changes nothing; the
   preview counts the loser's links; a link made to the loser while the merge runs is refused; with Tasks off the step waits and
   is done after switching on.
-- [ ] T014 [US1] Implement `TK/backend/commands/task-link-merge-reassign.command.ts`,
+- [x] T014 [US1] Implement `TK/backend/commands/task-link-merge-reassign.command.ts`,
   `TK/backend/merge/organization-merge-participant.ts`; declare it in `TK/manifest.ts` (`freeze: 'guarded'`); call
   `assertMergeWritable` before both inserts; remove the entity's `no-host-reference` comment.
 

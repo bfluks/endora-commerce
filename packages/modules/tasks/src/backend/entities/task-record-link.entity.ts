@@ -5,9 +5,11 @@ import { RuleScoped } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
 /**
- * A link from a Task to an Opportunity, an Order or a Quote Request (research
- * R-16). The record is held by value and resolved per reader; a link narrows
- * nobody's visibility of the Task (Q2 = A).
+ * A link from a Task to an Opportunity, an Order, a Quote Request (research
+ * R-16) or an Organization (`specs/226-department-tasks/` FR-001). The record
+ * is held by value and resolved per reader; a link narrows nobody's visibility
+ * of the Task (Q2 = A). A link to an Organization follows it into a merge: the
+ * manifest declares the participation.
  */
 @RuleScoped()
 @Entity({ tableName: 'task_record_links' })
@@ -22,7 +24,6 @@ export class TaskRecordLink {
   @Property({ type: 'uuid' })
   taskId!: string;
 
-  // merge-participation: no-host-reference — names an opportunity, an order or a quote request (`TaskLinkKind`), never an Organization or a Project
   @Property({ type: 'string', length: 32 })
   recordKind!: TaskLinkKind;
 

@@ -447,6 +447,28 @@ export const manifest = defineModuleManifest({
    */
   merge: {
     participates: [
+      /**
+       * `specs/226-department-tasks/` FR-007 (`contracts/ports.md` §4) — an
+       * Organization merged into another one: a Task's links to it move to the
+       * survivor without doubles, in the `records` phase, through
+       * `task.merge_reassign`. A link is inserted in SQL, which the flush guard
+       * does not see, so the participation is `guarded` and each insert asks
+       * `assertMergeWritable` first.
+       */
+      {
+        host: 'organization',
+        key: 'organization-task-links',
+        phase: 'records',
+        freeze: 'guarded',
+        references: [
+          {
+            entity: 'TaskRecordLink',
+            property: 'recordId',
+            polymorphic: { discriminator: 'recordKind', value: 'organization' },
+            disposition: 'union',
+          },
+        ],
+      },
       {
         host: 'project',
         key: 'project-tasks',
