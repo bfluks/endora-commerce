@@ -48,6 +48,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 | `analytics` | no | degrades-without `reportingTimeZonePort` — CRM analytics, the overdue mark and the date filters of the opportunity list and board count days in UTC instead of the reporting time zone. |
 | `projects` | no | degrades-without `projectCommandPort` — A quote's Opportunity is not added to the quote's Project, nor removed from it. |
 | `projects` | no | degrades-without `projectReadPort` — References to Projects show as unavailable and Projects are not offered after @@. |
+| `quote_requests` | no | refuses-without `quoteRequestCommandPort` — A bulk change of the responsible person skips Opportunities that follow a quote, as an Opportunity whose owner follows a quote you cannot change; the others still move |
 | `quote_requests` | no | degrades-without `quoteRequestCustomFieldCarryPort` — Values of Sales Opportunities are not carried into Quote Requests created from them |
 | `quote_requests` | no | degrades-without `quoteRequestReadPort` — Quote Requests linked to Opportunities show as unavailable, stop counting toward computed values, and can no longer be linked or created from one. Opportunities and their Orders keep working |
 | `tasks` | no | degrades-without `taskReadPort` — References to Tasks show as unavailable and Tasks are not offered after @@. |

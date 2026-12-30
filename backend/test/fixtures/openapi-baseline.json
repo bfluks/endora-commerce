@@ -2642,6 +2642,15 @@
         }
       }
     },
+    "/api/v1/admin/crm/opportunities/bulk/assign": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/crm/opportunities/custom-field-filters": {
       "get": {
         "responses": {

@@ -702,6 +702,7 @@ W Admin UI:
 | Metoda + ścieżka | Uprawnienie | Cel |
 | --- | --- | --- |
 | `POST /api/v1/admin/crm/opportunities/:id/assign` | `crm:write` | Przypisanie, zmiana przypisania albo — z `{ "adminUserId": null }` — jego zdjęcie. Odpowiedzią jest szansa. |
+| `POST /api/v1/admin/crm/opportunities/bulk/assign` | `crm:write` | Do 200 szans dla jednej osoby; wynik dla każdej szansy (zob. *Wiele szans naraz*). |
 | `GET /api/v1/admin/crm/opportunities?assignedAdminUserId=…` | `crm:read` | `me` — szanse wywołującego, `unassigned` — nieprzypisane, albo identyfikator administratora. |
 
 Osoby, która nie jest aktywnym administratorem albo nie ma dostępu do
@@ -723,7 +724,56 @@ angielsku, także wtedy, gdy moduł CRM jest wyłączony.
 
 Każde przypisanie trafia do historii zmian szansy, a inne moduły mogą na nie
 reagować: `crm.opportunity.assigned.v1` niesie nową i poprzednią osobę
-przypisaną.
+przypisaną. Historia podaje czytającemu obie osoby — tę, która prowadziła
+szansę, i tę, która prowadzi ją teraz — także kogoś, kogo ekran nie pokazuje
+nigdzie indziej. Osoba przypisana zmienia się tylko w poniższy sposób i za
+każdym razem powstaje wpis: przypisanie (jednej szansy albo wielu,
+*Przypisano szansę sprzedażową*), edycja szansy (*Zaktualizowano szansę
+sprzedażową*), jej utworzenie oraz, w trybie prowadzonym ofertą, podążanie za
+ofertą (osobny wpis).
+
+### Wiele szans naraz
+
+`POST /api/v1/admin/crm/opportunities/bulk/assign` przekazuje jednej osobie do
+200 szans w jednym żądaniu, z uprawnieniem `crm:write` — tym samym, którego
+wymaga pojedyncze przypisanie. Żądanie wskazuje osobę oraz, dla każdej szansy,
+kto ją prowadził, gdy została pokazana (`expectedAdminUserId`, `null` — nikt).
+Odpowiedź mówi o każdej szansie tylko tyle, co się z nią stało:
+
+| Wynik | Kiedy |
+| --- | --- |
+| `moved` | Prowadziła ją pokazana osoba, a teraz prowadzi ją nowa. |
+| `moved` z `follows` | [Tryb prowadzony ofertą](#quote-led-mode): jej oferta trafiła do nowej osoby, a szansa podąży za ofertą. |
+| `unchanged` | Nowa osoba już ją prowadziła. Nic nie zostaje zapisane. |
+| `skipped`, `no_longer_held` | Prowadzi ją teraz ktoś inny, więc zmiana wprowadzona po jej pokazaniu nie zostaje nadpisana. |
+| `skipped`, `recipient_no_customer_access` | Nowa osoba nie ma dostępu do jej organizacji. |
+| `skipped`, `recipient_no_record_access` | [Tryb prowadzony ofertą](#quote-led-mode): nowa osoba nie może przejmować zapytań ofertowych. |
+| `skipped`, `follows_quote_not_changeable` | [Tryb prowadzony ofertą](#quote-led-mode): nie możesz zmienić jej oferty. |
+| `skipped`, `not_available` | Nie istnieje albo nie możesz jej zobaczyć — tych przypadków się nie rozróżnia. |
+| `skipped`, `could_not_change` | Coś poszło nie tak; spróbuj ponownie. |
+
+Szansa pominięta albo taka, której zmiana się nie powiodła, nie zatrzymuje
+pozostałych. Każda przeniesiona dostaje w swojej historii własny wpis
+*Przypisano szansę sprzedażową*, oznaczony jako część zmiany zbiorczej, i wysyła
+`crm.opportunity.assigned.v1` tak jak pojedyncze przypisanie. Osoba, która nie
+jest aktywnym administratorem, zostaje odrzucona z kodem `CRM_ASSIGNEE_INVALID`
+i nic nie zostaje zapisane.
+
+**Szansa, która podąża za ofertą**, zostaje przeniesiona przez zmianę osoby
+przypisanej do oferty, nigdy jej własnej: może to zrobić tylko ktoś, kto obsługuje
+zapytania ofertowe (`rfqs:handle`), i tylko dla oferty, którą widzi. Szansa
+podąża potem za ofertą, z wpisem, który zapisuje podążanie. Bez tego uprawnienia,
+dla oferty, której nie widzisz, i gdy moduł Zapytania ofertowe jest wyłączony,
+odpowiedź jest ta sama — `follows_quote_not_changeable` — i nigdy nie nazywa
+oferty. Szanse niezwiązane z ofertą są przenoszone także wtedy, gdy ten moduł
+jest wyłączony.
+
+**Dzwonek.** Nowa osoba dostaje jeden wpis z liczbą szans, które do niej
+trafiły, i odnośnikiem do jej własnych szans, a każda zastąpiona osoba jeden
+wpis z liczbą szans, które odeszły, i informacją, do kogo — nigdy których.
+Osoba, która wprowadziła zmianę, nie jest powiadamiana, podobnie jak nikt
+nieaktywny ani usunięty. Pojedyncze przypisanie nadal powiadamia nową osobę o
+tej jednej szansie.
 
 ## Etykiety
 

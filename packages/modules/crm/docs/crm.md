@@ -676,6 +676,7 @@ In the Admin UI:
 | Verb + Path | Permission | Purpose |
 | --- | --- | --- |
 | `POST /api/v1/admin/crm/opportunities/:id/assign` | `crm:write` | Assign, reassign, or — with `{ "adminUserId": null }` — unassign. Answers the opportunity. |
+| `POST /api/v1/admin/crm/opportunities/bulk/assign` | `crm:write` | Up to 200 opportunities to one person; an outcome per opportunity (see *Many opportunities at once*). |
 | `GET /api/v1/admin/crm/opportunities?assignedAdminUserId=…` | `crm:read` | `me` for the caller's own, `unassigned`, or an administrator's id. |
 
 Somebody who is not an active administrator, or who cannot reach the
@@ -698,7 +699,53 @@ switched off.
 
 Every assignment is in the opportunity's change history, and other modules can
 react to it: `crm.opportunity.assigned.v1` carries the new and the previous
-assignee.
+assignee. The history names both people — who held the opportunity and who
+holds it now — for its reader, also somebody the screen shows nowhere else.
+These are all the ways the assignee changes, and each writes an entry:
+assigning (one or many, *Opportunity assigned*), editing the opportunity
+(*Opportunity updated*), its creation, and, in quote-led mode, following its
+quote (an entry of its own).
+
+### Many opportunities at once
+
+`POST /api/v1/admin/crm/opportunities/bulk/assign` gives up to 200 opportunities
+to one person in one request, under `crm:write`, as a single assignment needs.
+The request names the person and, for each opportunity, who held it when it was
+shown (`expectedAdminUserId`, `null` for nobody). The answer says, for each
+opportunity and nothing more, what happened:
+
+| Outcome | When |
+| --- | --- |
+| `moved` | It was held by the person shown and is now the new person's. |
+| `moved` with `follows` | [Quote-led mode](#quote-led-mode): its quote was given to the new person, and the opportunity follows it. |
+| `unchanged` | The new person already held it. Nothing is written. |
+| `skipped`, `no_longer_held` | Somebody else holds it now, so a change made after it was shown is not overwritten. |
+| `skipped`, `recipient_no_customer_access` | The new person cannot reach its organization. |
+| `skipped`, `recipient_no_record_access` | [Quote-led mode](#quote-led-mode): the new person may not take quotes. |
+| `skipped`, `follows_quote_not_changeable` | [Quote-led mode](#quote-led-mode): you may not change its quote. |
+| `skipped`, `not_available` | It does not exist, or you cannot see it — the two are not told apart. |
+| `skipped`, `could_not_change` | Something went wrong; try again. |
+
+One opportunity that is skipped or fails stops none of the others. Each one
+that moves gets its own *Opportunity assigned* entry in its history, marked as part of a
+bulk change, and sends `crm.opportunity.assigned.v1` as a single assignment
+does. A person who is not an active administrator is refused with
+`CRM_ASSIGNEE_INVALID`, and nothing is written.
+
+**An opportunity that follows a quote** is moved by changing the quote's
+assignee, never its own: only somebody allowed to handle quote requests
+(`rfqs:handle`) can do that, and only for a quote they can see. The
+opportunity then follows its quote, with the entry following writes. Without
+the permission, for a quote you cannot see, and while the Quote requests module
+is switched off, the answer is the same `follows_quote_not_changeable`, and it
+never names the quote. Opportunities of their own still move while that module
+is off.
+
+**The bell.** The new person gets one entry saying how many opportunities came,
+with a link to their own opportunities, and each person replaced one entry
+saying how many went and to whom — never which. The person who made the change
+is not told, nor anybody inactive or removed. A single
+assignment still tells the new person about that one opportunity.
 
 ## Tags
 
@@ -2914,7 +2961,7 @@ there are in English only.
 | `crm.enabled` | on | The switch described above. |
 | `crm.auto_create_from_orders` | off | Every order placed from then on gets an opportunity of its own. The setting can differ per sales channel; the order's channel decides. |
 | `crm.auto_create_from_quote_requests` | off | Every quote request created from then on — submitted by a customer or prepared by an administrator — gets an opportunity of its own. Needs the Quote Requests module to be on. |
-| `crm.quote_led_mode` | off | Quote-led mode: every quote created from then on gets one opportunity, created and moved by the system (see *Quote-led mode: one opportunity per quote*). Read for the whole platform. Needs the Quote Requests module. |
+| `crm.quote_led_mode` | off | [Quote-led mode](#quote-led-mode): every quote created from then on gets one opportunity, created and moved by the system (see *Quote-led mode: one opportunity per quote*). Read for the whole platform. Needs the Quote Requests module. |
 | `crm.board_card_fields` | number, organization, value, sales rep, tags | The fields a board card shows, in order, as a list of field references. Change it on the **Board card** tab of **CRM → Configuration**, which offers the fields that exist, rather than here. |
 
 Events, reminders and the calendar add no setting. The reminder e-mail is
