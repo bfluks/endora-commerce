@@ -26,6 +26,7 @@ import type {
   DemoEntityCount,
   ModuleDemoContext,
   ModuleDemoManifest,
+  StoredFileRef,
 } from '@endora-commerce/contracts';
 import {
   planDemoRun,
@@ -100,7 +101,7 @@ export interface DemoComposition {
    *
    * A `demo reset` is one transaction, and that `EntityManager` is what
    * carries it. A statement sent any other way — `em.getConnection()`,
-   * `em.getKnex()`, a fork — runs on a second connection, outside the reset,
+   * `em.getKysely()`, a fork — runs on a second connection, outside the reset,
    * and waits on rows the reset has locked. So the entry point asks before it
    * starts, and refuses a reset over a composition that does not say `true`:
    * one written for a release in which a reset was a sequence of commits.
@@ -134,6 +135,21 @@ export interface DemoCompositionResult {
    * is the silent half-report §3.7 is written against.
    */
   readonly credentials?: readonly DemoCredential[];
+  /**
+   * The files of rows a withdrawal deleted (issue #2700). Object storage is
+   * outside the reset's transaction, so the dispatcher removes them after the
+   * commit and reports what it could not: a reset that is rolled back has
+   * removed none.
+   */
+  readonly storedFiles?: readonly DemoStoredFiles[];
+}
+
+/** One module's files, and the port it publishes to remove them. */
+export interface DemoStoredFiles {
+  readonly moduleId: string;
+  /** The container name of a port with `removeStoredFiles(files)`. */
+  readonly port: string;
+  readonly files: readonly StoredFileRef[];
 }
 
 /** What one module contributed. */
@@ -278,10 +294,12 @@ async function invoke(
  */
 function mergePhases(phases: readonly DemoCompositionResult[]): DemoCompositionResult {
   const credentials = phases.flatMap((phase) => phase.credentials ?? []);
+  const storedFiles = phases.flatMap((phase) => phase.storedFiles ?? []);
   return {
     applied: phases.flatMap((phase) => phase.applied),
     skipped: phases.flatMap((phase) => phase.skipped),
     ...(credentials.length === 0 ? {} : { credentials }),
+    ...(storedFiles.length === 0 ? {} : { storedFiles }),
   };
 }
 

@@ -13,7 +13,14 @@
 // two frontend helpers compensating for it, disagreeing.
 
 import { createReadStream, type ReadStream } from 'node:fs';
-import { mkdir, rename, stat, unlink, access, constants as fsConstants } from 'node:fs/promises';
+import {
+  mkdir,
+  rename,
+  stat,
+  unlink,
+  copyFile,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join, isAbsolute } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createWriteStream } from 'node:fs';
@@ -21,6 +28,7 @@ import { createWriteStream } from 'node:fs';
 import type {
   StorageAdapter,
   StorageAdapterSelfCheck,
+  StorageCopyInput,
   StorageNewLocatorInput,
   StoragePutInput,
   StorageResolveUrlInput,
@@ -62,6 +70,9 @@ export interface LocalFsAdapterOptions {
   now?: () => Date;
 }
 
+/** Distinguishes the temporary files of concurrent copies within one process. */
+let copySequence = 0;
+
 export class LocalFsStorageAdapter implements StorageAdapter {
   readonly code = 'local' as const;
 
@@ -81,18 +92,37 @@ export class LocalFsStorageAdapter implements StorageAdapter {
     this.publicBase = resolvePublicUrlBase(opts.publicUrlBase, opts.publicApiBaseUrl);
   }
 
+  /** The absolute filesystem root this adapter writes under. */
+  get baseDir(): string {
+    return this.opts.baseDir;
+  }
+
+  /**
+   * Whether a file can be written under the base directory (issue #2619).
+   *
+   * A missing directory is created, as `put` would create it, rather than
+   * reported. What an operator needs to know is whether an upload will be
+   * stored, so the check performs a write — a probe file, removed at once —
+   * rather than reading permission bits. Every failure names the path.
+   */
   async selfCheck(): Promise<StorageAdapterSelfCheck> {
+    const dir = this.opts.baseDir;
     try {
-      await access(this.opts.baseDir, fsConstants.W_OK | fsConstants.R_OK);
-      const s = await stat(this.opts.baseDir);
+      await mkdir(dir, { recursive: true });
+      const s = await stat(dir);
       if (!s.isDirectory()) {
-        return { ok: false, reason: `Base path is not a directory: ${this.opts.baseDir}` };
+        return { ok: false, reason: `Base path is not a directory: ${dir}` };
       }
+      const probe = join(dir, `.write-check-${process.pid}-${Date.now()}`);
+      await writeFile(probe, '');
+      await unlink(probe);
       return { ok: true };
     } catch (e) {
-      // ENOENT → try to create it; that's a recoverable misconfig.
       const reason = e instanceof Error ? e.message : String(e);
-      return { ok: false, reason };
+      return {
+        ok: false,
+        reason: reason.includes(dir) ? reason : `${dir}: ${reason}`,
+      };
     }
   }
 
@@ -166,6 +196,29 @@ export class LocalFsStorageAdapter implements StorageAdapter {
       // need an explicit signal. Caller decides whether that's recoverable.
       throw new BackendUnavailableError(
         `LocalFsStorageAdapter.delete: cannot remove ${abs}`,
+        e,
+      );
+    }
+  }
+
+  /**
+   * Copies through a temporary file beside the destination and renames it into
+   * place, so a reader of `to` never sees a partial file. Visibility, type and
+   * the metadata headers are not stored on local — the route decides them.
+   */
+  async copy(input: StorageCopyInput): Promise<void> {
+    const from = this.toAbsolute(input.from);
+    const to = this.toAbsolute(input.to);
+    copySequence += 1;
+    const tmp = `${to}.tmp-${process.pid}-${copySequence}`;
+    try {
+      await mkdir(dirname(to), { recursive: true });
+      await copyFile(from, tmp);
+      await rename(tmp, to);
+    } catch (e) {
+      try { await unlink(tmp); } catch { /* ignore */ }
+      throw new BackendUnavailableError(
+        `LocalFsStorageAdapter.copy: cannot copy ${input.from} to ${input.to}`,
         e,
       );
     }

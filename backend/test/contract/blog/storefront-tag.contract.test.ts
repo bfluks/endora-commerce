@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ERROR_CODES } from '@endora-commerce/contracts';
+import { ERROR_CODES, blogPath, type BlogPathView } from '@endora-commerce/contracts';
 import {
   setupBackendServer,
   teardownBackendServer,
@@ -108,9 +108,12 @@ describe('storefront blog tag-by-code contract (T063)', () => {
     expect(body.tag.name).toBe(code);
     expect(body.posts.data.some((p) => p.slug === created.postSlug)).toBe(true);
     expect(body.posts.pagination.perPage).toBe(12);
+    // Feature 171 — composed by `blogPath`, under the language's path prefix (167).
+    const channel = await h.em().findOneOrFail(SalesChannel, { code: defaultChannelCode });
+    const at = (view: BlogPathView) => blogPath({ ...view, languageCode: 'en-US', channel, prefix: 'blog' });
     expect(body.breadcrumb).toEqual([
-      { name: 'Blog', url: '/blog' },
-      { name: code, url: `/blog/tag/${code}` },
+      { name: 'Blog', url: at({ view: 'index' }) },
+      { name: code, url: at({ view: 'tag', code }) },
     ]);
   });
 
@@ -148,5 +151,11 @@ describe('storefront blog tag-by-code contract (T063)', () => {
     expect((res.json() as { error: { code: string } }).error.code).toBe(
       ERROR_CODES.BLOG_TAG_NOT_FOUND,
     );
+  });
+
+  it.each(['%00', 'a%00b', '%01', 'a%0Ab', '%7F'])('a tag code with a control character (%s) is not found', async (value) => {
+    const res = await h.app.inject({ method: 'GET', url: `/api/v1/blog/tag-by-code?code=${value}` });
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json()).toMatchObject({ error: { code: ERROR_CODES.BLOG_TAG_NOT_FOUND } });
   });
 });

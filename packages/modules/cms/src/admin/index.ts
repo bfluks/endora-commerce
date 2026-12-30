@@ -1,6 +1,6 @@
 /**
  * `cms`' admin surface — eleven routes and four sidebar entries (feature 091,
- * Phase 4 batch 16).
+ * Phase 4 batch 16), and since feature 163 the brand screen's route and row.
  *
  * **The heaviest owner in the table, and the last to move.** With `blog` beside
  * it these eighteen routes and seven nav entries are the last module-owned
@@ -140,6 +140,21 @@ export const contributions: AdminContributions = {
       component: () => import('./pages/HooksPage.js'),
       requiredPermission: READ_PERMISSION,
     },
+    {
+      // Feature 163 — the brand screen. Opened with the read code, as the
+      // descriptor the canvas is styled with is; saving needs `cms.brand`,
+      // which the screen checks and `PUT /api/v1/admin/cms/brand-tokens`
+      // enforces. Without it the screen is read-only.
+      path: '/cms/brand',
+      component: () => import('./pages/BrandPage.js'),
+      requiredPermission: READ_PERMISSION,
+    },
+    {
+      // Issue #3044 — read-only without `cms.write`, which its save needs.
+      path: '/cms/footer',
+      component: () => import('./pages/FooterPagesPage.js'),
+      requiredPermission: READ_PERMISSION,
+    },
   ],
   nav: [
     {
@@ -182,6 +197,25 @@ export const contributions: AdminContributions = {
       weight: 400,
       requiredPermission: READ_PERMISSION,
     },
+    {
+      // Feature 163. Last of `cms`' rows and still before `megamenu`'s 500.
+      // `KnownIconNameSchema` carries no palette glyph; `Layers` reads as the
+      // one set laid over every page, and the palette action names the same.
+      to: '/cms/brand',
+      labelKey: 'nav.cmsBrand.label',
+      icon: 'Layers',
+      section: 'content',
+      weight: 450,
+      requiredPermission: READ_PERMISSION,
+    },
+    {
+      to: '/cms/footer',
+      labelKey: 'nav.cmsFooter.label',
+      icon: 'Newspaper',
+      section: 'content',
+      weight: 460,
+      requiredPermission: READ_PERMISSION,
+    },
   ],
   zones: [
     // The Page Builder canvas on `catalog`'s category content screen. `catalog`
@@ -198,6 +232,21 @@ export const contributions: AdminContributions = {
       // The only contribution to this place, so the weight orders nothing
       // today. Declared rather than defaulted so a second editor arrives
       // beside it rather than ahead of it by accident.
+      weight: 100,
+      requiredPermission: READ_PERMISSION,
+    }),
+    // Feature 172 — the same canvas on the product content screen, under the
+    // same read code: seeing a product's content document is a read, and the
+    // save is `catalog`'s, behind its own write code.
+    zoneComponent('product.content.editor', () => import('./zones/ProductContentEditor.js'), {
+      weight: 100,
+      requiredPermission: READ_PERMISSION,
+    }),
+    // `specs/218-filter-landing-pages/` — the same canvas on the filter landing
+    // page editor, once per slot of the language on screen, under the same read
+    // code: the documents and their save are `filter_landing_pages`', behind its
+    // own write code.
+    zoneComponent('filter_landing_page.content.editor', () => import('./zones/FilterLandingPageContentEditor.js'), {
       weight: 100,
       requiredPermission: READ_PERMISSION,
     }),

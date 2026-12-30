@@ -1,16 +1,35 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import type { Redis } from 'ioredis';
+import { BLOG_CONTENT_CHANGED_EVENT } from '@endora-commerce/contracts';
 import type {
   AdminRolePort,
   AssetReferenceRegistryPort,
+  AssetReadPort,
+  AdminUserReadPort,
+  CmsPageReadPort,
+  CmsReservedSegmentRegistryPort,
   DictionaryValidator,
+  SettingWriteValidatorRegistryPort,
   SystemRoleCodePort,
   DictionaryReferenceRegistryPort,
+  UrlAddressSourceRegistryPort,
+  PermissionReadPort,
+  SeoSitemapSourceRegistry,
 } from '@endora-commerce/contracts';
-import type { ModuleContext, RequireAdminFactory } from '@endora-commerce/platform/kernel';
-import { effectiveState, lazyPort } from '@endora-commerce/platform/kernel';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import type { EventBus } from '@endora-commerce/platform/events';
+import type {
+  ModuleContext,
+  RequireAdminFactory,
+  SalesChannelResolutionPort,
+} from '@endora-commerce/platform/kernel';
+import {
+  effectiveState,
+  lazyPort,
+} from '@endora-commerce/platform/kernel';
 
 import { BlogCacheService } from './services/blog-cache.js';
+import { createBlogContentChanged } from './services/blog-content-events.js';
 import {
   BlogSettingsResolver,
   type SettingsServicePort,
@@ -23,6 +42,14 @@ import {
   type BlogStorefrontDeps,
 } from './services/blog-storefront-resolver.js';
 import { registerBlogAssetReferences } from './services/blog-asset-references.js';
+import { createBlogAddressSources } from './services/url-address-sources.js';
+import { createBlogSitemapSource, reportBlogSitemapChange, type BlogSitemapSource } from './services/blog-sitemap-source.js';
+import { BlogUrlPrefixService } from './services/blog-url-prefix-service.js';
+import { BlogUrlKeyService } from './services/blog-url-keys.js';
+import { BlogAuthors } from './services/blog-authors.js';
+import { publicAssetUrlResolver } from './services/linkable-asset.js';
+import { prefixFor } from './services/blog-storefront-resolver.js';
+import { BLOG_SETTING_CODES } from '../manifest.js';
 import { seedDefaultCategory } from './services/seed-default-category.js';
 import { seedBlogRoles } from './services/seed-roles.js';
 import { registerBlogAdminRoutes } from './routes.admin.js';
@@ -39,6 +66,9 @@ import { BlogPostRelatedProduct } from './entities/blog-post-related-product.ent
 import { BlogPostSalesChannel } from './entities/blog-post-sales-channel.entity.js';
 import { BlogPostTag } from './entities/blog-post-tag.entity.js';
 import { BlogTag } from './entities/blog-tag.entity.js';
+import { BlogUrlPrefix } from './entities/blog-url-prefix.entity.js';
+import { BlogUrlKey } from './entities/blog-url-key.entity.js';
+import { BlogUrlRedirect } from './entities/blog-url-redirect.entity.js';
 
 /**
  * The Blog module's backend entry point — feature 016, converted to feature
@@ -64,8 +94,12 @@ export interface BlogCradle {
   readonly emFactory: () => EntityManager;
   /** Platform-owned. Absent in a deployment that runs without Redis. */
   readonly redis: Redis | undefined;
-  /** Kernel port (`kernel/ports/require-admin.ts`), implemented by `auth`. */
-  readonly requireAdmin: RequireAdminFactory | undefined;
+  /**
+   * Kernel port (`kernel/ports/require-admin.ts`), implemented by `auth`, which
+   * is a non-deactivatable dependency of this manifest. Required: every admin
+   * route of this module is gated by it.
+   */
+  readonly requireAdmin: RequireAdminFactory;
   /** Kernel port — the narrow read slice of the settings store this module uses. */
   readonly settingsReadPort: SettingsServicePort;
   /**
@@ -78,6 +112,15 @@ export interface BlogCradle {
   readonly assetReferenceRegistry: AssetReferenceRegistryPort;
   /** Owned by `dictionaries`: validates language-scope fields (feature 017). */
   readonly dictionaryValidator: DictionaryValidator | undefined;
+  /** Platform-owned: the audited write path (Constitution XIII). */
+  readonly commandBus: CommandBus;
+  /** Platform-owned: where `blog.content_changed.v1` is published (spec 217). */
+  readonly eventBus: EventBus;
+  /**
+   * Owned by `cms`: the first segments other modules serve, which a page slug may
+   * not take (feature 171). An ungated contribution registry.
+   */
+  readonly cmsReservedSegmentRegistry: CmsReservedSegmentRegistryPort;
   /** Cross-module storefront ports (asset URL signing, product cards). */
   readonly blogStorefrontDeps: BlogStorefrontDeps | undefined;
 
@@ -87,9 +130,17 @@ export interface BlogCradle {
   readonly blogCategoryService: BlogCategoryService;
   readonly blogTagService: BlogTagService;
   readonly blogStorefrontResolver: BlogStorefrontResolver;
+  readonly blogUrlPrefixService: BlogUrlPrefixService;
+  readonly blogUrlKeyService: BlogUrlKeyService;
+  readonly blogAuthors: BlogAuthors;
+  /** Spec 217 — this module's pages in every channel's sitemap. */
+  readonly blogSitemapSource: BlogSitemapSource;
 }
 
 export function registerModule(ctx: ModuleContext): void {
+  // Spec 217 — every committed write that changes what the storefront blog shows says so on the bus.
+  const contentChanged = createBlogContentChanged(() => ctx.cradle<BlogCradle>().eventBus);
+
   ctx.di.register({
     // Singletons, matching what the composition root constructed once at boot.
     // They take `emFactory` rather than an `EntityManager`, so a single
@@ -107,13 +158,28 @@ export function registerModule(ctx: ModuleContext): void {
       )
       .singleton(),
 
+    // Feature 171 (US7) — a post's author, an administrator read through the port.
+    blogAuthors: ctx
+      .asFunction(
+        () =>
+          new BlogAuthors(
+            lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
+            publicAssetUrlResolver(lazyPort<AssetReadPort>(ctx, 'assetReadPort')),
+          ),
+      )
+      .singleton(),
+
     blogPostService: ctx
       .asFunction(
-        ({ emFactory, blogCacheService }: BlogCradle) =>
+        ({ emFactory, blogCacheService, blogAuthors }: BlogCradle) =>
           new BlogPostService(
             emFactory,
             blogCacheService,
             lazyPort<DictionaryValidator>(ctx, 'dictionaryValidator'),
+            // Feature 166 (FR-006) — a main image the caller may not see is not linked.
+            lazyPort<AssetReadPort>(ctx, 'assetReadPort'),
+            blogAuthors,
+            contentChanged,
           ),
       )
       .singleton(),
@@ -125,6 +191,9 @@ export function registerModule(ctx: ModuleContext): void {
             emFactory,
             blogCacheService,
             lazyPort<DictionaryValidator>(ctx, 'dictionaryValidator'),
+            // Feature 166 (FR-006) — a main image the caller may not see is not linked.
+            lazyPort<AssetReadPort>(ctx, 'assetReadPort'),
+            contentChanged,
           ),
       )
       .singleton(),
@@ -138,39 +207,128 @@ export function registerModule(ctx: ModuleContext): void {
 
     blogStorefrontResolver: ctx
       .asFunction(
-        ({ emFactory, blogSettingsResolver, blogStorefrontDeps, blogCacheService }: BlogCradle) =>
+        ({ emFactory, blogSettingsResolver, blogStorefrontDeps, blogCacheService, blogAuthors }: BlogCradle) =>
           new BlogStorefrontResolver(
             emFactory,
             blogSettingsResolver,
-            blogStorefrontDeps ?? {},
+            {
+              resolveAssetUrl: publicAssetUrlResolver(lazyPort<AssetReadPort>(ctx, 'assetReadPort')),
+              // Feature 171 — a former URL key redirects only while `seo` is present.
+              seoPresent: () => effectiveState.isPresent('seo'),
+              authors: blogAuthors,
+              ...(blogStorefrontDeps ?? {}),
+            },
             blogCacheService,
           ),
+      )
+      .singleton(),
+
+    // Feature 171 (US4) — per-language URL keys of posts and categories.
+    blogUrlKeyService: ctx
+      .asFunction(
+        ({ emFactory, commandBus, blogSettingsResolver, blogCacheService }: BlogCradle) =>
+          new BlogUrlKeyService({
+            emFactory,
+            commandBus,
+            seoPresent: () => effectiveState.isPresent('seo'),
+            channelById: (id) => lazyPort<SalesChannelResolutionPort>(ctx, 'salesChannelResolutionPort').getById(id),
+            prefixFor: async (salesChannelId, languageCode) =>
+              prefixFor(await blogSettingsResolver.getResolved(salesChannelId), languageCode),
+            invalidate: async (channelIds) => {
+              await blogCacheService?.invalidateAll();
+              await contentChanged(channelIds);
+            },
+          }),
+      )
+      .singleton(),
+
+    // Feature 171 — the URL prefix's write rule, history and storefront routing.
+    blogUrlPrefixService: ctx
+      .asFunction(
+        ({ emFactory, blogSettingsResolver, commandBus }: BlogCradle) =>
+          new BlogUrlPrefixService({
+            emFactory,
+            settingsResolver: blogSettingsResolver,
+            settings: lazyPort<SettingsServicePort>(ctx, 'settingsReadPort'),
+            listChannels: () => lazyPort<SalesChannelResolutionPort>(ctx, 'salesChannelResolutionPort').listAll(),
+            // A switched-off `cms` serves no page, so no page holds an address.
+            cmsFirstSegments: async (salesChannelId) =>
+              effectiveState.isPresent('cms')
+                ? lazyPort<CmsPageReadPort>(ctx, 'cmsPageReadPort').firstSegmentsInChannel(salesChannelId)
+                : [],
+            commandBus,
+            seoPresent: () => effectiveState.isPresent('seo'),
+          }),
+      )
+      .singleton(),
+
+    blogSitemapSource: ctx
+      .asFunction(({ emFactory, blogSettingsResolver }: BlogCradle) =>
+        createBlogSitemapSource({ emFactory, settings: blogSettingsResolver }),
       )
       .singleton(),
   });
 
   ctx.routes(async (app) => {
-    const { blogPostService, blogCategoryService, blogTagService, requireAdmin } =
+    const { blogPostService, blogCategoryService, blogTagService, blogUrlPrefixService, blogUrlKeyService, blogAuthors, requireAdmin } =
       ctx.cradle<BlogCradle>();
     await registerBlogAdminRoutes(app, {
       postService: blogPostService,
       categoryService: blogCategoryService,
       tagService: blogTagService,
-      ...(requireAdmin ? { requireAdmin } : {}),
+      urlPrefixService: blogUrlPrefixService,
+      urlKeyService: blogUrlKeyService,
+      authors: blogAuthors,
+      requireAdmin,
     });
   });
 
   ctx.routes(async (app) => {
-    const { blogStorefrontResolver } = ctx.cradle<BlogCradle>();
-    await registerBlogStorefrontRoutes(app, { storefrontResolver: blogStorefrontResolver });
+    const { blogStorefrontResolver, blogUrlPrefixService } = ctx.cradle<BlogCradle>();
+    await registerBlogStorefrontRoutes(app, {
+      storefrontResolver: blogStorefrontResolver,
+      urlPrefixService: blogUrlPrefixService,
+    });
   });
 
   // R9 — a `blog.*` settings write wipes the storefront blog cache, so the next
   // read picks up the new value.
+  //
+  // Feature 171 — a prefix write also records the prefix the channels serve now,
+  // so the one they served before becomes a former address that redirects.
   ctx.subscribe('settings.value_changed', async (payload) => {
-    const code = (payload as { settingCode?: string } | null)?.settingCode;
+    const event = payload as { settingCode?: string; salesChannelIds?: string[]; globalValueUpdated?: boolean } | null;
+    const code = event?.settingCode;
     if (code === undefined || !code.startsWith('blog.')) return;
-    await ctx.cradle<BlogCradle>().blogCacheService?.invalidateAll();
+    const { blogCacheService, blogUrlPrefixService } = ctx.cradle<BlogCradle>();
+    const prefixCodes: string[] = [BLOG_SETTING_CODES.URL_PREFIX, BLOG_SETTING_CODES.URL_PREFIX_BY_LANGUAGE];
+    if (prefixCodes.includes(code) && effectiveState.isPresent('blog')) {
+      if (event?.globalValueUpdated) await blogUrlPrefixService.syncAllChannels();
+      else await blogUrlPrefixService.syncChannels(event?.salesChannelIds ?? []);
+    }
+    await blogCacheService?.invalidateAll();
+    await contentChanged(event?.globalValueUpdated ? null : (event?.salesChannelIds ?? []));
+  });
+
+  /**
+   * Feature 171 — two **contribution** hooks, unprobed (D-68): the prefix's write
+   * rule into `settings`' validator registry, and the blog's addresses into `cms`'
+   * reserved-segment registry. Both registries skip a contributor whose module is
+   * off, so a switched-off blog neither judges the setting nor claims a segment.
+   */
+  ctx.onBoot(() => {
+    // The service is resolved per call, not here: a contribution hook reaches the
+    // two registries and nothing else.
+    const prefixes = (): BlogUrlPrefixService => ctx.cradle<BlogCradle>().blogUrlPrefixService;
+    lazyPort<SettingWriteValidatorRegistryPort>(ctx, 'settingWriteValidatorRegistry').register({
+      contributorModuleId: 'blog',
+      codes: [BLOG_SETTING_CODES.URL_PREFIX, BLOG_SETTING_CODES.URL_PREFIX_BY_LANGUAGE],
+      validate: (input) => prefixes().validator().validate(input),
+    });
+    ctx.cradle<BlogCradle>().cmsReservedSegmentRegistry.register({
+      contributorModuleId: 'blog',
+      segmentsFor: (salesChannelId) => prefixes().claimedSegments(salesChannelId),
+    });
   });
 
   /**
@@ -196,6 +354,36 @@ export function registerModule(ctx: ModuleContext): void {
     const { assetReferenceRegistry, emFactory } = ctx.cradle<BlogCradle>();
     registerBlogAssetReferences(assetReferenceRegistry, emFactory);
   });
+
+  /**
+   * `specs/213-url-redirects/` T043 — the `blog_post` and `blog_category` address sources for
+   * `url_redirects`' entity targets. A **contribution** hook: it pushes two inert sources into the
+   * ungated registry and does nothing else, so it carries no presence probe; the registry
+   * enumerates only sources whose contributor is present.
+   */
+  ctx.onBoot(() => {
+    const registry = lazyPort<UrlAddressSourceRegistryPort>(ctx, 'urlAddressSourceRegistry');
+    for (const source of createBlogAddressSources({
+      emFactory: () => ctx.cradle<BlogCradle>().emFactory(),
+      channels: lazyPort<SalesChannelResolutionPort>(ctx, 'salesChannelResolutionPort'),
+      settings: { getResolved: (channelId) => ctx.cradle<BlogCradle>().blogSettingsResolver.getResolved(channelId) },
+      permissions: lazyPort<PermissionReadPort>(ctx, 'permissionService'),
+    })) {
+      registry.register(source, 'blog');
+    }
+  });
+
+  /**
+   * `specs/217-sitemap-index/` — the `blog` source of every channel's sitemap. A **contribution**
+   * hook: it pushes an inert source and carries no presence probe; the registry enumerates only
+   * sources whose contributor is present.
+   */
+  ctx.onBoot(() => {
+    lazyPort<SeoSitemapSourceRegistry>(ctx, 'seoSitemapSourceRegistry').register(ctx.cradle<BlogCradle>().blogSitemapSource);
+  });
+
+  /** `specs/217-sitemap-index/` (research R-4) — the blog's own changes, reported to its source. */
+  ctx.subscribe(BLOG_CONTENT_CHANGED_EVENT, (payload) => reportBlogSitemapChange(ctx.cradle<BlogCradle>().blogSitemapSource, payload));
 
   // Idempotent boot reconcilers (R11 / R8): on a rerun they preserve every
   // admin edit and only fill in what is missing.
@@ -291,4 +479,7 @@ export const entities = [
   BlogPostSalesChannel,
   BlogPostTag,
   BlogTag,
+  BlogUrlPrefix,
+  BlogUrlKey,
+  BlogUrlRedirect,
 ];
