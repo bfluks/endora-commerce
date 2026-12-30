@@ -133,4 +133,18 @@ describe('RfqDetail — the Modify draft (issue #1469)', () => {
     const body = patchSpy.mock.calls[0]?.[1] as { items: Array<{ agreedUnitPrice?: number }> };
     expect(body.items[0]?.agreedUnitPrice).toBe(95);
   });
+
+  it.each(['modify', 'overview'])('Save and continue with a price that is not a number stays, on Modify at that price (from %s)', async (from) => {
+    const input = await openModifyAndEdit();
+    await userEvent.type(input, 'x');
+    if (from === 'overview') await userEvent.click(tab(/rfq\.detail\.tabs\.overview/));
+    await userEvent.click(screen.getByRole('link', { name: 'rfq.list.title' }));
+    await userEvent.click(screen.getByRole('button', { name: 'form.unsavedChanges.save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(tab(/rfq\.detail\.tabs\.modify/)).toHaveAttribute('aria-selected', 'true'));
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue('95x');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
 });

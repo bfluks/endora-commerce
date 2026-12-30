@@ -451,6 +451,22 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     await waitFor(() => expect(submitButton()).toBeEnabled());
   });
 
+  // Defect: `Number` reads `1e3` and `+5`, which the field refuses, so the save sent a refused price.
+  it.each(['1e3', '+5', '12,5x', '1,00001'])('holds the save back while a price reads %s, and takes a decimal comma', async (typed) => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitForContact(CUSTOMER.id);
+    await pick(user, browseButton(), [product(1)]);
+    await waitFor(() => expect(submitButton()).toBeEnabled());
+
+    await user.clear(priceInput('Widget 01'));
+    await user.type(priceInput('Widget 01'), typed);
+    expect(submitButton()).toBeDisabled();
+    await user.clear(priceInput('Widget 01'));
+    await user.type(priceInput('Widget 01'), '12,5');
+    expect(submitButton()).toBeEnabled();
+  });
+
   // Defect: a separator is shown but not sent, or sent with the line index of the displayed rows
   // (counting separators, or another section's lines) rather than the lines sent before it.
   it('inserts, renames, moves and removes separators, and sends them where they stand (US5)', async () => {

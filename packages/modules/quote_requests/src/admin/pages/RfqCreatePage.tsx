@@ -320,8 +320,11 @@ const BASE_COLUMN_COUNT = 5;
 function parsePrice(input: string): number | null {
   const trimmed = input.trim();
   if (trimmed === '') return null;
+  // As the price field reads it: digits and a decimal sign. `1e3` and `+5`, which `Number` takes, are
+  // refused by the field and so by the save.
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(trimmed)) return null;
   const n = Number(trimmed);
-  return Number.isFinite(n) && n >= 0 && !/\.\d{4}\d*[1-9]/.test(trimmed) ? n : null;
+  return Number.isFinite(n) && !/\.\d{4}\d*[1-9]/.test(trimmed) ? n : null;
 }
 
 /** A new line of `item` (a listed product, or a suggested accessory), at `quantity`. */
@@ -1618,17 +1621,20 @@ export function RfqCreatePage(): ReactNode {
             ) : null}
           </TableCell>
           <TableCell className="align-top">
-            <DecimalInput
-              id={`${rowId}-price`}
-              className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
-              min={0}
-              places={4}
-              aria-labelledby={`${itemsId}-price ${rowId}-name`}
-              aria-describedby={priceNoteShown ? `${rowId}-price-reason` : undefined}
-              aria-busy={isResolving || undefined}
-              value={row.agreedUnitPrice}
-              onValueChange={(text): void => rowActions.setPrice(row.key, text)}
-            />
+            {/* The field's own message wraps here instead of widening the column. */}
+            <div className="max-w-32">
+              <DecimalInput
+                id={`${rowId}-price`}
+                className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
+                min={0}
+                places={4}
+                aria-labelledby={`${itemsId}-price ${rowId}-name`}
+                aria-describedby={priceNoteShown ? `${rowId}-price-reason` : undefined}
+                aria-busy={isResolving || undefined}
+                value={row.agreedUnitPrice}
+                onValueChange={(text): void => rowActions.setPrice(row.key, text)}
+              />
+            </div>
             {isResolving ? (
               <p className="mt-1 text-xs text-muted-foreground">{t('rfqCreate.loading')}</p>
             ) : priceLoadFailed ? (

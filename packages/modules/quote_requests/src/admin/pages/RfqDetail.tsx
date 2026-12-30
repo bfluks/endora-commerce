@@ -768,15 +768,32 @@ export function RfqDetail(): ReactNode {
   }, [rfq, t, actionStatus]);
 
   const draftOpen = modifyDirty && rfq !== null && !TERMINAL.includes(rfq.status);
+  /** The leave dialog's *Save* was refused: once the dialog is gone, *Modify* opens and shows why. */
+  const [leaveSaveRefused, setLeaveSaveRefused] = useState(false);
   const unsavedGuard = useUnsavedChangesGuard({
     dirty: draftOpen,
-    onSave: async () => (await modifySaveRef.current?.()) ?? false,
+    onSave: async () => {
+      const saved = (await modifySaveRef.current?.()) ?? false;
+      setLeaveSaveRefused(!saved);
+      return saved;
+    },
     onDiscard: () => {
       setModifyDirty(false);
       setModifyEpoch((n) => n + 1);
     },
     message: t('rfq.detail.modify.unsaved.body'),
   });
+  const leaveAsking = unsavedGuard.asking;
+  useEffect(() => {
+    // The dialog gives the focus back to what opened it as it closes, so the field takes it after that.
+    if (!leaveSaveRefused || leaveAsking) return;
+    if (requestedTab !== 'modify') {
+      setTab('modify');
+      return;
+    }
+    setLeaveSaveRefused(false);
+    focusInvalidDecimal(document);
+  }, [leaveSaveRefused, leaveAsking, requestedTab, setTab]);
 
   if (resource.initialLoading) return <DetailSkeleton label={t('rfq.detail.loading')} />;
 
@@ -2983,14 +3000,17 @@ const ModifyLineCells = memo(function ModifyLineCells({
         />
       </TableCell>
       <TableCell className="align-top">
-        <DecimalInput
-          places={4}
-          min={0}
-          aria-labelledby={`${priceHeadId} rfq-modify-${l.key}-name`}
-          value={l.agreedUnitPrice}
-          onValueChange={(text): void => updateLine(l.key, { agreedUnitPrice: text })}
-          className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
-        />
+        {/* The field's own message wraps here instead of widening the column. */}
+        <div className="max-w-32">
+          <DecimalInput
+            places={4}
+            min={0}
+            aria-labelledby={`${priceHeadId} rfq-modify-${l.key}-name`}
+            value={l.agreedUnitPrice}
+            onValueChange={(text): void => updateLine(l.key, { agreedUnitPrice: text })}
+            className={cn('w-28 scroll-mb-32', LINE_NUMBER_FIELD)}
+          />
+        </div>
       </TableCell>
       <TableCell className="align-top">
         <div className="flex min-h-9 min-w-36 items-center text-sm" data-testid="rfq-modify-reference">
