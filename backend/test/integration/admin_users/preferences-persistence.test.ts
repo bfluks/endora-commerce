@@ -120,12 +120,39 @@ describe('Admin UI preferences on a real database (spec 164)', () => {
   });
 
   // `specs/227-list-layouts/` FR-003 — layouts share the row-locked merge of the other list maps.
-  it('two concurrent layout writes for two lists both survive in the stored row', async () => {
+  // A third list is stored first, so the row exists: with no row, the insert's conflict wait
+  // alone would serialise the two writes and the test would pass without the row lock. The
+  // overlap is forced: the test holds the row until both writes wait on it, so without the
+  // lock both read the same stored map and the later update erases the earlier list.
+  it('two concurrent layout writes for two lists both survive in the stored row, beside a third', async () => {
     await resetRows();
-    const results = await Promise.all([
-      patch({ listLayouts: { organizations: ['name', 'city', 'status'] } }),
-      patch({ listLayouts: { orders: ['total', 'order'] } }),
-    ]);
+    expect((await patch({ listLayouts: { 'quote-requests': ['number'] } })).statusCode).toBe(200);
+    let writes!: Promise<Array<{ statusCode: number }>>;
+    await h
+      .em()
+      .fork()
+      .transactional(async (tx) => {
+        await tx.execute(
+          `select 1 from "admin_user_preferences" where "admin_user_id" = ? and "preference_key" = 'listLayouts' for update`,
+          [ADMIN_ID],
+        );
+        writes = Promise.all([
+          patch({ listLayouts: { organizations: ['name', 'city', 'status'] } }),
+          patch({ listLayouts: { orders: ['total', 'order'] } }),
+        ]);
+        await vi.waitFor(
+          async () => {
+            const waiting = await h.em().getConnection().execute<Array<{ n: number }>>(
+              `select count(*)::int as "n" from pg_stat_activity
+                where "datname" = current_database() and "wait_event_type" = 'Lock'
+                  and "query" ilike '%admin_user_preferences%'`,
+            );
+            expect(waiting[0]!.n).toBe(2);
+          },
+          { timeout: 15_000, interval: 20 },
+        );
+      });
+    const results = await writes;
     expect(results.map((r) => r.statusCode)).toEqual([200, 200]);
     const rows = await h
       .em()
@@ -134,7 +161,7 @@ describe('Admin UI preferences on a real database (spec 164)', () => {
         [ADMIN_ID],
       );
     expect(rows.map((r) => r.value)).toEqual([
-      { organizations: ['name', 'city', 'status'], orders: ['total', 'order'] },
+      { 'quote-requests': ['number'], organizations: ['name', 'city', 'status'], orders: ['total', 'order'] },
     ]);
   });
 
