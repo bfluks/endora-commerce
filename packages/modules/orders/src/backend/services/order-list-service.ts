@@ -124,8 +124,28 @@ export interface AdminOrderRow {
   billToName: string | null;
 }
 
-export interface OrderListResult {
-  rows: AdminOrderRow[];
+/**
+ * A row of `GET /api/v1/admin/orders` (`specs/227-list-layouts/`): the row every
+ * caller gets, plus the cells only that route asks for, through
+ * {@link OrderListOptions.adminColumns}.
+ */
+export interface AdminOrderColumnsRow extends AdminOrderRow {
+  /** FR-045 — the number each external system gave, ordered by system; none without a number. */
+  externalReferences: Array<{ system: string; reference: string }>;
+}
+
+export interface OrderListOptions {
+  /**
+   * Read and put on the rows the cells of the admin list's columns. **Off by
+   * default**, and set by the admin list route alone: the export, the buyer's
+   * history, the customer panel and `orderListPort` share this service and
+   * must answer what they answered before (spec 227 FR-051, FR-056).
+   */
+  adminColumns?: boolean;
+}
+
+export interface OrderListResult<Row extends AdminOrderRow = AdminOrderRow> {
+  rows: Row[];
   total: number;
   /** Per lifecycle status, over every applied filter except the status one. */
   counts: Record<string, number>;
@@ -176,12 +196,20 @@ export class OrderListService {
     private readonly customFieldListFilter: Pick<CustomFieldListFilterPort, 'condition'> | null = null,
   ) {}
 
+  async list(query: OrderListQuery, scope?: OrderListScope, language?: string): Promise<OrderListResult>;
+  async list(
+    query: OrderListQuery,
+    scope: OrderListScope | undefined,
+    language: string | undefined,
+    options: OrderListOptions & { adminColumns: true },
+  ): Promise<OrderListResult<AdminOrderColumnsRow>>;
   async list(
     query: OrderListQuery,
     scope?: OrderListScope,
     /** Issue #2602 — the language the admin is answered in; names the sales channels. */
     language?: string,
-  ): Promise<OrderListResult> {
+    options: OrderListOptions = {},
+  ): Promise<OrderListResult | OrderListResult<AdminOrderColumnsRow>> {
     const em = this.emFactory();
 
     // Base filter shared by the page query and the per-status counts.
@@ -282,7 +310,40 @@ export class OrderListService {
     });
 
     const rows = await this.toRows(em, orders, language);
-    return { rows, total, counts, paymentStatusCounts };
+    if (options.adminColumns !== true) return { rows, total, counts, paymentStatusCounts };
+    const references = await this.externalReferencesOf(em, rows.map((row) => row.id));
+    return {
+      rows: rows.map((row) => ({ ...row, externalReferences: references.get(row.id) ?? [] })),
+      total,
+      counts,
+      paymentStatusCounts,
+    };
+  }
+
+  /**
+   * Spec 227 FR-045 — the external systems' numbers of one page of orders, in
+   * one read by their ids. The ids are rows this reader was just answered, and
+   * the entries are org-scoped, so the ambient tenant filter confines the read
+   * as it confines the rows. An entry without a number is not a reference yet.
+   */
+  private async externalReferencesOf(
+    em: EntityManager,
+    orderIds: readonly string[],
+  ): Promise<Map<string, Array<{ system: string; reference: string }>>> {
+    const byOrder = new Map<string, Array<{ system: string; reference: string }>>();
+    if (orderIds.length === 0) return byOrder;
+    const entries = await em.find(
+      OrderExternalReference,
+      { orderId: { $in: [...orderIds] }, reference: { $ne: null } },
+      { fields: ['orderId', 'system', 'reference'], orderBy: { system: 'asc' } },
+    );
+    for (const entry of entries) {
+      if (!entry.reference) continue;
+      const list = byOrder.get(entry.orderId) ?? [];
+      list.push({ system: entry.system, reference: entry.reference });
+      byOrder.set(entry.orderId, list);
+    }
+    return byOrder;
   }
 
   /**

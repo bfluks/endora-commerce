@@ -1173,6 +1173,13 @@ export const adminOrderRowSchema = z.object({
   paymentMethodName: z.string().nullable(),
   shipToName: z.string().nullable(),
   billToName: z.string().nullable(),
+  /**
+   * `specs/227-list-layouts/` FR-045 — the number each external system gave the
+   * order, ordered by system; a system that has not answered with a number is
+   * not listed. Answered by `GET /api/v1/admin/orders` only: the CSV export, the
+   * buyer's history, the customer panel and `orderListPort` never carry it.
+   */
+  externalReferences: z.array(z.object({ system: z.string(), reference: z.string() })).optional(),
 });
 export type AdminOrderRow = z.infer<typeof adminOrderRowSchema>;
 

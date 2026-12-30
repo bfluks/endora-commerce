@@ -108,12 +108,12 @@ and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *Open
 
 ### Phase 2.1 — External reference (PR 2a, backend)
 
-- [ ] T201 Failing case in `BT/integration/orders/external-reference-list-search.test.ts`: an admin list row carries the numbers of both systems, ordered; a reference still without a number is not listed; the CSV has its
+- [x] T201 Failing case in `BT/integration/orders/external-reference-list-search.test.ts`: an admin list row carries the numbers of both systems, ordered; a reference still without a number is not listed; the CSV has its
   present header. FR-045, FR-046
-- [ ] T202 Failing `BT/integration/orders/order-list-row-fields.test.ts`, over one order that has every new value: the keys of a row in the buyer's own history (`/api/v1/me/customer/orders`), in the customer panel
+- [x] T202 Failing `BT/integration/orders/order-list-row-fields.test.ts`, over one order that has every new value: the keys of a row in the buyer's own history (`/api/v1/me/customer/orders`), in the customer panel
   (`/api/v1/admin/customers/:id/orders`) and from `orderListPort` are exactly today's; the admin list row, the control, has the new fields too. Each later PR adds its value to the order and its field to the control. *Defect: a new field
   reaches a buyer.* FR-051, FR-056, FR-061
-- [ ] T203 `externalReferences` in `adminOrderRowSchema` of `CON/orders.ts`. `OrderListRow` of the port stays as it is; the admin row is a type of its own that extends it. `OrderListService.list` gets the option `adminColumns`, **off by
+- [x] T203 `externalReferences` in `adminOrderRowSchema` of `CON/orders.ts`. `OrderListRow` of the port stays as it is; the admin row is a type of its own that extends it. `OrderListService.list` gets the option `adminColumns`, **off by
   default**, passed by the admin list route only: without it no new field is read or put on a row, the export included. One batched read in `ORD/src/backend/services/order-list-service.ts`; *OpenAPI*. FR-045, FR-061
 
 **Verification**: T201, T202 (integration); `BT/contract/orders/list-and-views.test.ts`.

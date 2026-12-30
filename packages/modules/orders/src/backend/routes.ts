@@ -740,8 +740,9 @@ export async function registerOrderRoutes(
     async (request) => {
       const query = adminOrdersListQuerySchema.parse(request.query);
       const scope = await resolveListScope(request);
+      // Spec 227 — this route alone asks for the admin columns' cells.
       const result = await deps.orderListService
-        .list(query, scope, await request.responseLanguage())
+        .list(query, scope, await request.responseLanguage(), { adminColumns: true })
         .catch(refuseUnavailableCustomFieldFilter);
       return {
         data: result.rows,
