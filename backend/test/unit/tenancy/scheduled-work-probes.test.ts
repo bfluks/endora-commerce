@@ -64,6 +64,8 @@ const PROBES = [
   // `specs/179-rfq-and-customer-notifications/` R-8 — the notification delivery worker's tick.
   { module: 'quote_requests', file: 'services/notifications/delivery-service.ts', method: 'hasDeliverable' },
   { module: 'projects', file: 'services/stage-alert-service.ts', method: 'hasSweepWork' },
+  // `specs/223-project-value-and-parties/` research R-3 — the order join's tick.
+  { module: 'projects', file: 'services/order-project-link-service.ts', method: 'hasWork' },
   // One worker, four passes (`specs/165-task-management/` R-17 – R-19, issue #505): each pass has its own probe.
   { module: 'tasks', file: 'services/reminder-service.ts', method: 'hasWork' },
   { module: 'tasks', file: 'services/digest-service.ts', method: 'hasWork' },
@@ -99,7 +101,7 @@ const PROBES = [
   // Issue #2903 — the automatic invoices that wait for a return to be settled.
   { module: 'invoices', file: 'services/deferred-invoices.ts', method: 'hasWaiting' },
   // Issue #905 — the refund deadlines of consumers who withdrew, and the bell about them.
-  { module: 'returns', file: 'services/reimbursement-deadlines.ts', method: 'hasUncounted' },
+  { module: 'returns', file: 'services/reimbursement-deadlines.ts', method: 'hasWork' },
   { module: 'returns', file: 'services/reimbursement-bell.ts', method: 'hasDue' },
   // Issue #905 — the withdrawals whose acknowledgement has not gone out.
   { module: 'returns', file: 'services/withdrawal-acknowledgement-service.ts', method: 'hasUnsent' },

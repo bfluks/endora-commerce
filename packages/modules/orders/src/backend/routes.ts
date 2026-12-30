@@ -1,6 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { DEFAULT_ORDER_STOCK_SETTINGS, type OrderStockSettings } from './services/order-stock-settings.js';
+import { stockOnCancelOf } from './services/order-stock-on-cancel.js';
+import { shownPendingEffects } from './domain/pending-effects.js';
+
+/** Issue #3841 — what an admin order read needs to know of the stock: the settings, and whether `inventory` is present. */
+interface OrderStockView {
+  readonly settings: OrderStockSettings;
+  readonly inventoryPresent: () => boolean;
+}
+const DEFAULT_ORDER_STOCK_VIEW: OrderStockView = { settings: DEFAULT_ORDER_STOCK_SETTINGS, inventoryPresent: () => true };
 import {
   lineAmountHalfUp,
+  recordOverpaymentReturnRequestSchema,
   adminAddOrderCommentRequestSchema,
   adminCreateOrderRequestSchema,
   adminOrderPaymentStatusTransitionSchema,
@@ -20,7 +31,7 @@ import {
   organizationPermissionPreHandler,
   OrganizationCannotTransactError,
   orderPreviewTotalRequestSchema,
-  placeOrderRequestSchema,
+  placeOrderRouteRequestSchema,
   requestScopeLanguage,
   setOrderTransitionsRequestSchema,
   updateOrderSavedViewRequestSchema,
@@ -74,6 +85,8 @@ import type { OrderCommentService } from './services/order-comment-service.js';
 import type { OrderComment } from './entities/order-comment.entity.js';
 import type { OrderComment as OrderCommentView } from '@endora-commerce/contracts';
 import type { OrderReorderService } from './services/order-reorder-service.js';
+import type { OrderAmountDueService } from './services/order-amount-due-service.js';
+import type { OrderOverpaymentReturnService } from './services/order-overpayment-return-service.js';
 import type { OrderRefundMarkService } from './services/order-refund-mark-service.js';
 import type { OrderCloneToQuoteService } from './services/order-clone-to-quote-service.js';
 import type { OrderCreationAdminService } from './services/order-creation-admin-service.js';
@@ -85,6 +98,7 @@ import type { PurchaseConversionService } from './services/purchase-conversion-s
 import { Order } from './entities/order.entity.js';
 import { orderCustomFieldsUpdateCommand } from './services/order-audit-state.js';
 import { withProductSlugs } from './services/order-line-links.js';
+import { withCurrentVariants } from './services/order-line-variants.js';
 import { replyAfterCommittedWrite } from './services/committed-write-reply.js';
 import {
   listExternalReferenceRows,
@@ -109,6 +123,18 @@ export interface OrdersDeps {
   /** Feature 038 US6 — reorder. */
   orderReorderService: OrderReorderService;
   orderRefundMarkService: OrderRefundMarkService;
+  /** Issue #3757 — what settled returns left to pay. */
+  orderAmountDue: Pick<OrderAmountDueService, 'of' | 'unmatchedPayments'>;
+  /** Issue #3765 — what an operator gave back of a payment above the lowered amount. */
+  orderOverpaymentReturns: Pick<OrderOverpaymentReturnService, 'record' | 'withdraw'>;
+  /** Issue #3841 — which statuses count as sent, and whether sent pieces leave the stock. */
+  orderStockSettings?: OrderStockSettings;
+  /**
+   * Issue #3841 — whether `inventory` is present, asked per read of an admin order: while it is
+   * off, a waiting consume is no outstanding work and the cancel dialog names no stock. Absent,
+   * the module counts as present.
+   */
+  inventoryPresent?: () => boolean;
   /** Feature 038 US7 — clone an order into a Quote Request. */
   orderCloneToQuoteService: OrderCloneToQuoteService;
   /** Feature 038 US3 — create an order on behalf of a customer. */
@@ -245,6 +271,10 @@ export async function registerOrderRoutes(
   const { assertOrganizationCanTransact } = deps;
   const customFieldValues = deps.customFieldValues;
   const commandBus = deps.commandBus;
+  const orderStockView: OrderStockView = {
+    settings: deps.orderStockSettings ?? DEFAULT_ORDER_STOCK_SETTINGS,
+    inventoryPresent: deps.inventoryPresent ?? (() => true),
+  };
 
   /**
    * An order as the buyer who is reading it sees it (feature 085, FR-018).
@@ -264,7 +294,7 @@ export async function registerOrderRoutes(
         order,
         customerAccountId,
       ),
-    });
+    }, await deps.orderAmountDue.of(order));
 
   // --- Custom fields (feature 055) -------------------------------------
   // Narrow admin write for Order custom-field values. The write runs through
@@ -308,9 +338,15 @@ export async function registerOrderRoutes(
   // --- Customer surface -------------------------------------------------
   app.post(
     '/api/v1/orders',
-    { preHandler: requireCustomer, schema: { body: placeOrderRequestSchema } },
+    { preHandler: requireCustomer, schema: { body: placeOrderRouteRequestSchema } },
     async (request, reply) => {
-      const body = placeOrderRequestSchema.parse(request.body);
+      // Issue #2681 — `extensions` is the input of the storefront checkout's sections, handed to
+      // the `order.place` Command's extension input and nothing else: each present hook module
+      // receives its own slice, a key none claims is refused before anything is written, and the
+      // placement request itself is the body without it. Additive: a body without it is placed
+      // exactly as before. Who placed the order (`origin`) is decided from the request's actor in
+      // `placeOrder`, never from the body; `extensions` is neither logged nor recorded here.
+      const { extensions, ...body } = placeOrderRouteRequestSchema.parse(request.body);
       const ctx = resolveCustomerContext(request);
       if (assertOrganizationCanTransact) {
         try {
@@ -397,7 +433,11 @@ export async function registerOrderRoutes(
       const order = await orderService.placeOrder(
         ctx,
         { ...body, salesChannelId: requestChannel.id },
-        { language: await request.responseLanguage(), ...(languageTag ? { languageTag } : {}) },
+        {
+          language: await request.responseLanguage(),
+          ...(languageTag ? { languageTag } : {}),
+          ...(extensions !== undefined ? { caller: { extensions } } : {}),
+        },
       );
       reply.status(201);
       return { data: await serializeForBuyer(order, ctx.customerAccountId) };
@@ -462,16 +502,17 @@ export async function registerOrderRoutes(
       const detail = await serializeForBuyer(order, ctx.customerAccountId);
       // On the channel the page is read on, not the order's: that is where a link is opened.
       const channel = getResolvedChannel(request);
+      const languageCode = requestScopeLanguage(channel, request.headers['accept-language']);
       const items = await withProductSlugs(
         { availability: deps.catalogProductAvailability, urlKeys: deps.catalogUrlKeys },
         detail.items,
         {
           channelId: channel.id,
-          languageCode: requestScopeLanguage(channel, request.headers['accept-language']),
+          languageCode,
           audience: productAudienceOf(request),
         },
       );
-      return { data: { ...detail, items } };
+      return { data: await withCurrentVariants(deps.catalogProductRead, { ...detail, items }, languageCode) };
     },
   );
 
@@ -1265,7 +1306,11 @@ export async function registerOrderRoutes(
         deps.customerAccountRead.findById(order.placedByCustomerAccountId),
       ]);
       const data: AdminOrderDetail = {
-        ...(await serializeAdminOrder(em, order)),
+        ...(await withCurrentVariants(
+          deps.catalogProductRead,
+          await serializeAdminOrder(em, order, deps.orderAmountDue, orderStockView),
+          await request.responseLanguage(),
+        )),
         organization: organization
           ? {
               id: organization.id,
@@ -1331,7 +1376,7 @@ export async function registerOrderRoutes(
       // Committed by now — see `replyAfterCommittedWrite`.
       return replyAfterCommittedWrite(
         order,
-        () => serializeAdminOrder(emFactory(), order),
+        () => serializeAdminOrder(emFactory(), order, deps.orderAmountDue, orderStockView),
         deps.log,
       );
     },
@@ -1418,7 +1463,7 @@ export async function registerOrderRoutes(
       const order = await orderService.transitionPaymentStatus(request.params.id, body.to);
       return replyAfterCommittedWrite(
         order,
-        () => serializeAdminOrder(emFactory(), order),
+        () => serializeAdminOrder(emFactory(), order, deps.orderAmountDue, orderStockView),
         deps.log,
       );
     },
@@ -1437,7 +1482,28 @@ export async function registerOrderRoutes(
     { preHandler: requireAdmin('orders:write') },
     async (request) => {
       const order = await deps.orderRefundMarkService.withdraw(request.params.id);
-      return replyAfterCommittedWrite(order, () => serializeAdminOrder(emFactory(), order), deps.log);
+      return replyAfterCommittedWrite(order, () => serializeAdminOrder(emFactory(), order, deps.orderAmountDue, orderStockView), deps.log);
+    },
+  );
+
+  // --- A returned overpayment (issue #3765) -----------------------------
+  app.post<{ Params: { id: string } }>(
+    '/api/v1/admin/orders/:id/overpayment-returns',
+    { preHandler: requireAdmin('orders:write'), schema: { body: recordOverpaymentReturnRequestSchema } },
+    async (request) => {
+      const order = await loadScopedAdminOrder(request.params.id);
+      await deps.orderOverpaymentReturns.record(order, recordOverpaymentReturnRequestSchema.parse(request.body));
+      return replyAfterCommittedWrite(order, () => serializeAdminOrder(emFactory(), order, deps.orderAmountDue, orderStockView), deps.log);
+    },
+  );
+
+  app.delete<{ Params: { id: string; returnId: string } }>(
+    '/api/v1/admin/orders/:id/overpayment-returns/:returnId',
+    { preHandler: requireAdmin('orders:write') },
+    async (request) => {
+      const order = await loadScopedAdminOrder(request.params.id);
+      await deps.orderOverpaymentReturns.withdraw(order, request.params.returnId);
+      return replyAfterCommittedWrite(order, () => serializeAdminOrder(emFactory(), order, deps.orderAmountDue, orderStockView), deps.log);
     },
   );
 
@@ -1650,20 +1716,32 @@ function serializeCommentForCustomer(c: OrderComment): OrderCommentView {
  * `pendingEffects` is carried **only when something is outstanding** — a stock
  * or credit release that has not completed, because it failed and is being
  * retried or because the module that owns it is switched off. An order that
- * owes nothing carries no field at all.
+ * owes nothing carries no field at all. `stockOnCancel` likewise, only for a sent order whose
+ * cancellation gives nothing back to the stock (issue #3841).
  *
  * A function of its own rather than a flag on the buyer's serialiser, so that the
  * buyer-facing reads cannot acquire the field by passing an argument: a
  * release the platform is still retrying is an operator's concern and changes
  * nothing a buyer can do.
  */
-async function serializeAdminOrder(em: EntityManager, order: Order): Promise<OrderResponse> {
+async function serializeAdminOrder(
+  em: EntityManager,
+  order: Order,
+  amountDue: Pick<OrderAmountDueService, 'of' | 'unmatchedPayments'>,
+  stock: OrderStockView = DEFAULT_ORDER_STOCK_VIEW,
+): Promise<OrderResponse> {
+  const inventoryPresent = stock.inventoryPresent();
+  // Issue #3757 — what settled returns left to pay.
+  const due = await amountDue.of(order);
+  const unmatchedPayments = await amountDue.unmatchedPayments(order);
   const outstanding = await em.find(
     OrderTransitionEffect,
     { orderId: order.id, completedAt: null },
     { orderBy: { effect: 'asc', createdAt: 'asc' } },
   );
-  const pendingEffects: OrderPendingEffect[] = outstanding.map((row) => ({
+  // Issue #3841 — what the cancel dialog of a sent order lists to add back by hand.
+  const stockOnCancel = await stockOnCancelOf(em, order, stock.settings, inventoryPresent);
+  const pendingEffects: OrderPendingEffect[] = shownPendingEffects(outstanding, { inventoryPresent }).map((row) => ({
     effect: row.effect,
     blockedOn: row.blockedOn ?? null,
     attempts: row.attempts,
@@ -1671,6 +1749,9 @@ async function serializeAdminOrder(em: EntityManager, order: Order): Promise<Ord
   }));
   return {
     ...(await serializeOrderForAdmin(em, order)),
+    ...(due ? { amountDue: due } : {}),
+    ...(unmatchedPayments.length > 0 ? { unmatchedPayments } : {}),
     ...(pendingEffects.length > 0 ? { pendingEffects } : {}),
+    ...(stockOnCancel ? { stockOnCancel } : {}),
   };
 }

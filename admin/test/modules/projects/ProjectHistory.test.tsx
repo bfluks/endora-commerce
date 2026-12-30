@@ -285,6 +285,27 @@ describe('Project change history — names and nested changes (issue #460)', () 
     expect(within(close).getByText(pl('history.lead.stage').replace('{stage}', 'Build'))).toBeInTheDocument();
   });
 
+  it('says an order the platform linked came from its quote request, in words and never as the code', async () => {
+    // `specs/223-project-value-and-parties/` FR-018 — the system's link carries `joinedFrom`, a code.
+    entries = [
+      {
+        ...entry(1, 'projects.project.link_add', null, {
+          linkId: ID(81),
+          recordKind: 'order',
+          recordId: ID(82),
+          organizationId: ORGANIZATION_ID,
+          joinedFrom: 'quote_request',
+        }),
+        actor: { kind: 'system', id: null, name: null },
+      },
+    ];
+    await renderHistory('pl');
+    const linked = entryOf('projects.project.link_add', pl);
+    expect(within(linked).getByText(pl('history.field.joinedFrom'))).toBeInTheDocument();
+    expect(within(linked).getByText(pl('history.value.joinedFrom.quote_request'))).toBeInTheDocument();
+    expect(linked).not.toHaveTextContent(/quote_request|joinedFrom/);
+  });
+
   it('names every loss and win reason a close recorded, from the live lists, never by code (223 FR-039)', async () => {
     entries = [
       entry(1, 'projects.project.close', { state: 'open', version: 4 }, {

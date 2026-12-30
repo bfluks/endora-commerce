@@ -243,7 +243,7 @@ usunąć ten. Usunięcie statusu usuwa razem z nim jego przejścia i mapowania.
 
 | Metoda + ścieżka | Uprawnienie | Cel |
 | --- | --- | --- |
-| `GET /api/v1/admin/crm/workflow` | `crm:read` | Skonfigurowane statusy wraz z liczbą szans w każdym z nich, przejścia między nimi, mapowania statusów zamówień oraz statusy liczone do wartości wyliczanej. |
+| `GET /api/v1/admin/crm/workflow` | `crm:read` | Skonfigurowane statusy wraz z liczbą szans w każdym z nich, przejścia między nimi, mapowania statusów zamówień, statusy liczone do wartości wyliczanej oraz status, który ustawia udostępnienie oferty (`quoteSharedStatusCode`). |
 | `POST /api/v1/admin/crm/statuses` | `crm:configure` | Dodanie statusu. |
 | `PATCH /api/v1/admin/crm/statuses/:code` | `crm:configure` | Zmiana nazwy lub koloru statusu, zmiana jego rodzaju albo oznaczenie go jako początkowego. |
 | `PUT /api/v1/admin/crm/statuses/order` | `crm:configure` | Zmiana kolejności statusów: `{ orderedCodes }` wymienia każdy skonfigurowany status dokładnie raz, w nowej kolejności. Wszystko inne — kod, który nie jest skonfigurowany (usunięty lub przemianowany w międzyczasie), pominięty status, status podany dwa razy — daje `409` `ORDER_STALE`: lista się zmieniła, więc wczytaj ją ponownie. |
@@ -1856,7 +1856,8 @@ Operator, który może otworzyć ofertę i ma `crm:read`, widzi na niej zakładk
 zakładkę, którą moduł dodaje do ekranu szansy. Działają jak na ekranie szansy: `crm:write` dodaje
 i zmienia, wzmianki i przypomnienia działają tak samo. Panel boczny oferty pokazuje etap,
 właściciela, wartość, tagi i pola niestandardowe szansy; tagi i pola niestandardowe edytuje się
-tam. Operator bez `crm:read` widzi stronę oferty tak, jak bez CRM.
+tam. Panel podąża za ofertą bez przeładowania strony: kilka sekund po jej udostępnieniu, zmianie,
+zatwierdzeniu albo anulowaniu na tej stronie pokazuje nowy etap, właściciela i wartość. Operator bez `crm:read` widzi stronę oferty tak, jak bez CRM.
 
 **Załączniki szansy są prywatne.** Operator może dołączyć tam dowolny plik, także oryginalne
 zapytanie klienta. Żadna notatka, wiadomość, załącznik ani nazwa załącznika nie trafia do klienta:
@@ -1868,12 +1869,15 @@ ani do sklepu, ani do e-maila do klienta, ani do PDF oferty, ani do webhooka.
   ofert**, paleta poleceń zamiast listy, tablicy i *Nowej szansy* proponuje *Tablicę ofert*, a
   lista szans otwiera tablicę. Odnośnik do szansy oferty — wzmianka, panele organizacji i
   zamówienia, paleta — otwiera jej ofertę. Operator, który nie może otwierać ofert, widzi numer
-  oferty bez odnośnika.
+  oferty bez odnośnika. Tablica, oba panele, kalendarz i analityka nazywają ofertę
+  *Oferta #2* i nie pokazują numeru szansy; szansa bez oferty zachowuje własny numer.
 - Serwer odmawia, z `409` i kodem `CRM_QUOTE_LED_MANAGED` (`details.code` nazywa czynność):
   utworzenia szansy (`create`), powiązania z nią dokumentu (`link`), a w przypadku szansy oferty
   także zmiany właściciela (`owner`), wpisania wartości ręcznie (`value`), zmiany pola, którym
-  zarządza oferta (`managed_field`), przeniesienia do etapu zamykającego (`closing_stage`) i
-  usunięcia (`delete`). Na tablicy kartę oferty przenosi się tylko między etapami otwartymi.
+  zarządza oferta (`managed_field`), przeniesienia do etapu zamykającego lub z niego
+  (`closing_stage`), przeniesienia do etapu, który ustawia wyzwalacz `shared` (`shared_stage`), i
+  usunięcia (`delete`). Tablica nie proponuje tych przeniesień na karcie oferty. Oferta wysłana
+  klientowi poza sklepem, na przykład jako PDF e-mailem, nie przesuwa karty: trzeba ją też udostępnić.
 - Szansa, która istniała przed włączeniem trybu, jest **klasyczna** i nadal można z nią pracować:
   edytować, przepisywać, przesuwać i zamykać ręcznie. Odmawia się dla niej tylko `create` i `link`.
 - Tablica, kalendarz i analityka zostają. Szansa w etapie rodzaju *zamknięta — bez wyniku* nie

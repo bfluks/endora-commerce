@@ -56,24 +56,24 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 1: backend
 
-- [ ] T001 [S1] `webAddressHref` (sharing the expression of `CT/product-scoped-values.ts:81`), `WEB_ADDRESS_MAX`, and
+- [x] T001 [S1] `webAddressHref` (sharing the expression of `CT/product-scoped-values.ts:81`), `WEB_ADDRESS_MAX`, and
   `webAddress` on the definition, create and update schemas in `CT/custom-fields.ts`. Table in
   `CT/custom-fields.test.ts`: accepted addresses, one with a non-ASCII host among them; refused `javascript:`,
   `data:`, relative, user name, backslash, whitespace, too long, a bidirectional override, a zero-width and a
   control character; an update without the key leaves it absent (FR-044, FR-046)
-- [ ] T002 [S1] Migration `custom_fields_definition_web_address` (DM-1) and the column on
+- [x] T002 [S1] Migration `custom_fields_definition_web_address` (DM-1) and the column on
   `CF/entities/custom-field-definition.entity.ts`; regenerate the registry (FR-044)
-- [ ] T003 [S1] Carry the mark through `CF/services/custom-field-definition-apply.ts`,
+- [x] T003 [S1] Carry the mark through `CF/services/custom-field-definition-apply.ts`,
   `custom-field-definition.service.ts`, `custom-field-definitions-cache.ts`, `custom-field-read-port.ts`,
   `CF/commands/definition-commands.ts` and the serializer in `CF/routes.admin.ts`; refused on another type.
   Test: new `BT/contract/custom_fields/definition-web-address.contract.test.ts`: create, mark later, unmark,
   refusal, stored values unchanged (FR-044)
-- [ ] T004 [S1] Check changed values in `validateAndMerge` and both buyer paths of
+- [x] T004 [S1] Check changed values in `validateAndMerge` and both buyer paths of
   `CF/services/custom-field-value.service.ts`; skip a carried non-address in `custom-field-carry.service.ts`.
   Cases in `BT/integration/custom_fields/value-matrix.test.ts`: changed non-address refused by name; old
   non-address kept while another field is saved; empty allowed; buyer path; one carry case in
   `carry-port.test.ts` (FR-046)
-- [ ] T005 [S1] Update the OpenAPI baseline (`BT/fixtures/openapi-baseline.json`) (FR-050)
+- [x] T005 [S1] Update the OpenAPI baseline (`BT/fixtures/openapi-baseline.json`) (FR-050)
 
 **Verification**: `ct src/custom-fields.test.ts` · `be test/contract/custom_fields/definition-web-address.contract.test.ts`
 · `be test/integration/custom_fields/value-matrix.test.ts` · `be test/integration/custom_fields/carry-port.test.ts`
@@ -83,19 +83,19 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 2: admin, texts, release
 
-- [ ] T006 [P] [S1] The checkbox in `CFA/components/DefinitionForm.tsx`, `DefinitionEditor.tsx` and
+- [x] T006 [P] [S1] The checkbox in `CFA/components/DefinitionForm.tsx`, `DefinitionEditor.tsx` and
   `CFA/lib/definition-draft.ts`; texts in `packages/modules/custom_fields/i18n/`. Test in
   `AT/modules/custom_fields/CustomFieldsPage.editor.test.tsx`: shown for text only, sent on save (FR-044)
-- [ ] T007 [P] [S1] `KIT/components/custom-field-values/WebAddressLink.tsx`, the one renderer, used by
+- [x] T007 [P] [S1] `KIT/components/custom-field-values/WebAddressLink.tsx`, the one renderer, used by
   `CustomFieldValuesPanel.tsx` in read and edit, with the localized refusal and accessible name in
   `packages/modules/_i18n/i18n/{en,pl}.json`. Test in `AT/kit/kit-custom-field-values.test.tsx`: link attributes; a
   stored `javascript:` value and an unmarked field stay text; a look-alike host shows its `xn--` form; refusal at
   the field (FR-045, FR-046)
-- [ ] T008 [S1] `WebAddressLink` in the reader's list of `PA/components/ProjectCustomFields.tsx`; one case in
+- [x] T008 [S1] `WebAddressLink` in the reader's list of `PA/components/ProjectCustomFields.tsx`; one case in
   `AT/modules/projects/custom-fields.test.tsx` (FR-045)
-- [ ] T009 [P] [S1] Docs: `packages/modules/custom_fields/docs/custom_fields.md`, `PLDOC/custom_fields.md`
+- [x] T009 [P] [S1] Docs: `packages/modules/custom_fields/docs/custom_fields.md`, `PLDOC/custom_fields.md`
   and its translation cache (FR-049)
-- [ ] T010 [S1] (release) Changesets `.changeset/223-web-address-<package>.md`: contracts, mod-custom-fields,
+- [x] T010 [S1] (release) Changesets `.changeset/223-web-address-<package>.md`: contracts, mod-custom-fields,
   admin-kit, mod-i18n, mod-projects
 - [ ] T011 [S1] (review) Designer pass: focus, contrast and a 200-character address on a narrow screen
 - [ ] T012 [S1] (review) Fix the findings of both checkpoints
@@ -111,26 +111,30 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 
 ### Phase 3: backend
 
-- [ ] T013 [S2] Migration `projects_order_joins` (DM-1a) and `P/entities/project-order-join.entity.ts`, up and
+- [x] T013 [S2] Migration `projects_order_joins` (DM-1a) and `P/entities/project-order-join.entity.ts`, up and
   down in `BT/integration/projects/migration.test.ts`;
   `P/services/order-project-link-service.ts` with the outcomes and pauses of ports-and-events.md §4, using
-  `LinkService.holderOf` and `link`; `joinedFrom` through `link-service.ts` and `PROJECTS_AUDIT_KEYS`. New
+  `LinkService.holderOf` and `link`; `link_add` and `link_remove` settle the order's row in their transaction (R-3);
+  `joinedFrom` through `link-service.ts` and `PROJECTS_AUDIT_KEYS`. New
   `BT/integration/projects/order-from-quote-request.test.ts`: joins once on a repeated event; closed project; the
   quote moved but the order's Organization is on the project; other Organization; already linked elsewhere; a
-  frozen project is tried again and joins; an order unlinked by hand stays out (FR-018)
-- [ ] T014 [S2] The insert on `order.created.v1` in `P/index.ts` (one statement, failure caught and logged) and the
+  frozen project is tried again and joins; **an order linked and unlinked by hand while its row is unsettled stays out**,
+  also when the worker had already read the row (FR-018)
+- [x] T014 [S2] The insert on `order.created.v1` in `P/index.ts` (one statement, failure caught and logged) and the
   scheduled `P/workers/order-join-worker.ts` with `ctx.worker` and `onClose`. In the T013 file: a failing insert
   leaves the order placed; an order of an Organization without a linked quote writes no row; a subscriber
-  registered after this one runs while Redis does not answer; an idle tick opens no system scope. Register the
+  registered after this one runs while Redis does not answer; an idle tick opens no system scope; of two workers on
+  one row the slower one changes neither outcome nor next attempt; a row that still fails after 7 days (moved clock)
+  is given up and logged once. Register the
   probe in `BT/unit/tenancy/scheduled-work-probes.test.ts`, reusing `anyRowExists` of
   `P/services/scheduled-work-probe.ts` unchanged (FR-018)
-- [ ] T015 [S2] Case in `BT/integration/projects/off-state.test.ts`: Projects off, the order is placed and
+- [x] T015 [S2] Case in `BT/integration/projects/off-state.test.ts`: Projects off, the order is placed and
   nothing is linked (FR-047)
-- [ ] T016 [P] [S2] The history's wording in `PA/components/ProjectHistory.tsx` and `PI`; one case in
+- [x] T016 [P] [S2] The history's wording in `PA/components/ProjectHistory.tsx` and `PI`; one case in
   `ProjectHistory.test.tsx` (FR-018, FR-049)
-- [ ] T017 [P] [S2] `packages/modules/projects/docs/projects.md`, `PLDOC/projects.md`, cache: which orders join
+- [x] T017 [P] [S2] `packages/modules/projects/docs/projects.md`, `PLDOC/projects.md`, cache: which orders join
   and which do not (R-3)
-- [ ] T018 [S2] (release) Changeset for mod-projects with *Upgrade note* (behaviour is on for everybody)
+- [x] T018 [S2] (release) Changeset for mod-projects with *Upgrade note* (behaviour is on for everybody)
 
 **Verification**: `be test/integration/projects/order-from-quote-request.test.ts` ·
 `be test/integration/projects/off-state.test.ts` · `be test/integration/projects/migration.test.ts` ·
@@ -251,8 +255,9 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   a record without a link touches no project and opens no system scope (FR-007a, FR-011, FR-013)
 - [ ] T044 [S2] `P/workers/value-sweep-worker.ts` (R-4). Cases in the T041 file: existing projects are filled without opening
   them; an unannounced quote edit is found after an hour (moved clock); a failing batch is tried project by
-  project, the failing one is logged once and not taken again in that pass, the others are stored; with the owner
-  down the pass ends; **100 link, unlink and status changes during a backfill are all stored after one tick**
+  project, the failing one is logged once and not taken again in that pass, the others are stored; **a batch of one
+  failing project** is put off and the awaiting and hourly steps still run; with an owner down the batch is put off
+  for a minute with one log line and the other steps run; **100 link, unlink and status changes during a backfill are all stored after one tick**
   (SC-002). Register its `hasWork` in `BT/unit/tenancy/scheduled-work-probes.test.ts` (FR-012, FR-013)
 - [ ] T045 [S2] Quote Requests off, then on: orders still count; a quote-based project becomes awaiting and is recomputed on
   the first tick. Projects off and on: caught up by the hourly check. Cases in
@@ -280,8 +285,9 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   the list and analytics give the same figures (FR-010, FR-014, FR-015, SC-001)
 - [ ] T049 [S2] The live detail: `valueDetail` in `#detail`; a difference marks the project due, once. Cases in the T041 file: live
   before the sweep ran; after a quote is moved out of reach the reader gets the value without it, never the
-  stored one; a reader without `rfqs:handle` gets neither amount, currency, agreement nor left-out orders
-  (FR-007a, FR-011, FR-012, FR-014, FR-020)
+  stored one; a reader without `rfqs:handle` gets neither amount, currency, agreement nor left-out orders;
+  **while two Organizations are being merged**, before and after the projects step, a limited reader from whom a linked
+  record is withheld gets *unavailable*, not a lower value, and nothing is marked due (FR-007a, FR-011, FR-012, FR-014, FR-020)
 - [ ] T050 [S2] `counted` and `leftOut` in `P/services/linked-records.ts`; cases in `links.test.ts`: other currency; Organization
   changed, for a reader who sees the record and for one who does not; no new statement per link in
   `links-batched-reads.test.ts` (FR-017)
@@ -289,7 +295,8 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   says what a system caller gets. Case in `project-read-port.contract.test.ts`: a permitted, a restricted and a
   system caller; the column-name assertion in `P/project-access-seam.test.ts` (FR-010, FR-014, SC-003)
 - [ ] T052 [S2] `BT/perf/projects/list.perf.test.ts`: 1 000 projects by computed value under 2 s; a detail with 200 links; a
-  limited reader sorting by value over 5 000 quote-based projects under 2 s. New
+  limited reader sorting by value over **50 000** quote-based projects under 5 s. If only that fails, stop and propose a
+  port method that answers just id and Organization; it would touch `quote_requests` and is not part of this plan. New
   `BT/perf/projects/value-sweep.perf.test.ts`, **50 000 projects and 500 000 links**: a backfill, a full hourly check, one tick with 100 changes during the backfill, and the dead rows and index size of `projects` after
   three full checks. Accepted when the hourly check ends in 10 minutes, the 100 changes in one minute, and, with
   autovacuum on, the table and its indexes stay under twice their first size. If only the last fails, move the
@@ -314,7 +321,7 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 - [ ] T055 [P] [S2] `PA/pages/ProjectsList.tsx`; case in `ProjectsList.test.tsx` (FR-010, FR-014)
 - [ ] T056 [P] [S2] `PA/components/LinkedRecords.tsx`; case in `LinkedRecords.test.tsx` (FR-017)
 - [ ] T057 [P] [S2] `PA/pages/analytics/cards.tsx`; case in `AnalyticsPage.test.tsx` (FR-015)
-- [ ] T058 [P] [S2] `PI`, `projects.md`, `PLDOC/projects.md`, cache (FR-049)
+- [ ] T058 [P] [S2] `PI` for T054 – T057. The module page says nothing yet: the setting is hidden (FR-049)
 - [ ] T059 [S2] (release) Changesets for contracts and mod-projects. They say that the setting is not offered yet; the
   *Upgrade note* comes with PR-6
 
@@ -400,9 +407,10 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
   (FR-019, FR-023, FR-024, FR-048)
 - [ ] T080 [S2] History for an override set (also with an unchanged amount), changed and ended, without the computed amount. **Ended**
   covers the explicit choice, `value: null` and a merge, the last two **also while the setting is off**; cases in
-  `history.test.ts`, key in `PROJECTS_AUDIT_KEYS` (FR-022)
+  `history.test.ts`, key in `PROJECTS_AUDIT_KEYS`. The service sets the flag to false itself and never relies on the
+  trigger, which records nothing (FR-022)
 - [ ] T081 [S2] `P/commands/project-merge-finalize.command.ts` and the preview in `P/merge/project-merge-rules.ts`: manual values only,
-  survivor's mode kept, an empty choice returns to automatic, and `value_overridden` joins the audited snapshot
+  survivor's mode kept, an empty choice sets the flag to false in the Command itself, and `value_overridden` joins the audited snapshot
   there; cases in `project-merge.e2e.test.ts` (FR-022, FR-025)
 - [ ] T082 [S2] **Reveal the setting**: remove `hidden` from the manifest. Cases in `value-override.test.ts`: it is listed and saved with
   `settings:write`, refused without it, and not editable while Projects is off. OpenAPI baseline
@@ -423,7 +431,8 @@ Files both S2 and S3 touch, and the rule for each, are in plan.md § *Files two 
 - [ ] T085 [P] [S2] The mark in `ProjectsList.tsx` and the note in `ProjectMergePage.tsx`; cases in
   `ProjectsList.test.tsx` and `project-merge.test.tsx` (FR-020, FR-025)
 - [ ] T086 [P] [S2] History wording in `ProjectHistory.tsx`; `PI` (FR-022, FR-049)
-- [ ] T087 [P] [S2] `projects.md`, `PLDOC/projects.md`, cache (FR-049)
+- [ ] T087 [P] [S2] `projects.md`, `PLDOC/projects.md`, cache: the setting, how a value is computed, what counts and what is left
+  out, *unavailable*, and the override (FR-049)
 - [ ] T088 [S2] (release) Changesets for contracts and mod-projects with *Upgrade note*: the setting, off by default, and that values
   entered by hand stop being shown while it is on, unless chosen on the project
 

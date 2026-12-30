@@ -304,6 +304,19 @@ describe('CustomFieldsPage — the definition editor', () => {
     await waitFor(() => expect(client.update).toHaveBeenCalledWith(REGION.id, { required: true }));
   });
 
+  it('offers the web-address mark on a text field and sends it on save (feature 223, FR-044)', async () => {
+    const editor = await openEditor('customer', 'tier');
+    fireEvent.click(within(editor).getByRole('checkbox', { name: 'Web address' }));
+    save(editor);
+    await waitFor(() => expect(client.update).toHaveBeenCalledWith(TIER.id, { webAddress: true }));
+  });
+
+  it('offers no web-address mark on a field that is not text (feature 223)', async () => {
+    const editor = await openEditor();
+    expect(within(editor).getByRole('checkbox', { name: 'Required' })).toBeInTheDocument();
+    expect(within(editor).queryByRole('checkbox', { name: 'Web address' })).toBeNull();
+  });
+
   it('offers no list-filter toggle for an entity type without the option (US3-2)', async () => {
     const editor = await openEditor('customer', 'tier');
     expect(within(editor).queryByLabelText('Use as list filter')).toBeNull();
@@ -610,6 +623,7 @@ describe('CustomFieldsPage — the definition editor', () => {
       REGION.options = FRENCH.options;
       try {
         const editor = await openEditor();
+        fireEvent.click(within(editor).getByRole('button', { name: 'Show all translations' }));
         const names = (scope: HTMLElement): (string | null)[] =>
           Array.from(scope.querySelectorAll('input[lang]')).map((input) => input.getAttribute('lang'));
         expect(names(labels(editor))).toEqual(['en', 'pl', 'de', 'fr']);
@@ -634,6 +648,44 @@ describe('CustomFieldsPage — the definition editor', () => {
         REGION.label = { en: 'Region' };
         REGION.options = definition({}).options;
       }
+    });
+
+    it('folds an option’s languages from three on, and shows or hides them all at once (issue #3775)', async () => {
+      stubTranslationLanguages(['en', 'pl', 'de']);
+      const user = userEvent.setup();
+      const editor = await openEditor();
+      const inputs = (name: string): number => optionRow(editor, name).querySelectorAll('input[lang]').length;
+      // The field's own label is there once, so it is not folded.
+      expect(within(labels(editor)).getByLabelText('German label')).toBeInTheDocument();
+      expect([inputs('North'), inputs('South')]).toEqual([0, 0]);
+      const toggle = within(optionRow(editor, 'North')).getByRole('button', { name: 'Translations: 1 of 3 filled in, North' });
+      await user.click(toggle);
+      expect([inputs('North'), inputs('South')]).toEqual([3, 0]);
+
+      // Enter saves, and the row stays open through the re-read.
+      await user.type(within(optionRow(editor, 'North')).getByLabelText('German label'), 'Norden{Enter}');
+      await waitFor(() =>
+        expect(client.updateOption).toHaveBeenCalledWith(REGION.id, NORTH_ID, { label: { en: 'North', de: 'Norden' } }),
+      );
+      await waitFor(() => expect(client.get).toHaveBeenCalled());
+      expect(inputs('North')).toBe(3);
+
+      // Hiding them all with a field in focus saves what was typed in it first.
+      await user.click(within(editor).getByRole('button', { name: 'Show all translations' }));
+      expect([inputs('North'), inputs('South')]).toEqual([3, 3]);
+      const south = within(optionRow(editor, 'South')).getByLabelText('Polish label');
+      await user.type(south, 'Południe');
+      fireEvent.click(within(editor).getByRole('button', { name: 'Hide all translations' }));
+      expect([inputs('North'), inputs('South')]).toEqual([0, 0]);
+      await waitFor(() =>
+        expect(client.updateOption).toHaveBeenCalledWith(REGION.id, SOUTH_ID, { label: { en: 'South', pl: 'Południe' } }),
+      );
+    });
+
+    it('folds only the option that holds a third language, and shows two as before', async () => {
+      const editor = await openEditor();
+      expect(within(editor).queryByRole('button', { name: /translations/i })).toBeNull();
+      expect(optionRow(editor, 'North').querySelectorAll('input[lang]')).toHaveLength(2);
     });
 
     it('is no change when a text is typed and deleted again', async () => {

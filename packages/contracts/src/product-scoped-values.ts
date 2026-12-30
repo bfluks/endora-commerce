@@ -20,6 +20,7 @@ import { SCOPED_SOURCES, type ScopeRef, type ScopedSource } from './product-scop
 import { fieldPathSchema, scopeMissingValueSchema, scopeRequestSchema, scopeWarningSchema } from './product-scopes.js';
 import { PRODUCT_URL_KEY_MAX, productSlugSchema, URL_KEY_TAKEOVER_MAX } from './product-url-keys.js';
 import { scopeVersionTokenSchema, scopedWrite } from './scoped-write-encoding.js';
+import { HTTP_URL_PATTERN } from './http-url-pattern.js';
 import { ogImageUrlSchema, SEO_PRODUCT_META_MAX, seoPageRobotsTokenSchema } from './seo.js';
 import { SEO_CANONICAL_OVERRIDE_MAX_LENGTH } from './seo-page-directives.js';
 
@@ -77,7 +78,7 @@ function boundedRecord<K extends z.ZodType<string>, V extends z.ZodType>(keySche
 export const httpUrlSchema = z
   .string()
   .max(SEO_PRODUCT_META_MAX.ogImageUrl)
-  .regex(/^https?:\/\/[^\s/?#\\@]+(?:[/?#][^\s\\]*)?$/i, 'http(s) URL');
+  .regex(HTTP_URL_PATTERN, 'http(s) URL');
 
 // --- §1 Scope ---------------------------------------------------------------------------------
 
@@ -338,14 +339,18 @@ export const scopedValueChangesSchema = z
     ),
     /** Honoured only by interactive `catalog:write` routes (163 FR-072). */
     confirmTakeover: z.array(productSlugSchema).max(URL_KEY_TAKEOVER_MAX).optional(),
-    attributes: boundedRecord(attributeKeySchema, scopedWrite(attributeValue), SCOPED_SAVE_CELLS_MAX).optional(),
+    attributes: boundedRecord(attributeKeySchema, scopedWrite(attributeValue), SCOPED_SAVE_CELLS_MAX)
+      .describe('Attribute key to the value written at this scope, or to `{ "inherit": true }`.')
+      .optional(),
     gallery: z
       .object({
         items: boundedRecord(
           uuidKeySchema,
           z.object({ altText: scopedWrite(textValue(255)), hidden: scopedWrite(z.boolean()) }).strict(),
           SCOPED_SAVE_CELLS_MAX,
-        ).optional(),
+        )
+          .describe('Gallery item id to its `altText` and `hidden` at this scope.')
+          .optional(),
         roles: z
           .object({
             baseImage: scopedWrite(uuidSchema),
@@ -367,12 +372,16 @@ export const scopedValueChangesSchema = z
         })
         .strict(),
       SCOPED_SAVE_CELLS_MAX,
-    ).optional(),
+    )
+      .describe('Attachment id to its `name`, `description` and `hidden` at this scope.')
+      .optional(),
     packagingUnits: boundedRecord(
       uuidKeySchema,
       z.object({ name: scopedWrite(z.string().min(1).max(160)) }).strict(),
       SCOPED_SAVE_CELLS_MAX,
-    ).optional(),
+    )
+      .describe('Packaging unit id to its `name` at this scope.')
+      .optional(),
     seo: z
       .object({
         title: scopedWrite(textValue(SEO_PRODUCT_META_MAX.title)),
