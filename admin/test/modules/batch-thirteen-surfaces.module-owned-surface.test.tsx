@@ -199,24 +199,29 @@ interface Subject {
 const SUBJECTS: readonly Subject[] = [
   {
     module: 'price_lists',
+    // Feature 161 — the price-book list is the landing again; feature 160 had
+    // left the display-mode page as the module's one screen meanwhile.
     route: '/price-lists',
     permission: 'price_lists:read',
     // The module's own write code, and the sharp near miss: `routes.ts` builds
     // one `readGate` and one `writeGate`, every screen gates its save controls
     // on the second, and a gate that treated the two as interchangeable would
-    // open all three screens and pass every case below.
+    // open the read screens to it and pass every case below. (The create flow,
+    // `/price-lists/new`, opens on this code by design — feature 161 R3.)
     nearMiss: 'price_lists:write',
     labelKey: 'nav.priceLists.label',
     specifier: '@endora-commerce/mod-price-lists/admin',
     section: 'pricing',
-    routes: ['/price-lists', '/price-lists/display-modes', '/price-lists/:id'],
+    routes: [
+      '/price-lists',
+      '/price-lists/new',
+      '/price-lists/explain',
+      '/price-lists/display-modes',
+      '/price-lists/:id',
+    ],
     navTargets: ['/price-lists'],
     retiredSharedKeys: ['appShell.nav.priceLists', 'appShell.palette.sub.pricingRules'],
-    zones: [
-      'category.editor.after',
-      'product.editor.pricing.after',
-      'organization.detail.after',
-    ],
+    zones: ['category.editor.after', 'organization.detail.after', 'product.editor.pricing.after'],
     surfaceDirectories: ['price_lists'],
     locked: true,
   },
@@ -400,7 +405,7 @@ function renderAt(path: string): RenderResult {
   return renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[path]}>
-        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} />
+        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} translations={{}} />
       </MemoryRouter>,
       { session: adminSession({ permissions: [...permissions] }) },
     ),
@@ -414,6 +419,9 @@ function sidebarHrefs(): (string | null)[] {
 
 /** The admin's own unknown-path answer, rendered by `ModuleRoute`'s gate. */
 const notFoundIsRendered = (): boolean => screen.queryAllByText(/app\.notFound/).length > 0;
+// Issue #3555: a screen of a module that is on, withheld by permission, names the permission
+// it needs instead of answering "not found".
+const noAccessIsRendered = (): boolean => screen.queryAllByText(/app\.noAccess\./).length > 0;
 
 /**
  * A concrete URL for a declared route pattern.
@@ -491,7 +499,7 @@ describe.each(SUBJECTS)('$module owns its admin surface', (subject) => {
       // The screen's own content is behind a `React.lazy` boundary and a
       // pending fetch, so what is asserted is the gate's answer: `ModuleRoute`
       // let the route through, which is the opposite of the two cases below.
-      await waitFor(() => expect(notFoundIsRendered(), pattern).toBe(false));
+      await waitFor(() => expect(notFoundIsRendered() || noAccessIsRendered(), pattern).toBe(false));
       rendered.unmount();
     }
   });
@@ -531,7 +539,7 @@ describe.each(SUBJECTS)('$module owns its admin surface', (subject) => {
     shell.unmount();
 
     const deepLink = renderAt(subject.route);
-    await waitFor(() => expect(notFoundIsRendered()).toBe(true));
+    await waitFor(() => expect(noAccessIsRendered()).toBe(true));
     deepLink.unmount();
   });
 
@@ -552,7 +560,7 @@ describe.each(SUBJECTS)('$module owns its admin surface', (subject) => {
     back.unmount();
 
     const screenBack = renderAt(subject.route);
-    await waitFor(() => expect(notFoundIsRendered()).toBe(false));
+    await waitFor(() => expect(notFoundIsRendered() || noAccessIsRendered()).toBe(false));
     screenBack.unmount();
   });
 });
@@ -862,11 +870,7 @@ describe('the surfaces each module does not contribute, derived from the contrib
 
 describe('the moved screens take no reach the package cannot resolve', () => {
   const MOVED = [
-    'price_lists/src/admin/components/ApplicationRuleBuilder.tsx',
-    'price_lists/src/admin/components/BracketGrid.tsx',
     'price_lists/src/admin/pages/DisplayModeOverridesPage.tsx',
-    'price_lists/src/admin/pages/PriceListDetailPage.tsx',
-    'price_lists/src/admin/pages/PriceListsPage.tsx',
     'quick_order/src/admin/api/quick-order-client.ts',
     'quick_order/src/admin/pages/QuickOrderOnBehalfPage.tsx',
     'inventory/src/admin/api/warehouses-client.ts',

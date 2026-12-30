@@ -16,6 +16,15 @@
 export type AddressKindValue = 'delivery' | 'billing';
 
 /**
+ * The codes a redacted `address` audit row keeps (issue #844).
+ *
+ * Owner: `addresses`; **codes only** — see `CUSTOMER_ACCOUNT_AUDIT_KEEP_KEYS`
+ * for the rule they extend. The anonymisation scrub keeps an address's country,
+ * so its history may keep the country code too.
+ */
+export const ADDRESS_AUDIT_KEEP_KEYS: readonly string[] = ['countryCode'];
+
+/**
  * An address as it crosses a module boundary — a plain shape, never the ORM
  * entity (FR-011).
  *
@@ -56,9 +65,23 @@ export type UpdateAddressInput = Partial<{
   city: string;
   postalCode: string;
   country: string;
-  phone: string;
+  /** `null` removes the phone number. */
+  phone: string | null;
   isDefault: boolean;
 }>;
+
+/** How {@link AddressServicePort.updateAddress} writes, apart from what it writes. */
+export interface UpdateAddressOptions {
+  /**
+   * The `updatedAt` the caller read the address at. The update is refused with
+   * `409 VERSION_CONFLICT`, writing nothing, when somebody changed the address
+   * since; it is compared under a lock on the row. Absent, the last write wins.
+   *
+   * Another address becoming the default takes the flag from this one without
+   * changing its `updatedAt`, so that is no conflict.
+   */
+  expectedUpdatedAt?: Date;
+}
 
 /**
  * Container name: `addressReadPort`. Owner: `addresses`.
@@ -112,6 +135,18 @@ export interface AddressReadPort {
     organizationId: string,
     kind: AddressKindValue,
   ): Promise<AddressRecord | null>;
+  /**
+   * The ids of the organisation's addresses, oldest first — live ones only
+   * unless `includeDeleted` is `true`, which adds every soft-deleted row
+   * (issue #927). Ids only: a caller that needs to name the rows an
+   * anonymised subject ever had (`customers`' retention sweep, #844) asks for
+   * the deleted ones too, and needs none of their content. Never another
+   * organisation's rows.
+   */
+  listIdsForOrganization(
+    organizationId: string,
+    options?: { includeDeleted?: boolean },
+  ): Promise<string[]>;
 }
 
 /**
@@ -148,6 +183,23 @@ export interface AddressServicePort {
     organizationId: string,
     addressId: string,
     patch: UpdateAddressInput,
+    options?: UpdateAddressOptions,
   ): Promise<AddressRecord>;
   deleteAddress(organizationId: string, addressId: string): Promise<void>;
+  /**
+   * Clear **and** blank every address of the Organization
+   * (`specs/173-b2c-address-book-merge/` OD-7): `recipientName`, `street`,
+   * `city` and `postalCode` become `'-'`, `phone` `null`, `isDefault` `false`,
+   * the country stays and the row is soft-deleted. **Every** row, the ones
+   * already soft-deleted included (issue #927): an address the customer
+   * deleted still holds their data, and it keeps its own `deletedAt`. A row
+   * already fully scrubbed is not selected, so a repeat call writes nothing.
+   * One `address.anonymized` audit entry per row scrubbed, with a null actor
+   * and no personal data — `stateBefore` names the organisation, the kind and
+   * `wasDeleted`. Answers how many rows it scrubbed.
+   *
+   * The retention sweep's call, for a personal Organization it has just
+   * anonymized; order snapshots are copies on `orders`' rows and are untouched.
+   */
+  anonymizeForOrganization(organizationId: string): Promise<number>;
 }

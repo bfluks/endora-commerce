@@ -1,6 +1,5 @@
 import type { AssetsLibraryCradle } from '../../../packages/modules/assets_library/src/backend/index.js';
 import type {
-  CartShoppingListBridge,
   CartsCradle,
 } from '../../../packages/modules/carts/src/backend/index.js';
 import type { ConfigurationTypeRegistry } from '../../../packages/modules/credentials/src/backend/services/configuration-type-registry.js';
@@ -8,10 +7,12 @@ import type { CredentialsService } from '../../../packages/modules/credentials/s
 import type { AdminNotificationService } from '../../../packages/modules/admin_notifications/src/backend/services/admin-notification-service.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { MikroORM, EntityManager } from '@mikro-orm/postgresql';
+import { FakeRegistryClients } from './fake-registry-clients.js';
 import type { Redis } from 'ioredis';
 
 import { buildServer, type ModulePlugin } from '@endora-commerce/platform/composition';
 import type { ApiInterceptorRegistry } from '@endora-commerce/platform/composition';
+import type { CommandHookRegistry, RecordMergeRuntime } from '@endora-commerce/platform/composition';
 import { publishStateChanged, registryCache } from '@endora-commerce/platform/composition';
 import { effectiveState } from '@endora-commerce/platform/kernel';
 import { type TenantContext } from '@endora-commerce/platform/tenancy';
@@ -33,9 +34,7 @@ import { MODULES } from '../../src/composition.generated.js';
 // `composeTestServer`, never through `composeModules`.
 import {
   platformLogger,
-  adminScopeOrUnresolved,
-  resolveTenantContext,
-  systemTenantContext,
+  tenantContextMappingFor,
   type DecorationRecord,
   type KernelContainer,
 } from '@endora-commerce/platform/composition';
@@ -66,6 +65,7 @@ import {
 import { loadOverlayModuleEntries } from '../../src/overlay/overlay-runtime.js';
 import { loadDivergenceDeclaration } from '../../src/overlay/divergence-loader.js';
 import { loadPackageModuleEntries } from '../../src/packages/package-runtime.js';
+import { harnessCompositionEnv } from './harness-composition-env.js';
 import {
   buildStaticRegistry,
   type LoadedManifestRegistry,
@@ -81,8 +81,6 @@ import type {
   AssetReadPort,
   CustomerAccountReadPort,
   CustomerPasswordVerificationPort,
-  AdminTenantScopePort,
-  CustomerRollupScopePort,
   SettingsManifestCollectionPort,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
@@ -117,8 +115,8 @@ import type {
 // replaced were the reason a conversion of `composition.ts` alone would have
 // proved nothing: every mail-sending suite runs against this root.
 import type { EmailCradle } from '../../../packages/modules/email/src/backend/index.js';
-import type { AdminUsersCradle } from '@endora-commerce/mod-admin-users/backend';
-import type { ShoppingListService } from '../../../packages/modules/shopping_lists/src/backend/services/shopping-list-service.js';
+// Feature 155 — the shopping-list bridge's skipped → droppedLines mapping, the
+// same function `composition.ts` calls.
 // `dist`, not `src`, and it is the type that matches the object (feature 080,
 // T040b, batch four). The container holds the **composed** cradle, which the
 // platform built out of `@endora-commerce/mod-invoices/backend` — i.e. out of
@@ -141,7 +139,6 @@ import type { MegamenuCradle } from '@endora-commerce/mod-megamenu/backend';
 // the same generated list production does; only the host values differ.
 import type { BlogCradle } from '../../../packages/modules/blog/src/backend/index.js';
 import type { DictionariesCradle } from '../../../packages/modules/dictionaries/src/backend/index.js';
-import type { CustomerAccountsCradle } from '@endora-commerce/mod-customer-accounts/backend';
 import type { PromotionsCradle } from '@endora-commerce/mod-promotions/backend';
 import type { SettingsKernel } from '@endora-commerce/platform/composition';
 import type { SettingsCradle } from '../../../packages/modules/settings/src/backend/index.js';
@@ -187,12 +184,14 @@ import type { CatalogAttributeReadService } from '../../../packages/modules/cata
 import type { PricingServiceContract } from '../../../packages/modules/price_lists/src/backend/services/pricing-service.interface.js';
 import { DefaultChannelReconciler } from '@endora-commerce/platform/composition';
 import { ManifestReconciler } from '@endora-commerce/platform/composition';
+import { backfillPlaintextSecrets } from '@endora-commerce/platform/composition';
 import type { CartService } from '../../../packages/modules/carts/src/backend/services/cart-service.js';
 import type { Mailer } from '../../../packages/modules/email/src/backend/services/mailer.js';
-import { seedUs1Catalog } from './seed-catalog.js';
+import { seedUs1Catalog, seedUs1CatalogSettings } from './seed-catalog.js';
 import { seedTestOrganizations, TEST_ORGANIZATION_TAX_ID } from './seed-organizations.js';
 import { seedUs2Commerce } from './seed-commerce.js';
 import { seedTestAdmins } from './seed-admins.js';
+import { leftBehind, readSharedRows, type SharedRows } from './shared-rows.js';
 import { TRANSLATION_PROOF } from './translation-proof.js';
 import {
   registerTestAuth,
@@ -200,6 +199,7 @@ import {
   TEST_CUSTOMER_ID,
   TEST_ORGANIZATION_ID,
 } from './test-actors.js';
+import { strictAnonymousScope } from './anonymous-scope.js';
 import {
   collectVolatileTables,
   type TestSupportContribution,
@@ -367,6 +367,37 @@ export interface BackendServerOptions {
    * nobody wrote one.
    */
   deployment?: string;
+  /**
+   * Issue #87 — resolve the anonymous actor the way the composed application
+   * resolves a request with no customer: `customerContextResolver`,
+   * `customerAccountIdResolver` and the RFQ resolver built on the first refuse
+   * with the composed resolver's 401 instead of answering the shared test
+   * customer.
+   *
+   * **Off by default, and the default is the harness's documented divergence**
+   * (see `customerResolver` at the bottom of this file): a great many route
+   * tests inject no cookie and rely on being the test customer, and turning it
+   * on everywhere would move them all at once. A test whose subject is what an
+   * anonymous request gets — a guest branch reached through the resolver
+   * throwing, as the storefront notify-when-available route's is — sets it.
+   *
+   * Only the anonymous actor changes. An admin or API-key actor reaching a
+   * customer resolver keeps the substitution, which is a separate divergence
+   * and not this option's.
+   */
+  anonymousAsComposed?: boolean;
+  /**
+   * Issue #2515 — platform-wide setting values (`settings.global_value`, by
+   * code) written before any module boots, so a module that reads a setting
+   * once at registration reads these. A test that then changes the same
+   * setting through `overrideAssetSetting` sees what an operator sees after
+   * changing it without a restart.
+   *
+   * Every write is undone by the next composition's setting reset, like any
+   * other operator write a test makes; a file that wants it gone sooner writes
+   * the previous value back itself.
+   */
+  bootSettings?: Readonly<Record<string, unknown>>;
 }
 
 export interface BackendServerHandle {
@@ -376,6 +407,17 @@ export interface BackendServerHandle {
   eventBus: EventBus;
   /** Feature 060 — the sealed API interceptor registry (execution plan via `.list()`). */
   apiInterceptors: ApiInterceptorRegistry;
+  /**
+   * `specs/176-command-hooks-outbox/` P3 — the sealed command-hook registry, so
+   * a test can drive the outbox drain over this composition's `afterCommit`
+   * handlers: the harness runs no worker.
+   */
+  commandHookRegistry: CommandHookRegistry;
+  /**
+   * `specs/192-organization-merge/` — the record-merge runtime, so a test drives
+   * a merge with `run(mergeId)`: the harness runs no worker.
+   */
+  recordMergeRuntime: RecordMergeRuntime;
   redis: Redis;
   /** Feature 072 (T073) — the module-state pub/sub client, disconnected at teardown. */
   redisSubscriber: Redis;
@@ -631,16 +673,6 @@ function refusingDeliveryAdapters(): Map<FeedDeliveryProtocol, FeedDeliveryAdapt
   ]);
 }
 
-/** Pick a display label from a possibly-multilingual (jsonb) name value. */
-function testAnyLabel(name: unknown): string {
-  if (typeof name === 'string') return name;
-  if (name && typeof name === 'object') {
-    const values = Object.values(name as Record<string, string>);
-    return values[0] ?? '';
-  }
-  return '';
-}
-
 /**
  * The tables this root empties between tests, minus the ones their own module
  * now declares.
@@ -701,8 +733,6 @@ const SEEDED_TABLES = [
   'mfa_enrolments',
   'mfa_social_identities',
   'mfa_organization_policies',
-  'price_list_assignments',
-  'price_list_items',
   'price_lists',
   'customer_groups',
   'taxes',
@@ -727,7 +757,11 @@ const SEEDED_TABLES = [
   'megamenu_items',
   'megamenus',
   'analytics_events',
-  'sitemap_cache',
+  'seo_meta_import_items',
+  'seo_meta_imports',
+  'sitemap_file',
+  'sitemap_channel_host_check',
+  'sitemap_channel_state',
   'seo_meta_overrides',
   'audit_log_entries',
   'invoice_ledger_webhook_receipts',
@@ -944,6 +978,27 @@ async function loadTestSupport(
  * file that edits a bundle from leaking into the next one.
  */
 let cachedManifestRegistry: LoadedManifestRegistry | undefined;
+/**
+ * A deployment's registry, once per deployment and process
+ * (`specs/176-command-hooks-outbox/` T029). Bare core keeps the committed index
+ * above; a test composing `deployment: '<name>'` hands `_i18n` the deployment's
+ * resolved set — core plus its overlay modules — which is what `composeApp`
+ * hands it in production. Without it an overlay module's own bundle was never
+ * reconciled, so its declared error codes reached the envelope untranslated in
+ * every test, and only in tests.
+ */
+const cachedDeploymentRegistries = new Map<string, LoadedManifestRegistry>();
+function deploymentManifestRegistry(
+  deployment: string,
+  resolved: Parameters<typeof buildStaticRegistry>[0],
+): LoadedManifestRegistry {
+  let registry = cachedDeploymentRegistries.get(deployment);
+  if (registry === undefined) {
+    registry = buildStaticRegistry(resolved);
+    cachedDeploymentRegistries.set(deployment, registry);
+  }
+  return registry;
+}
 function harnessManifestRegistry(): LoadedManifestRegistry {
   // Handed over unmapped (feature 080, T036a): this map dropped both install
   // hooks and, once it existed, would have dropped the lifecycle participant —
@@ -1006,15 +1061,23 @@ async function assertErrorTranslationsInstalled(i18n: {
  * counters are keyed by an administrator's e-mail address and id, both of which
  * are the same in every file, and they outlive the file by half an hour. A file
  * that leaves the seeded administrator throttled must not hand that state to
- * the next one in the run.
+ * the next one in the run. `organizations:invitation-create:*` is here for the
+ * same reason: the invitation limit's counters are keyed by Organization id.
  */
 async function dropStaleCaches(redis: Redis): Promise<void> {
   // `sales-channels:*` covers every cache version (feature 053 bumped it to v2).
   for (const pattern of [
     'session:*',
     'sales-channels:*',
+    // Feature 154 — an Organization's permitted channels, keyed by an
+    // Organization id the seeds reuse in every file while the channel ids
+    // behind it are new.
+    'sales-channel-access:*',
     'settings:v1:*',
     'admin-auth-throttle:*',
+    // The storefront invitation limit counts per Organization in Redis for an
+    // hour, and the seeded Organizations have the same id in every file.
+    'organizations:invitation-create:*',
   ]) {
     const keys = await redis.keys(pattern);
     if (keys.length > 0) await redis.del(keys);
@@ -1047,25 +1110,27 @@ export async function setupBackendServer(
   //
   // D-104 — the deployment-resolved manifest set, from the one implementation
   // of it. Bare core when no deployment is selected, which is every test but
-  // the overlay ones.
-  const overlayEnv = (
-    options.deployment === undefined ? {} : { DEPLOYMENT: options.deployment }
-  ) as NodeJS.ProcessEnv;
-  const resolvedRegistry = await resolvedManifestEntries(overlayEnv);
-  const overlayModuleEntries = await loadOverlayModuleEntries(overlayEnv);
+  // the overlay ones. Issue #2248 — the environment also carries the process's
+  // `ENDORA_INSTANCE_ROOT` when a file has pointed it at an instance, because
+  // that is where the ORM configuration discovers installed packages; the
+  // composition reads the same root, so an installed package's manifest is
+  // composed beside the columns the ORM merges.
+  const compositionEnv = harnessCompositionEnv(options.deployment, process.env);
+  const resolvedRegistry = await resolvedManifestEntries(compositionEnv);
+  const overlayModuleEntries = await loadOverlayModuleEntries(compositionEnv);
   // Feature 107 — mirrors `composition.ts`: this deployment's own declaration,
   // read once. `harness-parity.test.ts` is why "both roots" is not optional —
   // a decoration order production honours and the harness does not is a
   // composition no test can reproduce.
-  const divergenceDeclaration = await loadDivergenceDeclaration(overlayEnv);
-  // Feature 080 (T031) — mirrors `composition.ts`. Empty in every test run,
-  // because a checkout installs no Endora module package; it is here so the two
-  // roots compose the same list, which `harness-parity.test.ts` is the ledger
-  // for. `overlayEnv` carries no `ENDORA_INSTANCE_ROOT`, so discovery reads the
-  // chain above the running platform and finds this repository's own
-  // `packages/*` linked out of `node_modules` — which is exactly what it
-  // refuses.
-  const packageModuleEntries = await loadPackageModuleEntries(overlayEnv);
+  const divergenceDeclaration = await loadDivergenceDeclaration(compositionEnv);
+  // Feature 080 (T031) — mirrors `composition.ts`: every Endora module package
+  // installed in the instance `compositionEnv` names. Empty in a run with no
+  // instance root, because a checkout installs no Endora module package:
+  // discovery then reads only the chain above the running platform, finds this
+  // repository's own `packages/*` linked out of `node_modules`, and refuses
+  // them. `harness-parity.test.ts` is the ledger for the two roots composing the
+  // same list.
+  const packageModuleEntries = await loadPackageModuleEntries(compositionEnv);
   // Feature 134 T014 / contract §4 — what the modules this composition resolved
   // say about their own test support, collected by the caller because discovery
   // is a fact about this process and never the kit's (R2.2).
@@ -1153,14 +1218,12 @@ export async function setupBackendServer(
   // getter on the handle below is a different thing and stays: it is what a
   // fixture resolves to read the port directly.
 
-  // Feature 080 (T040b) — the roll-up and settings-collection ports, again
-  // mirroring `composition.ts` name for name. Both roots imported the two
-  // derivations out of a module's own sources, which is the spelling that ends
-  // the day the owner becomes a package (D-160.6.1).
-  const customerRollupScopePort = (): CustomerRollupScopePort =>
-    (container.cradle as never as { customerRollupScopePort: CustomerRollupScopePort })
-      .customerRollupScopePort;
-
+  // Feature 080 (T040b) — the settings-collection port, again mirroring
+  // `composition.ts` name for name; the roots imported the derivation out of a
+  // module's own sources, which is the spelling that ends the day the owner
+  // becomes a package (D-160.6.1). The roll-up port read beside it went with the
+  // harness's own tenant mapping (`specs/203-request-scope-anonymous/`): the
+  // platform's mapping reads it.
   const settingsManifestCollectionPort = (): SettingsManifestCollectionPort =>
     (
       container.cradle as never as {
@@ -1172,36 +1235,6 @@ export async function setupBackendServer(
   // availability port into `catalogExternalAvailability`. Both are gone since
   // `specs/117-instance-bring-up/` Phase 6: `catalog` resolves the port itself.
 
-  // T143a — `customer_accounts`' social-login port, read lazily (see the note
-  // on `mfaSocialAccountResolvers` below).
-  const customerSocialLogin = (): {
-    resolveByEmail(
-      email: string,
-    ): Promise<{ id: string; organizationId: string | null; blocked: boolean } | null>;
-    autoCreate(email: string): Promise<{ id: string; organizationId: string | null } | null>;
-  } =>
-    (
-      container.cradle as never as {
-        customerSocialLoginPort: {
-          resolveByEmail(
-            email: string,
-          ): Promise<{ id: string; organizationId: string | null; blocked: boolean } | null>;
-          autoCreate(email: string): Promise<{ id: string; organizationId: string | null } | null>;
-        };
-      }
-    ).customerSocialLoginPort;
-
-  const salesRepScope = (): {
-    listAssignedOrganizationIds(adminUserId: string): Promise<string[]>;
-  } =>
-    (
-      container.cradle as never as {
-        organizationSalesRepScopePort: {
-          listAssignedOrganizationIds(adminUserId: string): Promise<string[]>;
-        };
-      }
-    ).organizationSalesRepScopePort;
-
   /**
    * Feature 026 US6 — admin orders/RFQ scope for the test harness. Mirrors
    * the composition.ts resolver but reads `request.testActor` (the test
@@ -1209,20 +1242,18 @@ export async function setupBackendServer(
    */
   const resolveTestAdminOrdersScope = async (
     request: FastifyRequest,
-  ): Promise<{ allowAll: true } | { allowAll: false; allowedOrganizationIds: string[] }> => {
+  ): Promise<{ allowAll: boolean }> => {
     const actor = request.testActor;
     if (!actor || actor.kind !== 'admin') return { allowAll: true };
-    const knex = em().getKnex();
-    const roleRow = (await knex.raw(
+    const roleRow = await em().execute<Array<{ code: string | null }>>(
       `select ar."code" as code from "admin_users" au left join "admin_roles" ar on ar."id" = au."admin_role_id" where au."id" = ?`,
       [actor.adminUserId],
-    )) as { rows: Array<{ code: string | null }> };
-    const roleCode = roleRow.rows[0]?.code ?? null;
+    );
+    const roleCode = roleRow[0]?.code ?? null;
     if (roleCode !== 'sales_representative') return { allowAll: true };
-    return {
-      allowAll: false,
-      allowedOrganizationIds: await salesRepScope().listAssignedOrganizationIds(actor.adminUserId),
-    };
+    // Issue #305 — what the representative reaches is the ambient tenant
+    // context's (one reach rule), not a list this resolver reads.
+    return { allowAll: false };
   };
 
   const promptActionsCradle = (): PromptActionsCradle =>
@@ -1292,73 +1323,32 @@ export async function setupBackendServer(
    * there is no path through `composeTestServer` that leaves the hook off: a
    * server composed without it is one under which every tenant-scope assertion
    * passes for the wrong reason (Principle XI).
+   *
+   * **The mapping is the platform's** (`specs/203-request-scope-anonymous/`,
+   * stage A): `tenantContextMappingFor`, the one `composeApp` calls, over this
+   * container and wrapped in the same refusal of a context wider than the actor
+   * may hold. This harness used to carry an arm per actor kind written a second
+   * time, and its last line answered every unrecognised request a `system`
+   * context of its own. The day the platform changes what an unauthenticated
+   * request may reach, a copy would have kept every contract and integration
+   * file testing the old answer. `registerTestAuth` mirrors every resolved actor
+   * onto `request.actor`, which is what the platform's mapping reads.
+   *
+   * It is assembled in `beforeBoot`, past the contribution window, where
+   * `composeApp` assembles it too; the mapping reads every port off the
+   * container per request.
+   *
+   * `TEST_ANONYMOUS_SCOPE=strict` answers an unauthenticated request ahead of
+   * the platform's mapping — see {@link strictAnonymousScope}.
    */
+  let platformTenantMapping: ((request: FastifyRequest) => Promise<TenantContext>) | undefined;
   const buildTestTenantContext = async (request: FastifyRequest): Promise<TenantContext> => {
-    const actor = request.testActor;
-    if (actor?.kind === 'customer') {
-      const orgId =
-        actor.organizationId && actor.organizationId.length > 0 ? actor.organizationId : null;
-      // Feature 056 (T032) — mirror production: a roll-up-enabled customer
-      // widens to its org subtree (server-derived from the account flag).
-      // T143c — the module's one tree service, resolved per request as
-      // production resolves it. This harness built a **second** one here,
-      // per request, and being its own it walked the subtree with
-      // `organizations` switched off — the roll-up rule answering out of a
-      // module the platform was refusing to serve.
-      const rollupSubtree = await customerRollupScopePort().resolveSubtreeIds(
-        actor.customerAccountId,
-        orgId,
-        (id) =>
-          (
-            container.cradle as never as {
-              organizationTreeService: { subtreeIds(id: string): Promise<string[]> };
-            }
-          ).organizationTreeService.subtreeIds(id),
-      );
-      return resolveTenantContext({
-        kind: 'customer',
-        customerAccountId: actor.customerAccountId,
-        organizationId: orgId,
-        impersonatorAdminUserId:
-          (actor as { impersonatorAdminUserId?: string | null }).impersonatorAdminUserId ?? null,
-        ...(rollupSubtree && rollupSubtree.length > 0
-          ? { rollupSubtreeOrganizationIds: rollupSubtree }
-          : {}),
-      });
+    const strict = strictAnonymousScope(request.testActor);
+    if (strict !== undefined) return strict;
+    if (platformTenantMapping === undefined) {
+      throw new Error('test harness: a request arrived before the tenant-context mapping was assembled');
     }
-    if (actor?.kind === 'admin') {
-      // `organizations`' port — the one the platform's own mapping asks, so the
-      // admin arm here is decided by the code production runs rather than by a
-      // copy of it.
-      //
-      // And the same degrade the platform's mapping makes when an owner behind
-      // the port is absent — the platform's own function, not a copy of its
-      // `catch` (`kernel/actor-tenant-context.ts`, `adminScopeOrUnresolved`):
-      // no organization, and the refusal deferred to the first tenant-scoped
-      // read rather than raised here. This hook runs before every route, so
-      // refusing here would take down the module-presence projection and the
-      // palette registry in exactly the off-state the off-state tests put the
-      // platform in. It is the confined end, so nothing widens; any other
-      // failure still fails the request. The cradle read is inside the
-      // callback because a gated port refuses at resolution.
-      const scope = await adminScopeOrUnresolved(() =>
-        (
-          container.cradle as never as { adminTenantScopePort: AdminTenantScopePort }
-        ).adminTenantScopePort.resolveForAdmin(actor.adminUserId),
-      );
-      return resolveTenantContext({ kind: 'admin', adminUserId: actor.adminUserId }, scope);
-    }
-    // Feature 062 — mirror production: a bound api key derives single-org
-    // scope from its binding; an unbound key keeps trusted system scope.
-    if (actor?.kind === 'api_key') {
-      return resolveTenantContext({
-        kind: 'api_key',
-        apiKeyId: actor.apiKeyId,
-        organizationId: actor.organizationId ?? null,
-        customerAccountId: actor.customerAccountId ?? null,
-      });
-    }
-    return systemTenantContext(`test-actor:${actor?.kind ?? 'anonymous'}`);
+    return platformTenantMapping(request);
   };
 
   const handle = await composeTestServer({
@@ -1387,6 +1377,19 @@ export async function setupBackendServer(
     // drains decorations once; this asserts the resulting order was the intended
     // one and refuses when the two disagree.
     decorationOrder: divergenceDeclaration.decorationOrder,
+    // `specs/176-command-hooks-outbox/` FR-014 — and the command-hook tie-break
+    // from the same declaration, which the composer seals the hook registry against.
+    commandHookOrder: divergenceDeclaration.commandHookOrder,
+    // `specs/189-command-middleware/` FR-031 — and the `admit` middleware
+    // tie-break, from the same declaration, as `composition.ts` passes it.
+    commandMiddlewareOrder: divergenceDeclaration.commandMiddlewareOrder,
+    // `specs/193-admin-form-extensions/` FR-051 — and the field-set override
+    // grants, as `composition.ts` passes them.
+    formOverrideGrants: divergenceDeclaration.formOverrideGrants,
+    // `specs/188-policy-points/` FR-006, FR-023 — and the policy-point tie-break
+    // and package grants, as `composition.ts` passes them.
+    policyOrder: divergenceDeclaration.policyOrder,
+    policyParticipantGrants: divergenceDeclaration.policyParticipantGrants,
     // Feature 072 (T073) — the real subscriber client only where a test asks for
     // it. One armed subscription per composition, across ~225 files, is how this
     // harness accumulated ~1 GB of retention (task #32); the kit registers an
@@ -1658,9 +1661,6 @@ export async function setupBackendServer(
 
       // CartService is exposed by the commerce module so the login handler in
       // organizations can merge anonymous baskets after sign-in.
-      let shoppingListServiceRef:
-        | import('../../../packages/modules/shopping_lists/src/backend/services/shopping-list-service.js').ShoppingListService
-        | null = null;
       // Feature 039 — late-bound OrderService for the quick_order one-click flow.
       let orderServiceForOneClick:
         | import('../../../packages/modules/orders/src/backend/services/order-service.js').OrderService
@@ -1778,6 +1778,11 @@ export async function setupBackendServer(
         // channel-scoped stock read at all. Registering it only in production is
         // what let the missing registration survive — see the note there.
         salesChannelResolutionPort: salesChannels.resolver,
+        // Feature 154 — mirrors `compose-app.ts`: the access rule for the
+        // sign-in paths and the access read, and the permitted-channel cache a
+        // channel delete drops.
+        salesChannelAccessPort: salesChannels.accessPolicy,
+        salesChannelAccessCache: salesChannels.accessCache,
       });
 
       // Feature 014 — CMS module. Reconcile seeded Hooks once; the storefront
@@ -1811,92 +1816,18 @@ export async function setupBackendServer(
       // Taxes (T128 / FR-051) + Promotions (T129 / FR-052).
       // Feature 072 (T119) — `taxes` owns its service and routes now.
       // Feature 072 (T115) — `promotions` owns its services and routes now.
-      // These three stay here: the org-status gate and the Rule Builder picker
-      // sources read `organizations`, `categories`, `payment_methods` and
-      // `delivery_methods` directly, and the catalog read port is `catalog`'s.
-      // Registered after `composeModules`, where the module declares its defaults.
+      // Issue #3112 — the Rule Builder's picker sources are its own too, so the
+      // tests read the ones an instance runs.
       composedModules.contribute({
         organizationStatusResolver: async (orgId: string) => {
-          const row = (await em()
-            .getKnex()
-            .raw(`select "status" from "organizations" where "id" = ? and "deleted_at" is null`, [
-              orgId,
-            ])) as { rows: Array<{ status: string }> };
-          return row.rows[0]?.status ?? null;
-        },
-        promotionRuleTargets: {
-          salesChannels: async () => {
-            const { items } = await (
-              container.cradle as unknown as SalesChannelsCradle
-            ).salesChannelsService.list({});
-            return items.map((c) => ({ id: c.id, code: c.code, name: testAnyLabel(c.name) }));
-          },
-          customerGroups: async () => {
-            const groups = await (
-              container.cradle as unknown as CustomerAccountsCradle
-            ).customerGroupService.list();
-            return groups.map((g) => ({ id: g.id, code: g.code, name: g.name }));
-          },
-          organizations: async () => {
-            const res = (await em()
-              .getKnex()
-              .raw(
-                `select "id", "name", "tax_id" from "organizations" where "deleted_at" is null order by "name" asc limit 200`,
-              )) as { rows: Array<{ id: string; name: string; tax_id: string | null }> };
-            return res.rows.map((r) => ({ id: r.id, name: r.name, taxId: r.tax_id ?? null }));
-          },
-          categories: async () => {
-            const res = (await em()
-              .getKnex()
-              .raw(
-                `select "id", "slug", "name", "parent_category_id" from "categories" where "deleted_at" is null order by "sort_order" asc`,
-              )) as {
-              rows: Array<{
-                id: string;
-                slug: string;
-                name: unknown;
-                parent_category_id: string | null;
-              }>;
-            };
-            return res.rows.map((r) => ({
-              id: r.id,
-              slug: r.slug,
-              name: testAnyLabel(r.name),
-              parentCategoryId: r.parent_category_id ?? null,
-            }));
-          },
-          paymentMethods: async () => {
-            const res = (await em()
-              .getKnex()
-              .raw(
-                `select "id", "code", "name" from "payment_methods" where "status" = 'active' order by "code" asc`,
-              )) as { rows: Array<{ id: string; code: string; name: unknown }> };
-            return res.rows.map((r) => ({ id: r.id, code: r.code, name: testAnyLabel(r.name) }));
-          },
-          deliveryMethods: async () => {
-            const res = (await em()
-              .getKnex()
-              .raw(
-                `select "id", "code", "name" from "delivery_methods" where "status" = 'active' order by "code" asc`,
-              )) as { rows: Array<{ id: string; code: string; name: unknown }> };
-            return res.rows.map((r) => ({ id: r.id, code: r.code, name: testAnyLabel(r.name) }));
-          },
+          const row = await em().execute<Array<{ status: string }>>(
+            `select "status" from "organizations" where "id" = ? and "deleted_at" is null`,
+            [orgId],
+          );
+          return row[0]?.status ?? null;
         },
       });
       promotionsCradle = container.cradle as unknown as PromotionsCradle;
-
-      // Feature 047 — late-bound transactional-email sender (mirrors composition).
-      // Feature 072 (T120) — `transactional_emails` owns the binding now and
-      // publishes both services as accessor ports; this root reads them like any
-      // other consumer instead of holding the variables its callbacks filled in.
-      const emailCradle = (): {
-        transactionalEmailSenderAccessor: () =>
-          | import('@endora-commerce/contracts').TransactionalEmailSender
-          | undefined;
-        emailBrandingAccessor: () =>
-          | { resolve(salesChannelId: string): Promise<unknown> }
-          | undefined;
-      } => container.cradle as never;
 
       // Feature 062 — read-only inventory accessors backing the external catalog
       // namespace's availability indication (mirrors composition.ts).
@@ -1941,27 +1872,6 @@ export async function setupBackendServer(
         // the identity from the `code` query so tests control the resolved email;
         // `unverified@example.com` simulates an unverified provider email.
         mfaOauthProvider: fakeOAuthProvider,
-        // T143a — the two customer-side resolvers forward to `customer_accounts`'
-        // port, as production's do. What this harness wrote instead was the
-        // degraded copy of the pair: no system scope on the read, no
-        // `customers.allow_registration_without_organization` gate on the create
-        // (so federated sign-in auto-created an account here whatever the operator
-        // had configured), and one fixed password hash for every account it made.
-        mfaSocialAccountResolvers: {
-          resolveCustomerByEmail: (email: string) => customerSocialLogin().resolveByEmail(email),
-          autoCreateCustomer: (email: string) => customerSocialLogin().autoCreate(email),
-          resolveAdminByEmail: async (email: string) => {
-            // T052 — the same port production reads, rather than a second copy of
-            // the read. The comment that stood here argued for the copy on the
-            // grounds that a divergence would be invisible; the divergence it
-            // guarded against is what a shared owner removes, and the fold
-            // (issue #249) is `findByEmail`'s now.
-            const a = await identityPorts().adminUserReadPort.findByEmail(email, {
-              activeOnly: true,
-            });
-            return a !== null && a.status === 'active' ? { id: a.id } : null;
-          },
-        },
       });
       harnessScopedPlugins.push(salesChannels.plugin);
 
@@ -2105,13 +2015,17 @@ export async function setupBackendServer(
         // each resolved actor onto both properties, which is why the surviving
         // implementation answers correctly here without reading `testActor`.
         // Feature 072 (wave 2) — mirrors `composition.ts`.
-        customerContextResolver: customerResolver,
+        customerContextResolver: (req: FastifyRequest) => customerResolver(req, options),
         // Feature 072 (wave 3) — how this composition names the calling customer as
         // an id. The four payment gateways read it; before their conversion this
         // harness composed none of them, which `harness-parity` recorded as an
         // accepted divergence.
-        customerAccountIdResolver: (req: FastifyRequest) =>
-          req.testActor?.kind === 'customer' ? req.testActor.customerAccountId : TEST_CUSTOMER_ID,
+        customerAccountIdResolver: (req: FastifyRequest) => {
+          refuseAnonymousAsComposed(req, options);
+          return req.testActor?.kind === 'customer'
+            ? req.testActor.customerAccountId
+            : TEST_CUSTOMER_ID;
+        },
         // Feature 072 (wave 2) — mirrors `composition.ts`, reading this harness's
         // own actor property. The ad modules resolve one name instead of each
         // taking its own identically-shaped `resolveAuditContext` option.
@@ -2145,9 +2059,8 @@ export async function setupBackendServer(
           (await salesChannels.resolver.getSystemDefault()).id,
         blogStorefrontDeps: undefined,
       });
-      // `audit_logs` registers its own empty default for `auditActorResolver`, so a
-      // value written before `composeModules` would be overwritten by it (the same
-      // trap `prompt_actions` hit).
+      // `audit_logs` names the administrators itself since issue #3112, so nothing is
+      // contributed for it here.
       composedModules.contribute({
         // Feature 072 (T117) — composition-specific sitemap tuning: regeneration is
         // deterministic with no staleness window, and a fixed base URL gives the
@@ -2159,24 +2072,10 @@ export async function setupBackendServer(
         // overwrite the root — which is exactly what happened, and the sitemap
         // silently fell through to `http://localhost:3000`.
         sitemapOptions: { staleAfterMs: 0, baseUrl: 'http://test.local' },
-        lifecycleManifestRegistry: () => harnessManifestRegistry(),
-        // Feature 072 (T121) — the gate is the port's own now: `adminUserService`
-        // is provided by `admin_users` and raises `ModuleDisabledError` when that
-        // module is off, so no root hard-codes `isPresent('admin_users')` here.
-        // The contribution itself stays a root's: `audit_logs` owns the name and
-        // defaults it absent, and it composes after `admin_users`, so a
-        // registration from the module would be overwritten by that default.
-        auditActorResolver: async (ids: string[]) => {
-          const users = await (
-            container.cradle as unknown as AdminUsersCradle
-          ).adminUserService.listByIds(ids);
-          return users.map((u) => ({
-            id: u.id,
-            firstName: u.firstName,
-            lastName: u.lastName,
-            email: u.email,
-          }));
-        },
+        lifecycleManifestRegistry: () =>
+          options.deployment === undefined
+            ? harnessManifestRegistry()
+            : deploymentManifestRegistry(options.deployment, resolvedRegistry),
       });
       // Feature 072 (T137) — contributed in the one slot, between `composeModules`
       // and `runBootHooks()`. Before `composeModules` is too early (the module
@@ -2226,26 +2125,8 @@ export async function setupBackendServer(
       // files now. What stays a composition's: who is asking (production reads
       // `request.actor`, the harness `request.testActor`), and the bridge into
       // `shopping_lists`, which points outward and so cannot be a port.
-      // Feature 072 (T120) — how an asset id becomes a public URL inside an
-      // e-mail, mirroring `composition.ts`.
-      //
-      // **This was `async () => null` until D-223**, with a note saying the
-      // harness deliberately resolved no asset URLs. The cost of that decision
-      // was not visible from it: the module's own default is the same `null`,
-      // so contributing it changed nothing and the production closure — the one
-      // an operator's branded e-mail actually runs through — was exercised by no
-      // test in the tree. A logo that renders as a broken image in every mail
-      // client is exactly the defect this contribution exists to prevent, so the
-      // harness composes the real thing now.
-      composedModules.contribute({
-        transactionalEmailAssetUrl: async (assetId: string): Promise<string | null> => {
-          try {
-            return (await assetsLibrary.handle.service.resolveUrl(assetId)).url;
-          } catch {
-            return null;
-          }
-        },
-      });
+      // Issue #3112 — `transactional_emails` asks `assets_library` itself how an
+      // asset id becomes a URL in an e-mail, so the tests run what an instance runs.
 
       // Feature 072 (T142) — mirrors `composition.ts`. The harness runs no
       // bulk-operation consumer and must not reindex Meilisearch, which is exactly
@@ -2294,6 +2175,8 @@ export async function setupBackendServer(
               customer: {
                 customerAccountId: request.testActor.customerAccountId,
                 organizationId: request.testActor.organizationId,
+                // As production's `cartActorResolver` (feature 170, R-15).
+                organizationRoleId: request.testActor.organizationRoleId ?? null,
               },
             };
           }
@@ -2302,47 +2185,6 @@ export async function setupBackendServer(
           if (anon) return { anonymousToken: anon };
           return {};
         },
-        cartShoppingListBridge: {
-          pushLineToShoppingList: async (input) => {
-            if (!shoppingListServiceRef) {
-              throw new Error('shopping_lists module not initialized');
-            }
-            await shoppingListServiceRef.addItem(
-              {
-                customerAccountId: input.customerAccountId,
-                organizationId: input.organizationId ?? '',
-              },
-              input.shoppingListId,
-              {
-                productId: input.productId,
-                ...(input.variantId ? { variantId: input.variantId } : {}),
-                quantity: input.quantity,
-              },
-            );
-          },
-          appendShoppingListToCart: async (input) => {
-            if (!shoppingListServiceRef) {
-              throw new Error('shopping_lists module not initialized');
-            }
-            const res = await shoppingListServiceRef.convertToCart(
-              {
-                customerAccountId: input.customerAccountId,
-                organizationId: input.organizationId ?? '',
-              },
-              input.shoppingListId,
-              undefined,
-            );
-            return {
-              cartId: '',
-              appendedLineCount: res.added,
-              droppedLines: res.skipped.map((it) => ({
-                productId: it.productId,
-                productName: it.productId,
-                reason: 'not_purchasable',
-              })),
-            };
-          },
-        } satisfies CartShoppingListBridge,
       });
 
       // Feature 043 / 072 — the assistant's contribution points, mirroring
@@ -2405,10 +2247,6 @@ export async function setupBackendServer(
         // verification, invitation and new-registration emails through. A getter
         // because `transactional_emails` announces the sender well after this
         // point; same shape and owner as `inventoryTemplateEmail`.
-        inventoryAdminAuditContext: (request: FastifyRequest) => ({
-          actorAdminUserId:
-            request.testActor?.kind === 'admin' ? request.testActor.adminUserId : TEST_ADMIN_ID,
-        }),
       });
 
       // Feature 007 — Comparisons module. Customer-facing CRUD endpoints
@@ -2423,15 +2261,14 @@ export async function setupBackendServer(
       // asking, the organization's tax rate, and the subtree the RFQ admin scope
       // rolls up over.
       composedModules.contribute({
+        // `specs/170-organization-roles/` WP-05 — no legacy role read: the
+        // module asks `organizationPermissionPort` who sees the whole
+        // Organization (R-30), which reads the account's role itself.
         rfqCustomerContextResolver: async (request: FastifyRequest) => {
-          const ctx = customerResolver(request);
-          const account = await identityPorts().customerAccountReadPort.findById(
-            ctx.customerAccountId,
-          );
+          const ctx = customerResolver(request, options);
           return {
             customerAccountId: ctx.customerAccountId,
             organizationId: ctx.organizationId,
-            isOrgAdmin: account?.role === 'organization_admin',
           };
         },
         rfqAdminContextResolver: async (request: FastifyRequest) => {
@@ -2466,11 +2303,12 @@ export async function setupBackendServer(
         // exercised this file's copy rather than the module's.
       });
 
-      // Feature 072 (T138) — the two `organizations` contributions this harness
+      // Feature 072 (T138) — the `organizations` contributions this harness
       // makes, registered after `composeModules` so they overwrite the module's
-      // defaults rather than being overwritten by them. Both are read lazily — the
-      // clients when the tax-ID service is first constructed, the hook at login — so
-      // this placement is safe.
+      // defaults rather than being overwritten by them. The clients are read
+      // when the tax-ID service is first constructed, so this placement is safe.
+      // What a sign-in does is not one of them: `carts` and `comparisons`
+      // register their own steps, here as in production (issue #3096).
       composedModules.contribute({
         // No test may open a socket to VIES or Ministerstwo Finansow. The fake
         // returns `validated` for any taxId ending in `00000` and `failed` /
@@ -2479,40 +2317,11 @@ export async function setupBackendServer(
           vies: new FakeVatValidator('vies'),
           mfPl: new FakeVatValidator('mf_pl'),
         },
-        organizationsLoginHook: async (loginCtx: {
-          customerAccountId: string;
-          organizationId: string | null;
-          anonymousCartToken?: string;
-          anonymousCompareToken?: string;
-        }) => {
-          let result: Record<string, unknown> = {};
-          if (loginCtx.anonymousCartToken && loginCtx.organizationId) {
-            const cartMerge = await (
-              container.cradle as unknown as CartsCradle
-            ).cartService.mergeAnonymousIntoCustomer(loginCtx.anonymousCartToken, {
-              customerAccountId: loginCtx.customerAccountId,
-              organizationId: loginCtx.organizationId,
-            });
-            result = { cartMerge };
-          }
-          // Feature 007 — adopt an anonymous comparison carried by the
-          // compare_token cookie. Mirrors composition.ts, D-70 included: the
-          // presence question is decided here, and the port is resolved **per
-          // login** rather than bound once at composition time. The old shape
-          // captured `adoptAnonymousComparison` off the cradle while every module
-          // was still on, so the gate this harness composed answered `yes` for the
-          // rest of the process — the one thing an off-state test of this seam has
-          // to be able to see.
-          if (loginCtx.anonymousCompareToken && effectiveState.isPresent('comparisons')) {
-            await (
-              container.cradle as unknown as ComparisonsCradle
-            ).comparisonService.adoptAnonymousComparison(
-              loginCtx.customerAccountId,
-              loginCtx.anonymousCompareToken,
-            );
-          }
-          return result;
-        },
+        // Feature 173 — the registration company lookup's three registries,
+        // deterministic by the number's second-to-last character and counting
+        // their calls (`fake-registry-clients.ts`). Read per lookup by the
+        // module, so a test reaches the instance through the container.
+        organizationsRegistryClients: new FakeRegistryClients(),
       });
 
       // Feature 040 — Customers module (mirrors composition.ts wiring).
@@ -2532,6 +2341,7 @@ export async function setupBackendServer(
           return {
             customerAccountId: request.testActor.customerAccountId,
             organizationId: request.testActor.organizationId ?? null,
+            impersonatorAdminUserId: request.testActor.impersonatorAdminUserId ?? null,
           };
         },
         customerModerationActorResolver: async (request: FastifyRequest) => {
@@ -2543,10 +2353,7 @@ export async function setupBackendServer(
             ? await ports.adminRolePort.getById(adminUser.adminRoleId)
             : null;
           const isPlatformAdmin = role?.code !== 'sales_representative';
-          const allowedOrganizationIds = isPlatformAdmin
-            ? []
-            : await salesRepScope().listAssignedOrganizationIds(adminUserId);
-          return { adminUserId, isPlatformAdmin, allowedOrganizationIds };
+          return { adminUserId, isPlatformAdmin };
         },
       });
 
@@ -2628,20 +2435,6 @@ export async function setupBackendServer(
       // name was read by nobody.
 
       // Feature 047 — Transactional Emails.
-      // Feature 072 (T126) — `payments` owns the payment-status notifier now and
-      // subscribes through `ctx.subscribe`, so it stops when the module does. The
-      // sender stays a contribution: `transactional_emails` announces it through a
-      // callback this root holds, later than the module composes.
-      composedModules.contribute({
-        paymentEmailSender: () => emailCradle().transactionalEmailSenderAccessor(),
-      });
-      // Feature 072 (T124) — `shipments` owns the shipment-created notifier now and
-      // subscribes through `ctx.subscribe`, so it stops when the module does. The
-      // sender stays a contribution: `transactional_emails` announces it through a
-      // callback this root holds, later than the module composes.
-      composedModules.contribute({
-        shipmentEmailSender: () => emailCradle().transactionalEmailSenderAccessor(),
-      });
 
       // Feature 072 (T114) — `newsletter` owns its services and routes now,
       // and `newsletterBridge` is gone since `specs/117-instance-bring-up/`
@@ -2672,9 +2465,6 @@ export async function setupBackendServer(
       // manifest default in every test while production read it per channel.
       composedModules.contribute({
         oneClickOrderServiceGetter: () => orderServiceForOneClick,
-        shoppingListServiceSink: (svc: ShoppingListService) => {
-          shoppingListServiceRef = svc;
-        },
       });
 
       if (options.extraModules) harnessScopedPlugins.push(...options.extraModules);
@@ -2721,6 +2511,9 @@ export async function setupBackendServer(
     scopedPlugins: harnessScopedPlugins,
     buildTenantContext: buildTestTenantContext,
     beforeBoot: async () => {
+      // `specs/203-request-scope-anonymous/` — the platform's actor → context
+      // mapping, over the finished composition (see `buildTestTenantContext`).
+      platformTenantMapping = tenantContextMappingFor(container);
       // Feature 004 — boot-time manifest reconciliation. Runs before
       // app.ready() so contract tests start from a consistent settings
       // catalog.
@@ -2738,6 +2531,32 @@ export async function setupBackendServer(
       await new ManifestReconciler(em()).apply(
         settingsManifestCollectionPort().collect(deploymentShippedEntries(resolvedRegistry)),
       );
+      // Issue #700 — the boot step production runs after the reconcile: encrypt
+      // any plaintext a `secret` setting still stores. Nothing is cached yet at
+      // this point, so there is no cache to drop.
+      await backfillPlaintextSecrets(em(), {
+        secretEncryptionKey: process.env['SETTINGS_SECRET_ENCRYPTION_KEY'] || undefined,
+      });
+      // Issue #492 — the seeded VIP channel's guest display mode, which needs
+      // the setting row the reconcile above has just written.
+      if ((options.seed ?? 'us1-catalog') === 'us1-catalog') {
+        await seedUs1CatalogSettings(em());
+      }
+      // Issue #2515 — after the reconcile, so the rows exist; before any module
+      // registers, so a value read once at registration is this one.
+      for (const [code, value] of Object.entries(options.bootSettings ?? {})) {
+        const updated = await em()
+          .getConnection()
+          .execute<{ affectedRows?: number }>(
+            'update "settings" set "global_value" = ?::jsonb where "code" = ?',
+            [JSON.stringify(value), code],
+            'run',
+          );
+        if (updated.affectedRows !== 1) {
+          throw new Error(`bootSettings: no setting is registered as "${code}"`);
+        }
+        await settings.cache.invalidate(code);
+      }
     },
     afterReady: async () => {
       // `_i18n` reconciles from its `ctx.routes` callback, so the bundles are on
@@ -2772,12 +2591,15 @@ export async function setupBackendServer(
 
   const app = handle.app;
 
-  return {
+  const server: BackendServerHandle = {
     app,
     orm,
     em,
     eventBus,
     apiInterceptors,
+    commandHookRegistry: (container.cradle as never as { commandHookRegistry: CommandHookRegistry })
+      .commandHookRegistry,
+    recordMergeRuntime: (container.cradle as never as { recordMergeRuntime: RecordMergeRuntime }).recordMergeRuntime,
     redis,
     redisSubscriber: handle.redisSubscriber,
     pubSubArmed: handle.pubSubArmed,
@@ -2912,13 +2734,38 @@ export async function setupBackendServer(
     },
     cartService: () => (container.cradle as unknown as CartsCradle).cartService,
   };
+  sharedRowsAtSetup.set(server, await readSharedRows(em()));
+  return server;
 }
 
-function customerResolver(request: FastifyRequest): {
+/** The rows other files read, as they were when each server started ({@link leftBehind}). */
+const sharedRowsAtSetup = new WeakMap<BackendServerHandle, SharedRows>();
+
+/**
+ * Issue #87 — the composed resolver's refusal, for the anonymous actor of a
+ * harness built with {@link BackendServerOptions.anonymousAsComposed}. The
+ * status, code and message are `compose-app.ts`' own, so a test asserting the
+ * refusal asserts what production answers.
+ */
+function refuseAnonymousAsComposed(
+  request: FastifyRequest,
+  options: Pick<BackendServerOptions, 'anonymousAsComposed'>,
+): void {
+  if (options.anonymousAsComposed === true && request.testActor?.kind === 'anonymous') {
+    throw new HttpError(401, ERROR_CODES.UNAUTHORIZED, 'Customer session required.');
+  }
+}
+
+function customerResolver(
+  request: FastifyRequest,
+  options: Pick<BackendServerOptions, 'anonymousAsComposed'>,
+): {
   customerAccountId: string;
   organizationId: string;
   impersonatorAdminUserId?: string | null;
+  organizationRoleId?: string | null;
 } {
+  refuseAnonymousAsComposed(request, options);
   if (request.testActor?.kind !== 'customer') {
     return { customerAccountId: TEST_CUSTOMER_ID, organizationId: TEST_ORGANIZATION_ID };
   }
@@ -2933,6 +2780,8 @@ function customerResolver(request: FastifyRequest): {
     customerAccountId: request.testActor.customerAccountId,
     organizationId: request.testActor.organizationId ?? TEST_ORGANIZATION_ID,
     impersonatorAdminUserId: request.testActor.impersonatorAdminUserId,
+    // As production's `customerContextResolver` (feature 170, R-15).
+    organizationRoleId: request.testActor.organizationRoleId ?? null,
   };
 }
 
@@ -2946,7 +2795,17 @@ export async function teardownBackendServer(h: BackendServerHandle | undefined):
   // subscription per composition became ~1 GB of retention — and finally closes
   // the ORM. Every step is now shared with a module package's own test rather
   // than being a second copy that cannot learn about a new resource.
-  await teardownTestServer(h.composition);
+  const before = (await h.orm.isConnected()) ? sharedRowsAtSetup.get(h) : undefined;
+  sharedRowsAtSetup.delete(h);
+  let left: string[] = [];
+  try {
+    left = before ? leftBehind(before, await readSharedRows(h.em())) : [];
+  } finally {
+    await teardownTestServer(h.composition);
+  }
+  if (left.length > 0) {
+    throw new Error(`This file left rows behind that later files read (test/helpers/shared-rows.ts):\n  ${left.join('\n  ')}`);
+  }
 }
 
 /**

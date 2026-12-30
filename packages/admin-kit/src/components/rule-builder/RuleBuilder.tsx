@@ -1,10 +1,18 @@
-import { type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button.js';
-import { Input } from '../../ui/input.js';
-import { MultiSelect } from '../../ui/multi-select.js';
+import {
+  EditorSection,
+  useEditorSectionChrome,
+  type EditorSectionChrome,
+  type EditorSectionHeading,
+} from '../../ui/editor-section.js';
+import { MultiSelect, type MultiSelectSearchState } from '../../ui/multi-select.js';
 import { Select } from '../../ui/select.js';
+import { useTranslation } from '../../i18n/useTranslation.js';
 import type { PromotionRule } from '@endora-commerce/contracts';
+import type { ValueShape } from './rule-values.js';
+import { RuleValidityContext, useConditionValues } from './use-condition-values.js';
 
 /**
  * Feature 045 — generic, controlled rule builder for a typed rule AST
@@ -19,14 +27,23 @@ import type { PromotionRule } from '@endora-commerce/contracts';
  *
  * The generalisation is deliberately conservative. Every new prop is optional
  * and every default reproduces the promotion behaviour **exactly** — the same
- * catalogue in the same order, the same operators, the same seed condition
- * (`cartTotal >= 0`) and the same copy. `admin/test/components/RuleBuilder.test.tsx`
+ * catalogue in the same order, the same operators and the same seed condition
+ * (`cartTotal >= 0`). `admin/test/components/RuleBuilder.test.tsx`
  * pins all of it, because the incumbent callers (`PromotionRulesPage`,
  * `PromotionEditPage`) are live screens that must not shift under this feature.
+ *
+ * Issue #1433 (DS-16, SHELL-07) moved every word the component draws itself
+ * into the `core` bundle, so a Polish operator no longer reads English on any of
+ * the screens that render it. The one sentence that changed is `matchAll`: it
+ * said "Matches all carts." on a product feed's criteria as well, and now says
+ * what an empty rule means anywhere. Every entry of {@link RuleBuilderLabels}
+ * still overrides its default.
  */
 export interface RuleAttributeField {
   attributeKey: string;
   label: string;
+  /** `number` reads a typed value as a number, with a comma or a dot; text when omitted. */
+  kind?: 'number' | 'string';
 }
 
 /**
@@ -60,7 +77,7 @@ export interface RuleBuilderBuiltinField {
   key: string;
   kind: 'number' | 'string' | 'set';
   ops: string[];
-  /** Shown in the picker. Defaults to `key`, which is what promotions renders. */
+  /** Shown in the picker. Defaults to `key`; the promotion catalogue is named from the `core` bundle. */
   label?: string;
   /**
    * The operator and values used when this field seeds a brand-new condition.
@@ -85,31 +102,95 @@ export interface RuleBuilderLabels {
   valuesLabel?: string;
   /** Placeholder inside the value picker's search box. */
   valuesSearchPlaceholder?: string;
+  /** Placeholder of the free-text value input, for a field with no option set. */
+  valuesInputPlaceholder?: string;
+  /** The same, for an operator that takes a list. */
+  valuesListPlaceholder?: string;
+  /** What a stored value that is not among the field's options is called. */
+  valuesUnlisted?: string;
+  /** Accessible name of a condition's field select. */
+  fieldLabel?: string;
+  /** Accessible name of a condition's operator select. */
+  operatorLabel?: string;
+  /** The two buttons on the `all` node. */
+  addCondition?: string;
+  addGroup?: string;
+  /** The button under a lone condition that turns it into a group. */
+  combineWith?: string;
+  /** Accessible name of a group's AND / OR select, and its two options. */
+  groupOperatorLabel?: string;
+  groupAll?: string;
+  groupAny?: string;
+  /** The words after the AND / OR select: "ALL of [the following conditions:]". */
+  groupSuffix?: string;
+  /** The two buttons under a group's children. */
+  addChildCondition?: string;
+  addChildGroup?: string;
+  /** Accessible name of a condition's icon-only remove button. */
+  removeCondition?: string;
+  /** Accessible name of the icon-only button that removes a child from its group. */
+  removeChild?: string;
 }
 
-const BUILTIN_FIELDS: RuleBuilderBuiltinField[] = [
+/** The promotion catalogue, each field with the `core` key of its name. */
+const BUILTIN_FIELDS: Array<RuleBuilderBuiltinField & { labelKey: string }> = [
   {
     key: 'cartTotal',
+    labelKey: 'ruleBuilder.field.cartTotal',
     kind: 'number',
     ops: ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between'],
     seed: { op: 'gte', values: [0] },
   },
-  { key: 'paymentMethod', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
-  { key: 'deliveryMethod', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
-  { key: 'deliveryCountry', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
-  { key: 'deliveryPostalCode', kind: 'string', ops: ['eq', 'neq', 'contains', 'startsWith'] },
-  { key: 'organization', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
-  { key: 'customerGroup', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
-  { key: 'category', kind: 'set', ops: ['in', 'notIn'] },
+  { key: 'paymentMethod', labelKey: 'ruleBuilder.field.paymentMethod', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
+  { key: 'deliveryMethod', labelKey: 'ruleBuilder.field.deliveryMethod', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
+  { key: 'deliveryCountry', labelKey: 'ruleBuilder.field.deliveryCountry', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
+  { key: 'deliveryPostalCode', labelKey: 'ruleBuilder.field.deliveryPostalCode', kind: 'string', ops: ['eq', 'neq', 'contains', 'startsWith'] },
+  { key: 'organization', labelKey: 'ruleBuilder.field.organization', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
+  { key: 'customerGroup', labelKey: 'ruleBuilder.field.customerGroup', kind: 'string', ops: ['eq', 'neq', 'in', 'notIn'] },
+  { key: 'category', labelKey: 'ruleBuilder.field.category', kind: 'set', ops: ['in', 'notIn'] },
 ];
 
-const DEFAULT_LABELS: Required<RuleBuilderLabels> = {
-  builtinGroup: 'Cart & relationship',
-  attributeGroup: 'Attributes',
-  matchAll: 'Matches all carts.',
-  valuesPlaceholder: 'Any value',
-  valuesLabel: 'Value',
-  valuesSearchPlaceholder: 'Search…',
+/** The `core` key of each operator's name; an operator that is not here is shown as it is stored. */
+const OPERATOR_LABEL_KEYS: Readonly<Record<string, string>> = {
+  eq: 'ruleBuilder.operator.eq',
+  neq: 'ruleBuilder.operator.neq',
+  gt: 'ruleBuilder.operator.gt',
+  gte: 'ruleBuilder.operator.gte',
+  lt: 'ruleBuilder.operator.lt',
+  lte: 'ruleBuilder.operator.lte',
+  between: 'ruleBuilder.operator.between',
+  in: 'ruleBuilder.operator.in',
+  notIn: 'ruleBuilder.operator.notIn',
+  contains: 'ruleBuilder.operator.contains',
+  startsWith: 'ruleBuilder.operator.startsWith',
+  isSet: 'ruleBuilder.operator.isSet',
+  isNotSet: 'ruleBuilder.operator.isNotSet',
+};
+
+/** The `core` key behind each label's default (issue #1433). */
+const DEFAULT_LABEL_KEYS: Readonly<Record<keyof RuleBuilderLabels, string>> = {
+  builtinGroup: 'ruleBuilder.group.builtin',
+  attributeGroup: 'ruleBuilder.group.attribute',
+  matchAll: 'ruleBuilder.matchAll',
+  valuesPlaceholder: 'ruleBuilder.values.placeholder',
+  valuesLabel: 'ruleBuilder.values.label',
+  valuesSearchPlaceholder: 'ruleBuilder.values.search',
+  valuesInputPlaceholder: 'ruleBuilder.values.input',
+  valuesListPlaceholder: 'ruleBuilder.values.inputList',
+  valuesUnlisted: 'ruleBuilder.values.unlisted',
+  fieldLabel: 'ruleBuilder.field.label',
+  operatorLabel: 'ruleBuilder.operator.label',
+  addCondition: 'ruleBuilder.add.condition',
+  addGroup: 'ruleBuilder.add.group',
+  combineWith: 'ruleBuilder.combineWith',
+  groupOperatorLabel: 'ruleBuilder.groupOp.label',
+  groupAll: 'ruleBuilder.groupOp.all',
+  groupAny: 'ruleBuilder.groupOp.any',
+  groupSuffix: 'ruleBuilder.groupOp.suffix',
+  addChildCondition: 'ruleBuilder.add.childCondition',
+  addChildGroup: 'ruleBuilder.add.childGroup',
+  removeCondition: 'ruleBuilder.remove.condition',
+  removeChild: 'ruleBuilder.remove.child',
 };
 
 const ATTRIBUTE_OPS: string[] = ['eq', 'neq', 'in', 'notIn', 'between'];
@@ -144,24 +225,41 @@ function opsForField(field: StructuralRuleField, fields: RuleBuilderBuiltinField
   return def ? def.ops : ATTRIBUTE_OPS;
 }
 
-function isNumericField(field: StructuralRuleField, fields: RuleBuilderBuiltinField[]): boolean {
-  return builtinDef(field, fields)?.kind === 'number';
+function isNumericField(
+  field: StructuralRuleField,
+  fields: RuleBuilderBuiltinField[],
+  attributes: RuleAttributeField[],
+): boolean {
+  if (field.kind === 'builtin') return builtinDef(field, fields)?.kind === 'number';
+  const key = field.kind === 'attribute' ? field.attributeKey : field.fieldKey;
+  return attributes.find((attribute) => attribute.attributeKey === key)?.kind === 'number';
 }
 
-function valuesToText(values: ReadonlyArray<StructuralRuleValue>): string {
-  return values.map((v) => String(v)).join(', ');
-}
+/** The operators that compare with one value, whatever the field and the caller. */
+const ONE_VALUE_OPS: ReadonlySet<string> = new Set(['gt', 'gte', 'lt', 'lte']);
+const NO_VALUE_OPS: ReadonlySet<string> = new Set(['isSet', 'isNotSet']);
+const LIST_OPS: ReadonlySet<string> = new Set(['in', 'notIn']);
 
-function textToValues(text: string, numeric: boolean): Array<string | number> {
-  return text
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0)
-    .map((s) => (numeric ? Number(s) : s));
+/** What a condition's operator takes: nothing, one value, two, or a list (issue #3808). */
+function valueShape(op: string, oneNumber: boolean, singleValueOps: readonly string[], stored: number): ValueShape {
+  if (NO_VALUE_OPS.has(op)) return 'none';
+  if (op === 'between') return 'two';
+  if (LIST_OPS.has(op)) return 'list';
+  if (oneNumber || ONE_VALUE_OPS.has(op) || singleValueOps.includes(op)) return 'one';
+  // *Is* on text reads every value it holds, unless the caller says it reads one: it takes one, and
+  // a stored condition that holds several keeps them.
+  return stored > 1 ? 'list' : 'one';
 }
 
 /** Option lists for fields that should render a value picker, keyed by field key. */
 export type RuleFieldOptions = Partial<Record<string, Array<{ value: string; label: string }>>>;
+
+/**
+ * Fields whose option list is longer than what `fieldOptions` holds, keyed by field key: `onSearch`
+ * gets what the reader types, and the options it finds come back through `fieldOptions`. `state`
+ * says where that search stands.
+ */
+export type RuleFieldSearches = Partial<Record<string, { onSearch: (query: string) => void; state: MultiSelectSearchState }>>;
 
 export interface RuleBuilderProps<T extends StructuralRule = PromotionRule> {
   value: T;
@@ -170,36 +268,100 @@ export interface RuleBuilderProps<T extends StructuralRule = PromotionRule> {
   builtinFields?: RuleBuilderBuiltinField[];
   attributeFields?: RuleAttributeField[];
   fieldOptions?: RuleFieldOptions;
+  fieldSearches?: RuleFieldSearches;
   labels?: RuleBuilderLabels;
   disabled?: boolean;
+  /**
+   * Operators of which the caller's rule reads only the first value, besides *more than*, *from*,
+   * *less than* and *up to*, which always do. A field with options then offers one choice.
+   */
+  singleValueOps?: readonly string[];
+  /**
+   * Told whether a condition holds values that must not be saved: text that is no number, half a
+   * range, or more values than its operator reads. The fields are marked `aria-invalid`; the
+   * caller refuses the save. A caller that does not listen is refused by the server.
+   */
+  onInvalidChange?: (invalid: boolean) => void;
+  /**
+   * Issue #1503 (UX audit SHELL-22, K3; the DS-03 rule, #1437) — `section` (the default, unless
+   * the mount says otherwise): the builder is part of the card it sits in, under the host's own
+   * heading, with no frame and no heading of its own. `card` draws a titled card around it, for
+   * a builder standing alone on a page.
+   */
+  chrome?: EditorSectionChrome;
+  /** The card's title under `chrome="card"`; *Conditions* when omitted. */
+  title?: ReactNode;
+  /** The card's heading level: `h2` by default, `h3` under a titled card or section. */
+  titleAs?: EditorSectionHeading;
 }
+
+const NO_OPS: readonly string[] = [];
 
 export function RuleBuilder<T extends StructuralRule = PromotionRule>({
   value,
   onChange,
-  builtinFields = BUILTIN_FIELDS,
+  builtinFields: ownFields,
   attributeFields = [],
   fieldOptions = {},
+  fieldSearches = {},
   labels,
   disabled = false,
+  singleValueOps = NO_OPS,
+  onInvalidChange,
+  chrome,
+  title,
+  titleAs,
 }: RuleBuilderProps<T>): ReactNode {
-  const copy: Required<RuleBuilderLabels> = { ...DEFAULT_LABELS, ...labels };
+  const t = useTranslation('core');
+  const builtinFields = ownFields ?? BUILTIN_FIELDS.map((field) => ({ ...field, label: t(field.labelKey) }));
+  const inherited = useEditorSectionChrome();
+  const copy = Object.fromEntries(
+    (Object.keys(DEFAULT_LABEL_KEYS) as Array<keyof RuleBuilderLabels>).map((name) => [
+      name,
+      labels?.[name] ?? t(DEFAULT_LABEL_KEYS[name]),
+    ]),
+  ) as Required<RuleBuilderLabels>;
+  const resolved = chrome ?? inherited;
+  const invalidRows = useRef(new Set<string>());
+  const listener = useRef(onInvalidChange);
+  useEffect(() => {
+    listener.current = onInvalidChange;
+  }, [onInvalidChange]);
+  const report = useCallback((id: string, invalid: boolean): void => {
+    const rows = invalidRows.current;
+    const before = rows.size > 0;
+    if (invalid) rows.add(id);
+    else rows.delete(id);
+    if (rows.size > 0 !== before) listener.current?.(rows.size > 0);
+  }, []);
+  const body = (
+    <RuleValidityContext.Provider value={report}>
+      <div data-slot="rule-builder">
+        <RuleNode
+          node={value}
+          // The editor produces structural nodes; the caller owns the concrete
+          // AST. Every node this component can build is valid in `T` because the
+          // caller supplied the field catalogue and the operator lists it uses.
+          onChange={(next): void => onChange(next as T)}
+          builtinFields={builtinFields}
+          attributeFields={attributeFields}
+          fieldOptions={fieldOptions}
+          fieldSearches={fieldSearches}
+          labels={copy}
+          disabled={disabled}
+          singleValueOps={singleValueOps}
+          depth={0}
+        />
+      </div>
+    </RuleValidityContext.Provider>
+  );
+  // A frame inside a card is a defect unless it is a field: the builder's own controls keep their
+  // borders, the builder does not draw one around them. Standing alone, it is a titled card.
+  if (resolved !== 'card') return body;
   return (
-    <div className="rounded-md border border-line p-3">
-      <RuleNode
-        node={value}
-        // The editor produces structural nodes; the caller owns the concrete
-        // AST. Every node this component can build is valid in `T` because the
-        // caller supplied the field catalogue and the operator lists it uses.
-        onChange={(next): void => onChange(next as T)}
-        builtinFields={builtinFields}
-        attributeFields={attributeFields}
-        fieldOptions={fieldOptions}
-        labels={copy}
-        disabled={disabled}
-        depth={0}
-      />
-    </div>
+    <EditorSection chrome="card" title={title ?? t('ruleBuilder.title')} {...(titleAs ? { as: titleAs } : {})}>
+      {body}
+    </EditorSection>
   );
 }
 
@@ -209,7 +371,9 @@ function RuleNode({
   builtinFields,
   attributeFields,
   fieldOptions,
+  fieldSearches,
   labels,
+  singleValueOps,
   disabled,
   depth,
 }: {
@@ -218,7 +382,9 @@ function RuleNode({
   builtinFields: RuleBuilderBuiltinField[];
   attributeFields: RuleAttributeField[];
   fieldOptions: RuleFieldOptions;
+  fieldSearches: RuleFieldSearches;
   labels: Required<RuleBuilderLabels>;
+  singleValueOps: readonly string[];
   disabled: boolean;
   depth: number;
 }): ReactNode {
@@ -227,7 +393,7 @@ function RuleNode({
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <span>{labels.matchAll}</span>
         <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onChange(defaultCondition(builtinFields))}>
-          <Plus className="mr-1 h-3 w-3" /> Add condition
+          <Plus className="mr-1 h-3 w-3" aria-hidden="true" /> {labels.addCondition}
         </Button>
         <Button
           type="button"
@@ -238,7 +404,7 @@ function RuleNode({
             onChange({ kind: 'group', op: 'AND', children: [defaultCondition(builtinFields)] })
           }
         >
-          <Plus className="mr-1 h-3 w-3" /> Add group
+          <Plus className="mr-1 h-3 w-3" aria-hidden="true" /> {labels.addGroup}
         </Button>
       </div>
     );
@@ -253,7 +419,9 @@ function RuleNode({
           builtinFields={builtinFields}
           attributeFields={attributeFields}
           fieldOptions={fieldOptions}
+          fieldSearches={fieldSearches}
           labels={labels}
+          singleValueOps={singleValueOps}
           disabled={disabled}
           onRemove={() => onChange({ kind: 'all' })}
         />
@@ -271,7 +439,7 @@ function RuleNode({
               })
             }
           >
-            <Plus className="mr-1 h-3 w-3" /> Combine with…
+            <Plus className="mr-1 h-3 w-3" aria-hidden="true" /> {labels.combineWith}
           </Button>
         </div>
       </div>
@@ -292,19 +460,22 @@ function RuleNode({
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <Select
-          className="w-24"
+          className="w-36"
           value={node.op}
           disabled={disabled}
+          aria-label={labels.groupOperatorLabel}
           onChange={(e) => onChange({ ...node, op: e.target.value as 'AND' | 'OR' })}
         >
-          <option value="AND">ALL of</option>
-          <option value="OR">ANY of</option>
+          <option value="AND">{labels.groupAll}</option>
+          <option value="OR">{labels.groupAny}</option>
         </Select>
-        <span className="text-xs text-muted-foreground">the following conditions:</span>
+        <span className="text-xs text-muted-foreground">{labels.groupSuffix}</span>
       </div>
-      <div className="flex flex-col gap-2 border-l-2 border-line pl-3">
+      {/* One rule between a group's children, not a ruled-off column or a box around them
+          (issue #1503, K3); the indent carries the nesting. */}
+      <div data-slot="rule-group-children" className="flex flex-col divide-y divide-border pl-4">
         {node.children.map((child, idx) => (
-          <div key={idx} className="flex items-start gap-2">
+          <div key={idx} className="flex items-start gap-2 py-2 first:pt-0">
             <div className="flex-1">
               <RuleNode
                 node={child}
@@ -312,17 +483,26 @@ function RuleNode({
                 builtinFields={builtinFields}
                 attributeFields={attributeFields}
                 fieldOptions={fieldOptions}
+                fieldSearches={fieldSearches}
                 labels={labels}
+                singleValueOps={singleValueOps}
                 disabled={disabled}
                 depth={depth + 1}
               />
             </div>
-            <Button type="button" size="icon" variant="ghost" disabled={disabled} onClick={() => removeChild(idx)}>
-              <Trash2 className="h-3 w-3" />
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              disabled={disabled}
+              aria-label={labels.removeChild}
+              onClick={() => removeChild(idx)}
+            >
+              <Trash2 className="h-3 w-3" aria-hidden="true" />
             </Button>
           </div>
         ))}
-        <div className="flex gap-2">
+        <div className="flex gap-2 pt-2">
           <Button
             type="button"
             size="sm"
@@ -335,7 +515,7 @@ function RuleNode({
               })
             }
           >
-            <Plus className="mr-1 h-3 w-3" /> Condition
+            <Plus className="mr-1 h-3 w-3" aria-hidden="true" /> {labels.addChildCondition}
           </Button>
           {depth < 4 ? (
             <Button
@@ -353,7 +533,7 @@ function RuleNode({
                 })
               }
             >
-              <Plus className="mr-1 h-3 w-3" /> Group
+              <Plus className="mr-1 h-3 w-3" aria-hidden="true" /> {labels.addChildGroup}
             </Button>
           ) : null}
         </div>
@@ -368,7 +548,9 @@ function ConditionRow({
   builtinFields,
   attributeFields,
   fieldOptions,
+  fieldSearches,
   labels,
+  singleValueOps,
   disabled,
   onRemove,
 }: {
@@ -377,13 +559,50 @@ function ConditionRow({
   builtinFields: RuleBuilderBuiltinField[];
   attributeFields: RuleAttributeField[];
   fieldOptions: RuleFieldOptions;
+  fieldSearches: RuleFieldSearches;
   labels: Required<RuleBuilderLabels>;
+  singleValueOps: readonly string[];
   disabled: boolean;
   onRemove: () => void;
 }): ReactNode {
-  const numeric = isNumericField(condition.field, builtinFields);
+  const t = useTranslation('core');
+  const numeric = isNumericField(condition.field, builtinFields, attributeFields);
   const ops = opsForField(condition.field, builtinFields);
   const options = condition.field.kind === 'builtin' ? fieldOptions[condition.field.key] : undefined;
+  const search = condition.field.kind === 'builtin' ? fieldSearches[condition.field.key] : undefined;
+
+  // An attribute may hold several numbers, and *is* then reads all of them; a built-in amount is one.
+  const oneNumber = numeric && condition.field.kind === 'builtin';
+  const oneChoice = ONE_VALUE_OPS.has(condition.op) || singleValueOps.includes(condition.op);
+  const shape = valueShape(condition.op, oneNumber, singleValueOps, condition.values.length);
+  const { inputs, message } = useConditionValues({
+    values: condition.values,
+    // Several choices of a list are the picker's; the fields below are for typed values and one choice.
+    shape: options && !oneChoice ? 'none' : shape,
+    numeric,
+    storeNumbers: condition.field.kind === 'builtin',
+    operatorLabel: OPERATOR_LABEL_KEYS[condition.op] ? t(OPERATOR_LABEL_KEYS[condition.op]!) : condition.op,
+    valueLabel: labels.valuesLabel,
+    placeholder: options
+      ? labels.valuesPlaceholder
+      : shape === 'list'
+        ? labels.valuesListPlaceholder
+        : numeric
+          ? ''
+          : labels.valuesInputPlaceholder,
+    disabled,
+    options,
+    unlistedLabel: labels.valuesUnlisted,
+    onChange: (values) => onChange({ ...condition, values }),
+  });
+
+  const onOpChange = (op: string): void => {
+    // The values the next operator reads; the rest would be kept unseen.
+    const next = valueShape(op, oneNumber, singleValueOps, condition.values.length);
+    const values =
+      next === 'none' ? [] : next === 'one' ? condition.values.slice(0, 1) : next === 'two' ? condition.values.slice(0, 2) : condition.values;
+    onChange({ ...condition, op, values });
+  };
 
   const onFieldChange = (selected: string): void => {
     const field: StructuralRuleField = selected.startsWith('attribute:')
@@ -396,7 +615,13 @@ function ConditionRow({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Select className="w-44" value={fieldKey(condition.field)} disabled={disabled} onChange={(e) => onFieldChange(e.target.value)}>
+      <Select
+        className="w-56"
+        value={fieldKey(condition.field)}
+        disabled={disabled}
+        aria-label={labels.fieldLabel}
+        onChange={(e) => onFieldChange(e.target.value)}
+      >
         <optgroup label={labels.builtinGroup}>
           {builtinFields.map((f) => (
             <option key={f.key} value={`builtin:${f.key}`}>
@@ -415,18 +640,19 @@ function ConditionRow({
         ) : null}
       </Select>
       <Select
-        className="w-28"
+        className="w-44"
         value={condition.op}
         disabled={disabled}
-        onChange={(e) => onChange({ ...condition, op: e.target.value })}
+        aria-label={labels.operatorLabel}
+        onChange={(e) => onOpChange(e.target.value)}
       >
         {ops.map((op) => (
           <option key={op} value={op}>
-            {op}
+            {OPERATOR_LABEL_KEYS[op] ? t(OPERATOR_LABEL_KEYS[op]) : op}
           </option>
         ))}
       </Select>
-      {options ? (
+      {options && !oneChoice ? (
         // Not a native `<select multiple>`: its only way to pick a second
         // option is ctrl-click, which most people have never been taught, and
         // one stray click silently drops everything already selected. It also
@@ -444,19 +670,25 @@ function ConditionRow({
           // Worth it wherever the set can be long; harmless when it is short.
           searchable
           searchPlaceholder={labels.valuesSearchPlaceholder}
+          // A stored value the reader's list does not hold stays in the condition.
+          unlistedLabel={labels.valuesUnlisted}
+          selectedSummary={(count) => t('ruleBuilder.values.selected', { count })}
+          {...(search ? { onSearchChange: search.onSearch, searchState: search.state } : {})}
         />
       ) : (
-        <Input
-          className="w-48"
-          value={valuesToText(condition.values)}
-          disabled={disabled}
-          placeholder={numeric ? '0' : 'value(s), comma-separated'}
-          onChange={(e) => onChange({ ...condition, values: textToValues(e.target.value, numeric) })}
-        />
+        inputs
       )}
-      <Button type="button" size="icon" variant="ghost" disabled={disabled} onClick={onRemove}>
-        <Trash2 className="h-3 w-3" />
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={labels.removeCondition}
+        onClick={onRemove}
+      >
+        <Trash2 className="h-3 w-3" aria-hidden="true" />
       </Button>
+      {message}
     </div>
   );
 }

@@ -2,7 +2,8 @@
 
 **Open this before composing a module** — registering its services, publishing or resolving a
 port, declaring a lifecycle edge, wiring routes/workers/subscribers, or writing an install
-hook. One of the bodies `AGENTS.md` routes to; it is the single home for these rules, so never
+hook — and before sharing code between a module's backend and admin layers (§ *Backend, admin
+and the neutral layers*). One of the bodies `AGENTS.md` routes to; it is the single home for these rules, so never
 restate them in `AGENTS.md` or in a tool-specific pointer file.
 
 **A module is composed by the kernel container, not by a composition root.** Every core
@@ -16,6 +17,83 @@ never add a "module options" object for something the module can read itself.
 2. **Ports you own** — `ctx.di.providePort('<name>', …)` for anything another module resolves.
    It wraps the registration in a transient gate on the module's effective state, so a caller
    gets the 503 `MODULE_DISABLED` envelope instead of a half-executed operation (Principle XVII).
+2a. **A write port is the port of its aggregate, never the port of a request** (ruling D-293.1,
+   OD-2, `specs/186-aggregate-ports/`). When another module, an overlay or an integration needs to
+   write an aggregate you own, **extend that aggregate's write port**; do not publish a new port
+   shaped by the one call somebody asked for. That shape is what this item exists to stop: three
+   Organization write ports were published in one month, and Organization still could not be
+   re-parented or moderated from server code.
+   1. **One per aggregate**, named `<aggregate>CommandPort` — container name and interface alike —
+      declared in your contracts file beside the aggregate's read port, with the `Container name:`
+      marker. An extensible host (`CUSTOM_FIELD_HOST_BINDINGS`) has exactly one.
+   2. **Each method runs exactly one of your Commands** — the one your admin route for that
+      operation runs, from the same factory under `src/backend/commands/`, so the port fires the same
+      command hooks and writes the same audit entry as the admin path. If the admin path is not a
+      Command yet, convert it first, on both paths, keeping its audit action string (Principle
+      XIII). Whatever the route does outside its write — a notice, a cache invalidation, a reindex —
+      moves to where the port call reaches it too.
+   3. **The actor is ambient**; there is no `actorAdminUserId` parameter. A worker calls under
+      `withSystemScope(reason)` or `withSystemScopeActingFor(adminUserId, reason)`, a detached caller
+      opens a scope with `enterSystemScope` (item 10a). A call with no administrator is the existing
+      `system` actor — there is no `automation` actor kind (D-293.6) — and the integration names
+      itself with a `source` code in the call's options, recorded in the audit entry.
+   4. **The last parameter is the shared options object** (`extensions`, `expectedVersion`,
+      `source`). Its contract type is `AggregateCommandOptions` (`specs/186-aggregate-ports/`
+      `data-model.md`); `OrganizationCommandPortOptions` is today's form of it and becomes its alias.
+   5. **Refusals are your admin route's**, as the platform's `HttpError` with its `code`. A status
+      change whose callers answer a third party (a payment callback) may return its refusals as an
+      outcome type instead, and says so in the method's JSDoc.
+   6. **No permission check, no reads, no optional methods.** The caller is the gate, so the port is
+      never resolved for a customer-facing route; reads belong on the read port; an optional method
+      is refused (D-97.3, `check:port-shape`).
+   7. **A call is its own Command transaction**, made after the caller's own commit. Atomicity with
+      another module's write is a `beforeCommit` command hook, not a port call.
+   8. **Say what happens when you are off**, in the port's JSDoc, in `module-activation.md`'s words.
+      A consumer declares the edge (item 4, or `refuses-without` under item 4a), resolves the port
+      per use (item 3) and never wraps the call in a bare `catch` (item 7).
+   9. **A capability port beside it** is allowed only for semantics the aggregate port does not
+      have — a bulk report, an announcement, a child-Command factory for your own Commands — and
+      its JSDoc says which. A port superseded by an aggregate port delegates to it and is
+      deprecated.
+   10. **A published method changes incompatibly only after one release that deprecated it**
+       (D-293.3, OD-4), and the one exception is a ruled break (D-293.7). The tiers, the deprecation
+       grammar and the exception are `contract-surface.md`'s, which is their single home.
+
+   The port's doc block opens with the container name, the owner and this item's three promises —
+   one audited Command per method with the ambient actor, no permission checked, called after
+   your own commit — and then the owner-off sentence of sub-item 8.
+2b. **A record you own can be merged; a record you reference must follow** (`specs/192-organization-merge/`,
+   D-299). The platform merges two records of one host type (`organization`, `project`): the loser is
+   archived with a pointer to the survivor, and every module holding a reference to it moves its own
+   rows, in its own step, through its own audited Commands — never another module's tables.
+   1. **A persisted property that references a host is declared by its own module** — any
+      `organizationId`, `organizationIds`, `*OrganizationId(s)`, or `projectId` / `*ProjectId` outside
+      `projects`, the key of a side table on a host (`extends`) whatever it is called, plus a
+      polymorphic column (`scope = 'organization'`) — in the manifest's
+      `merge.participates`, with a disposition per reference (`re_point`, `union`, `survivor_wins`,
+      `survivor_wins_fill_gaps`, `sum`, `stricter`, `kept`) and a phase of the host's.
+      `check:merge-participation` fails the build for an undeclared one, and the platform refuses a
+      merge start (`409 RECORD_MERGE_PARTICIPATION_INCOMPLETE`) while an effectively present module
+      holds one, an overlay module included; `endora generate` warns an instance about its own. A
+      participation of only `kept` and plain `survivor_wins` writes nothing and needs
+      no phase and no participant.
+   2. **A participation that moves rows registers its participant** —
+      `ctx.merge.participate(host, key, participant)` under the declared key; composition refuses a
+      declaration without its registration and the reverse. The participant
+      (`MergeParticipant` in `@endora-commerce/contracts`) previews what is still the loser's and
+      moves at most `batchSize` rows per `applyBatch`, in **one** Command of its own
+      (`<prefix>.merge_reassign`, irreversible, no event, audit `objectType` = host type,
+      `objectId` = survivor, `stateAfter = { mergeId, loserId, moved, ids }`), consuming loser-side
+      state so a re-run never duplicates. It checks no permission and no presence: the host's start
+      was the gate, and the runner never calls a module that is off — its step is deferred and runs
+      when the module is back. Prove it with `expectMergeParticipant`
+      (`@endora-commerce/test-kit/merge`). Where the owner has an aggregate port, the same Command is
+      also published on it (item 2a).
+   3. **The host module** declares `merge.hosts` and registers `ctx.merge.host(type, impl)`; it owns
+      the preview, the start / cancel / resume / finalize Commands (calling the root-registered
+      `recordMergeService`), the archive pointer and the `<host>.merged.v1` event. Its own records
+      are moved by its structure step, declared under the reserved key `host-structure`.
+
 3. **Reading someone else's port** — `lazyPort<T>(ctx, 'literalPortName')`. **Never resolve a
    port into a singleton**: Awilix strict mode refuses the capture, and it is right to — a
    captured gate keeps answering after its owner is switched off. The name must be a **string
@@ -73,6 +151,11 @@ never add a "module options" object for something the module can read itself.
    carries the reasoning and the bound.
 5. **Routes, workers, subscribers** — `ctx.routes` / `ctx.worker` / `ctx.subscribe`. These
    already apply the gating wrappers; do not call `defineModuleRoutes` and friends by hand.
+   **A decision other modules take part in** is a policy point, not a port: the owner binds it
+   with `ctx.policyPoint`, a contributor registers with `ctx.policyParticipants` and declares the
+   same entry in its manifest's `policyContributions`. A participant decides and never writes.
+   The rules — combiners, budgets, failure treatment, origin tiers and the package grant — are
+   `docs/docs/architecture/kernel.md` § *Policy points* (`specs/188-policy-points/`).
 6. **Settings your module owns** — read them through `settingsReadPort` inside the module.
    A knob a root resolves on the module's behalf is a knob that drifts between the two roots,
    and repeatedly did.
@@ -232,6 +315,71 @@ never add a "module options" object for something the module can read itself.
    `check:subscribe-seam`, `check:entry-presence`, and
    `pnpm --filter backend exec vitest run test/contract/kernel/harness-parity.test.ts`
    (drift between the two composition roots, as an explicit draining ledger).
+
+## Backend, admin and the neutral layers
+
+**A module package compiles in two runtimes, and neither layer imports the other** (issue
+#2745). `src/backend/` runs in Node and is compiled by `tsconfig.json` / `tsconfig.build.json`;
+`src/admin/` and `src/admin-ui/` are a browser bundle compiled by `tsconfig.ui.json`, with the
+DOM lib and no `node` types (feature 091, R12). A `tsconfig` program compiles every file an
+import reaches, so one import across the line puts the other runtime into the program. **Tests
+count**: a test is part of a program like any other file. A backend test may not import admin
+code, and an admin test may not import backend code.
+
+**When both layers need the same code at run time, it lives in a neutral layer.** If only one
+layer needs it at run time, it stays in that layer, and so does its test. A test that crosses
+only to compare two copies, one per layer, is split: each layer's test pins its own copy to the
+same literal.
+
+**The neutral layers are the ones that already exist; there is no new catch-all.** When the
+shared code is none of the kinds the table names, the module uses **`src/neutral/`**, the one
+name this convention gives. Adding it is a layer like any other: register `['neutral',
+'./neutral']` in `LAYER_SUBPATHS` (`backend/scripts/lib/module-package-manifest.ts`) and a
+meaning in `MODULE_SUBPATH_MEANINGS` (`backend/scripts/lib/package-identity-files.ts`) in the
+same merge request, because `layerInventoryOf` refuses a `src/<layer>/` directory that is not
+mapped.
+
+**The rule for a neutral layer is the same for each of them:**
+
+- it holds pure code;
+- it imports only its own neutral layers, the package's own JSON bundles, and
+  `@endora-commerce/contracts`; a test of the layer may add `vitest`;
+- it uses nothing that needs Node or a DOM, whether by import or as an ambient global;
+- it never imports the admin or the backend layer.
+
+A neutral layer is **not** a UI-program layer: it is not in `UI_PROGRAM_LAYER_DIRECTORIES` or in
+any `tsconfig.ui.json`'s `include`. The backend program compiles it as part of `src/**`, and
+every admin program that imports it compiles it through that import, under `types: []`. Both
+programs must type-check it, and that is what catches an ambient global such as `process` or
+`document`. `check:module-layers` holds the imports.
+
+**It is not open to another module either.** None of the neutral layers is in
+`FOREIGN_CONSUMPTION_SUBPATHS`, so another module that reaches one is a counted reach under
+`check:module-boundary`. Code another module needs goes on a port (item 3).
+
+| Layer | Where | What it is | Who may import it | Held by |
+| --- | --- | --- | --- | --- |
+| `backend` | `src/backend/` | The composition root and everything it registers (Node) | The module's own backend; its manifest, lazily (item 9); its `./install` re-exports; its migrations. Not the admin side | `check:module-layers` (`admin-imports-backend`) |
+| `admin`, `admin-ui` | `src/admin/`, `src/admin-ui/` | The admin contribution and the components published for other modules' screens (browser) | The admin side; `admin-ui` also another module's admin (D-191). Not the backend | `check:module-layers` (`backend-imports-admin`) |
+| `document` | `src/document/` | Neutral. React-free document texts and key maps (`quote_requests`' quote PDF texts, issue #2582) | The module's own backend and admin | `check:module-layers` (`neutral-layer-import`) |
+| `neutral` | `src/neutral/` | Neutral. Any other code both layers run, when no other name fits. No module has it yet | The module's own backend and admin | `check:module-layers` (`neutral-layer-import`) |
+| `email` | `src/email/` | Neutral. The e-mail renderers of the module's own blocks (`specs/141-module-block-renderers/contracts/block-renderers.md` §1, §3). The precedent; its allowed set also has `@endora-commerce/email-components/render/*` | The module's own backend and admin | `check:block-renderers` (`email-layer-import`) |
+| `ports` | `src/ports/` | Type-only port interfaces other modules resolve this one through | The backend of this module and of others; `./install` consumers. Not the admin side: ports name `@mikro-orm/postgresql` and platform types, so the layer is **not** neutral | Text only |
+| manifest | `src/manifest.ts` | The module's declaration. It lazily `import()`s backend bodies (install, demo, CLI), so it is **not** neutral | Every layer's tests, and the backend. Not admin run-time code: a bundle following its lazy imports would carry the backend | Text only; the check sees one hop, not this transitive one |
+| `i18n` | `<package>/i18n/` | The translation bundles (JSON), at the package root | Every layer, the neutral ones included | Nothing to judge |
+| `contracts` | `src/contracts/` | The module's own vendor contract module (`specs/134-paid-module-extraction/` E5). No module has it yet | The module's own backend and admin | Text only |
+| `install` | `src/install/` | Re-exports of backend factories for another module's install hook (item 9a) | Another module's `installHook`. Not the admin side | Text only |
+| `migrations` | `src/migrations/` | Schema migrations (Node) | The platform's migrator; the module's own backend tests. Not the admin side | Text only |
+| `test-support` | `src/test-support/` | Development-only test doubles and fixtures | Tests only. Not run-time code | Text only |
+| `storefront` | `src/storefront/` | Storefront block renderers (spec 141 §2) | The storefront's generated registry | `check:block-renderers` |
+
+**`check:module-layers` reads every specifier shape**: `import`, `import type`, `export … from`,
+dynamic `import()`, `import()` types, `require()` and the path given to `vi.mock` and its
+siblings. It also reads both spellings, a relative path and the package's own name
+(`@endora-commerce/mod-<id>/backend`, `/admin`, or a deep path below either). It judges one
+hop; the transitive manifest case in the table is the stated gap. Its row in
+`check-inventory.md` lists its findings and exit codes. Overlay modules under
+`backend/src/apps/` have a flat layout and no layers, so it does not read them.
 
 Full guide, including the contribution-point rules and the request scope:
 `docs/docs/architecture/kernel.md`.

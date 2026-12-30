@@ -111,4 +111,45 @@ describe('SmtpMailer — a real SMTP send', () => {
     expect(message.data).toMatch(/Content-Type: application\/pdf; name=invoice-FV_1_2026\.pdf/);
     expect(message.data.replace(/\r\n/g, '')).toContain(pdf.toString('base64'));
   });
+
+  // Feature 169 (T093): the contact form's Reply-To is the shopper's address.
+  it('hands a Reply-To over as the Reply-To header, and none when it is absent', async () => {
+    const mailer = new SmtpMailer(`smtp://127.0.0.1:${sink.port}`);
+    const before = sink.received.length;
+
+    await mailer.send({
+      messageId: '<cms-contact.1@endora.test>',
+      to: 'shop@example.com',
+      subject: 'Contact form',
+      text: 'A message',
+      replyTo: 'shopper@example.com',
+    });
+    await mailer.send({
+      messageId: '<cms-contact.2@endora.test>',
+      to: 'shop@example.com',
+      subject: 'Contact form',
+      text: 'A message',
+    });
+
+    const [withReplyTo, without] = sink.received.slice(before);
+    expect(withReplyTo?.data).toMatch(/^Reply-To: shopper@example\.com$/m);
+    expect(without?.data).not.toMatch(/^Reply-To:/m);
+  });
+
+  // Issue #3029: the address a mail program's own unsubscribe button uses (RFC 8058).
+  it('hands an unsubscribe address over as List-Unsubscribe with the one-click header, and neither when it is absent', async () => {
+    const mailer = new SmtpMailer(`smtp://127.0.0.1:${sink.port}`);
+    const before = sink.received.length;
+    const url = 'https://shop.example/pl/consent/withdraw/one-click?token=sealed_Token-1';
+
+    await mailer.send({ messageId: '<review.1@endora.test>', to: 'buyer@example.com', subject: 'Review', text: 'A message', listUnsubscribe: { url } });
+    await mailer.send({ messageId: '<review.2@endora.test>', to: 'buyer@example.com', subject: 'Review', text: 'A message' });
+
+    const [withAddress, without] = sink.received.slice(before);
+    // A long header is folded on the wire; unfolded, it is one line.
+    const unfolded = withAddress!.data.replace(/\r\n[ \t]+/g, ' ');
+    expect(unfolded).toMatch(new RegExp(`^List-Unsubscribe: <${url.replace(/[.?/]/g, '\\$&')}>$`, 'm'));
+    expect(unfolded).toMatch(/^List-Unsubscribe-Post: List-Unsubscribe=One-Click$/m);
+    expect(without?.data).not.toMatch(/^List-Unsubscribe/m);
+  });
 });

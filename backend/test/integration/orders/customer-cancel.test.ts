@@ -82,7 +82,7 @@ describe('a buyer cancels their own order (085 Phase F)', () => {
       statusOnSuccess: 'paid',
       statusOnFailure,
     });
-    await em.persistAndFlush(method);
+    await em.persist(method).flush();
     return method;
   }
 
@@ -193,14 +193,13 @@ describe('a buyer cancels their own order (085 Phase F)', () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.stateBefore).toEqual({ status: 'new' });
     expect(entries[0]?.stateAfter).toEqual({ status: 'cancelled' });
-    // The platform's one existing convention for a self-service customer
-    // action, as `returns` established it: no admin acted, and the customer
-    // account is carried on the impersonation column. The honest model is a
-    // dedicated actor column; it is a separate feature (research R14) because
-    // adding it here without migrating `returns` and every reader would leave
-    // two conventions for one fact.
+    // Since 0.113.0 the transition is a Command (`specs/186-aggregate-ports/`
+    // R-18.2), and the bus records a customer acting for themselves on the
+    // dedicated column (`specs/170-organization-roles/` R-21): no admin acted,
+    // and no impersonation happened.
     expect(entries[0]?.actorAdminUserId ?? null).toBeNull();
-    expect(entries[0]?.impersonatedCustomerAccountId).toBe(TEST_CUSTOMER_ID);
+    expect(entries[0]?.impersonatedCustomerAccountId ?? null).toBeNull();
+    expect(entries[0]?.actorCustomerAccountId).toBe(TEST_CUSTOMER_ID);
   });
 
   /**
@@ -220,9 +219,12 @@ describe('a buyer cancels their own order (085 Phase F)', () => {
     expect(refused.statusCode).toBe(409);
     expect(refused.code).toBe(ERROR_CODES.ORDER_NOT_CANCELLABLE);
     expect((await orderNow(orderId)).status).toBe('shipment_sent');
-    // The point of the refusal: the goods are in transit and their stock stays
-    // allocated against the order that dispatched them.
-    expect((await allocationsOf(orderId))[0]!.releasedAt ?? null).toBeNull();
+    // The point of the refusal: the goods are in transit. Since #3841 sending
+    // them took their pieces off the stock, so the allocation is consumed, not
+    // given back: a cancellation could not have returned them either.
+    const [allocation] = await allocationsOf(orderId);
+    expect(allocation!.consumedAt ?? null).not.toBeNull();
+    expect(allocation!.releasedAt?.getTime()).toBe(allocation!.consumedAt?.getTime());
     // And the buyer's own page never offered the control.
     expect((await readAsBuyer(orderId)).body.data['customerCancellable']).toBe(false);
   });

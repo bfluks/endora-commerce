@@ -1,6 +1,4 @@
 import type { ReactNode } from 'react';
-import Link from 'next/link';
-import { redirect } from 'next/navigation';
 import {
   addOrderComment,
   cancelMyOrder,
@@ -13,29 +11,61 @@ import {
 } from '../../../../lib/api/orders';
 import { retryOrderPayment } from '../../../../lib/api/payments';
 import { offersCancellation } from '../../../../lib/order-cancel';
-import { offersPaymentRetry, paymentRetryDestination } from '../../../../lib/payment-retry';
-import { getReturnable } from '../../../../lib/api/returns';
-import { listMyOrderInvoices, invoiceDownloadUrl } from '../../../../lib/api/invoices';
+import { isClosedOrder, offersPaymentRetry, paymentRetryDestination } from '../../../../lib/payment-retry';
+import { getReturnable, getWithdrawalAvailability } from '../../../../lib/api/returns';
+import { isPastStatutoryPeriod, withdrawalDate, withdrawalHref } from '../../../../lib/returns/withdrawal';
+import type { WithdrawalAvailability } from '@endora-commerce/contracts';
+import { mayStartReturn, orderReturnAction, type OrderReturnAction } from '../../../../lib/returns/returnForm';
+import { getMe } from '../../../../lib/api/account';
+import { memberSession } from '../../../../lib/commerce-permissions';
+import { orderBuyerActions } from '../../../../lib/orders/order-actions';
+import { downloadLabelKey, getOrderTransferDetails, listMyOrderInvoices, invoiceDownloadUrl } from '../../../../lib/api/invoices';
 import { getSessionCookie } from '../../../../lib/session';
 import { getServerContext } from '../../../../lib/server-context';
 import { StorefrontApiError } from '../../../../lib/api/client';
-import { formatMoney } from '../../../../lib/i18n/money';
+import { isRecordId } from '../../../../lib/record-id';
 import { tForLocale } from '../../../../lib/i18n/messages';
-import { resolvePaymentReturnNotice } from '../../../../lib/orders/payment-return-notice';
+import { paymentJustReceived, resolvePaymentReturnNotice } from '../../../../lib/orders/payment-return-notice';
+import { readAmountSide } from '../../../../lib/orders/amount-side';
+import { isJustPlaced, justPlacedOrderHref } from '../../../../lib/orders/just-placed';
+import { OrderDeliveryAndPayment } from '../../../../components/orders/OrderDeliveryAndPayment';
+import { OrderItemsTable } from '../../../../components/orders/OrderItemsTable';
+import { SentWithdrawals } from '../../../../components/returns/SentWithdrawals';
+import { TransferDetails } from '../../../../components/checkout/TransferDetails';
+import { OrderPayerLine } from '../../../../components/account/PaidOrders';
 import { PurchaseTracker } from '../../../../components/analytics/EcommerceTrackers';
+import { AmountDueNotice, amountStillDue } from '../../../../components/account/AmountDueNotice';
 import { purchaseTrackingPayload } from '../../../../lib/analytics/purchase-eligibility';
 import type { Metadata } from 'next';
+import { localeRedirect } from '../../../../lib/i18n/navigation';
+import { ORDER_ERRORS, paymentRetryRefusedHref } from '../../../../lib/orders/order-errors';
+import { encodeLeftOut, readLeftOut } from '../../../../lib/orders/left-out';
+import { OrderLeftOutNotice } from '../../../../components/orders/OrderLeftOutNotice';
+import { LocalizedLink } from '../../../../lib/i18n/localized-link';
+import { format } from '../../../../lib/i18n/format';
+import { codeLabel, richText } from '../../../../lib/account/labels';
+import { TableScroll } from '../../../../components/TableScroll';
+import { formatDayAndTime } from '../../../../lib/i18n/moment';
+import { recordTitle } from '../../../../lib/seo/page-title';
 
 /**
  * Not indexed (`specs/098-storefront-ssr-seo-a11y-suite/`, FR-010): an
  * authenticated or transactional surface, of no use to a crawler and not a
  * page a search result should ever land a buyer on.
  */
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const title = await recordTitle(async () => {
+    const session = await getSessionCookie();
+    if (!session || !isRecordId(id)) return null;
+    return ['account.paidOrders.heading.detail', { number: (await getMyOrder(session, id)).businessId }];
+  }, 'account.orders.heading');
+  return { title, robots: { index: false, follow: false } };
+}
 
 /**
- * Order confirmation page (T158). Renders the order the buyer just placed
- * (or any prior order they own). The page also surfaces the `nextAction`
+ * A buyer's order (T158): the one just placed, which the page thanks for, or any
+ * prior one, headed by its number (issue #3286). The page also surfaces the `nextAction`
  * the backend returned — for the bank-transfer driver this is
  * `awaiting_transfer` and the page tells the buyer what to do next.
  */
@@ -52,30 +82,48 @@ export default async function OrderConfirmationPage({
    * said nothing. Issue #264 needed the same channel for a refused payment.
    *
    * Issue #274 then made this page where every payment gateway returns the
-   * buyer, so it also reads why they are back (`payment`).
+   * buyer, so it also reads why they are back (`payment`). Issue #3286 —
+   * `placed` says the order was placed a moment ago (`lib/orders/just-placed.ts`).
    *
    * Kept optional: Next.js always passes it to a page, but the fallback costs
    * nothing and the destructure cannot throw on a caller that does not.
    */
-  searchParams?: Promise<{ payment?: string; error?: string }>;
+  searchParams?: Promise<{
+    payment?: string;
+    error?: string;
+    placed?: string;
+    /** Issue #3558 — what ordering again left out (`lib/orders/left-out.ts`), and where the rest went. */
+    leftOut?: string;
+    cartId?: string;
+    rfqId?: string;
+  }>;
 }): Promise<ReactNode> {
   const session = await getSessionCookie();
   const { id } = await params;
-  const { payment: paymentReturn, error: actionError } = (await searchParams) ?? {};
-  if (!session) redirect(`/login?next=/orders/${id}`);
+  const { payment: paymentReturn, error: actionError, placed, leftOut, cartId, rfqId } = (await searchParams) ?? {};
+  if (!session) {
+    // The marker comes back from the sign-in, so its query is encoded.
+    return await localeRedirect(`/login?next=${placed === '1' ? encodeURIComponent(justPlacedOrderHref(id)) : `/orders/${id}`}`);
+  }
+
+  const { locale, ctx, modules, timeZone } = await getServerContext();
+  const t = tForLocale(locale);
+  const actionErrorKey = ORDER_ERRORS.errorKey(actionError?.trim());
+
+  const notFound = (
+    <div className="b2b-auth">
+      <h1>{t('account.order.notFound.heading')}</h1>
+      <p className="b2b-auth__error">{t('account.order.notFound.body')}</p>
+    </div>
+  );
+  // Issue #749 — an id that cannot name an order is not asked for: the API answers it 500.
+  if (!isRecordId(id)) return notFound;
 
   let order;
   try {
     order = await getMyOrder(session, id);
   } catch (err) {
-    if (err instanceof StorefrontApiError && err.status === 404) {
-      return (
-        <div className="b2b-auth">
-          <h1>Order not found</h1>
-          <p className="b2b-auth__error">We couldn&apos;t find that order.</p>
-        </div>
-      );
-    }
+    if (err instanceof StorefrontApiError && err.status === 404) return notFound;
     throw err;
   }
 
@@ -86,9 +134,7 @@ export default async function OrderConfirmationPage({
     comments = [];
   }
 
-  const { locale } = await getServerContext();
-  const t = tForLocale(locale);
-  const paymentNotice = resolvePaymentReturnNotice(paymentReturn, order.paymentStatus);
+  const paymentNotice = isClosedOrder(order.status) ? null : resolvePaymentReturnNotice(paymentReturn, order.paymentStatus);
   /**
    * The GA4 `purchase` conversion for this order (issue #277).
    *
@@ -108,7 +154,7 @@ export default async function OrderConfirmationPage({
    */
   const purchase = purchaseTrackingPayload(order);
   // Terminal orders close commenting; a pending payment surfaces a Pay CTA.
-  const isTerminal = order.status === 'completed' || order.status === 'cancelled';
+  const isTerminal = isClosedOrder(order.status);
   // Deliberately narrow, and it stays narrow after feature 085 widened the two
   // predicates below it: this is the "we are waiting for your money" hint, and
   // an order whose payment was declined gets the stronger retry hint instead —
@@ -116,29 +162,63 @@ export default async function OrderConfirmationPage({
   // order is always a gateway order and `canRetryPayment` is always true for
   // it. Widening this would print both.
   const awaitingPayment = !isTerminal && order.paymentStatus === 'awaiting_payment';
-  // Issue #264 — deliberately not gated on `isTerminal`. It was written when
-  // the settlement ingress applied a `status_on_failure` seeded `cancelled`
-  // everywhere, so a declined card left a terminal-looking order the buyer
-  // still owed money on. Feature 085 holds such an order at `on_hold` instead,
-  // which is not terminal — but the decision is unchanged, because the server
-  // owns it and the storefront must not re-derive a lifecycle rule. See
-  // `lib/payment-retry.ts`.
+  // Issue #3291 — read from the order's payment method: `nextAction` is only on the reply to the
+  // placement, so a page that reads the order never saw it.
+  const byTransfer = order.paymentMethod.kind === 'bank_transfer';
+  // Issue #3757 — returns of an unpaid order pay nothing out: they lower what is left to pay.
+  const amountDue = amountStillDue(order);
+  const nothingLeft = amountDue !== undefined && amountDue.due <= 0;
+  const transfer = byTransfer && awaitingPayment && !nothingLeft ? await getOrderTransferDetails(session, order.id) : null;
+  // Issue #264 — a declined payment leaves the order open, so it can be paid again; an order that is
+  // over cannot. See `lib/payment-retry.ts`.
   const canRetryPayment = offersPaymentRetry(order);
   // Feature 085 (US3) — read, never derived. The rule needs the configured
   // status graph and the payment method's configured failure status, so the
   // platform decides it and sends the answer; see `lib/order-cancel.ts`.
   const canCancel = offersCancellation(order);
 
-  // Surface a return/complaint entry point directly on the order — only when the
-  // order is actually eligible (entered a completing status, items still
-  // returnable). Falls back to hidden on any error so the page never breaks.
-  let returnEligible = false;
-  try {
-    const returnable = await getReturnable(session, id);
-    returnEligible = returnable.eligible;
-  } catch {
-    returnEligible = false;
+  // Feature 170 (`specs/170-organization-roles/`, FR-057) — the member's role decides which of
+  // the order's actions are offered: *Order again → cart* with `carts.create`, *Order again →
+  // quote request* with `quote_requests.create` (WP-16), a return with `returns.create` (WP-14b).
+  // Read once for all three; a session that cannot be read keeps today's page, the API being the
+  // gate.
+  const member = memberSession(await getMe(session).catch(() => null));
+  const roleActions = orderBuyerActions(member);
+  // Issue #672 (Principle XVII item 5) — the clone into a quote request is `quote_requests`'s, and
+  // is offered only while it is present; both gates must allow.
+  const actions = {
+    ...roleActions,
+    cloneToQuote: roleActions.cloneToQuote && modules.isPresent('quote_requests'),
+  };
+
+  // Surface a return/complaint entry point directly on the order — a return when
+  // any line is returnable, a complaint when none is (feature 155, FR-018/FR-021:
+  // `eligible: false` with `no_returnable_lines` still takes a complaint), nothing
+  // otherwise. Falls back to hidden on any error so the page never breaks.
+  //
+  // Feature 170 (FR-052, FR-057): only for a member whose role holds `returns.create`. A session
+  // that cannot be read keeps today's entry — `POST /api/v1/returns` is the gate.
+  //
+  // Issue #672 — and only while `returns` is present: off, it is not even asked.
+  let returnAction: OrderReturnAction | null = null;
+  // Issue #905 — the consumer's right to withdraw, whatever their role: the backend answers it to
+  // the account that placed the order and to nobody else.
+  let withdrawal: WithdrawalAvailability | null = null;
+  // What they already withdrew from, also once nothing more can be.
+  let sentWithdrawals: WithdrawalAvailability | null = null;
+  if (modules.isPresent('returns')) {
+    const [returnable, availability] = await Promise.all([
+      getReturnable(session, id).catch(() => null),
+      getWithdrawalAvailability(session, id, ctx).catch(() => null),
+    ]);
+    returnAction = returnable ? orderReturnAction(returnable, order.id, locale, mayStartReturn(member)) : null;
+    withdrawal = availability?.available ? availability : null;
+    sentWithdrawals = availability;
   }
+
+  // Issue #904 — the totals on the side the shop shows this buyer prices on,
+  // read as the cart reads it: from the first line.
+  const side = await readAmountSide(order.items, ctx);
 
   // Invoices attached to this order (feature 047). Hidden when none are ready.
   let invoices: Awaited<ReturnType<typeof listMyOrderInvoices>> = [];
@@ -152,33 +232,60 @@ export default async function OrderConfirmationPage({
     <div className="b2b-auth max-w-[720px]">
       {/* Feature 049 — GA4 purchase (no-op unless Enhanced Ecommerce is on). */}
       {purchase ? <PurchaseTracker order={purchase} orderId={order.id} /> : null}
-      <h1>Thank you — order placed</h1>
-      <p className="b2b-auth__success">
-        Order <strong>{order.businessId}</strong> has been received.
-      </p>
+      {isJustPlaced({ placed, payment: paymentReturn }, order) ? (
+        <>
+          <h1>{t('account.order.heading')}</h1>
+          <p className="b2b-auth__success">
+            {richText(t('account.order.received'), { number: <strong>{order.businessId}</strong> })}
+          </p>
+        </>
+      ) : (
+        <h1>{format(t('account.paidOrders.heading.detail'), { number: order.businessId })}</h1>
+      )}
 
-      {actionError && actionError.trim().length > 0 ? (
+      {/* Issue #745 — `?error=` is a code; one this page does not know reads as its generic failure. */}
+      {actionErrorKey ? (
         <p role="alert" className="b2b-auth__error">
-          {actionError}
+          {t(actionErrorKey)}
         </p>
       ) : null}
+
+      <OrderLeftOutNotice
+        report={readLeftOut(leftOut, order.items)}
+        next={
+          cartId && isRecordId(cartId)
+            ? { href: `/checkout?cartId=${cartId}`, label: t('account.order.leftOut.toCheckout') }
+            : rfqId && isRecordId(rfqId)
+              ? { href: `/quote-requests/${rfqId}`, label: t('account.order.leftOut.toQuote') }
+              : null
+        }
+        locale={locale}
+      />
 
       {paymentNotice ? <p className="b2b-auth__hint">{t(paymentNotice)}</p> : null}
-
-      {order.nextAction?.kind === 'awaiting_transfer' ? (
-        <p>
-          Pay by bank transfer using the reference printed on the proforma invoice we&apos;ll
-          email shortly. We&apos;ll update the order once the payment clears.
+      {!isTerminal && paymentJustReceived(paymentReturn, order.paymentStatus) ? (
+        <p className="b2b-auth__success" role="status">
+          {t('orders.paymentReturn.paid')}
         </p>
       ) : null}
+
+      {/* `specs/182-related-payers/` FR-073 — who is billed, when it is not the buyer. */}
+      <OrderPayerLine payer={order.payer} locale={locale} />
+
+      <AmountDueNotice order={order} locale={locale} online={order.paymentMethod.kind === 'gateway'} />
+
+      {transfer ? <TransferDetails details={transfer} total={amountDue?.due ?? order.total} lowered={amountDue !== undefined} currency={order.currency} locale={locale} /> : null}
 
       {canRetryPayment ? (
         <div className="mb-6">
-          <p className="b2b-auth__hint">{t('order.payment.retry.hint')}</p>
+          <p className="b2b-auth__hint">
+            {order.paymentStatus === 'failed' ? `${t('order.payment.retry.hint')} ` : null}
+            {t('order.payment.retry.continues')}
+          </p>
           <form action={retryPaymentAction} className="mt-2 inline">
             <input type="hidden" name="id" value={order.id} />
             <button type="submit" className="btn btn--primary btn--sm">
-              {t('order.payment.retry.cta')}
+              {t(order.paymentStatus === 'failed' ? 'order.payment.retry.cta' : 'order.payment.retry.pay')}
             </button>
           </form>
         </div>
@@ -196,23 +303,44 @@ export default async function OrderConfirmationPage({
         </div>
       ) : null}
 
+      <SentWithdrawals availability={sentWithdrawals} locale={locale} />
+
+      {withdrawal ? (
+        <div className="mb-6">
+          <p className="b2b-auth__hint">
+            {withdrawal.periodEndsAt && !isPastStatutoryPeriod(withdrawal)
+              ? format(t('account.withdraw.orderHintUntil'), {
+                  date: withdrawalDate(withdrawal.periodEndsAt, locale, withdrawal.timeZone),
+                })
+              : t('account.withdraw.orderHint')}
+          </p>
+          <LocalizedLink href={withdrawalHref(order.id)} className="btn btn--outline mt-2">
+            {t('account.withdraw.here')}
+          </LocalizedLink>
+        </div>
+      ) : null}
+
       <div className="mb-6 flex flex-wrap gap-2">
-        <form action={reorderAction} className="inline">
-          <input type="hidden" name="id" value={order.id} />
-          <button type="submit" className="btn btn--outline btn--sm">
-            Order again → cart
-          </button>
-        </form>
-        <form action={reorderToQuoteAction} className="inline">
-          <input type="hidden" name="id" value={order.id} />
-          <button type="submit" className="btn btn--outline btn--sm">
-            Order again → quote request
-          </button>
-        </form>
-        {returnEligible ? (
-          <Link href={`/returns/new?orderId=${order.id}`} className="btn btn--outline btn--sm">
-            Request return / complaint
-          </Link>
+        {actions.reorder ? (
+          <form action={reorderAction} className="inline">
+            <input type="hidden" name="id" value={order.id} />
+            <button type="submit" className="btn btn--outline btn--sm">
+              {t('account.order.reorderToCart')}
+            </button>
+          </form>
+        ) : null}
+        {actions.cloneToQuote ? (
+          <form action={reorderToQuoteAction} className="inline">
+            <input type="hidden" name="id" value={order.id} />
+            <button type="submit" className="btn btn--outline btn--sm">
+              {t('account.order.reorderToQuote')}
+            </button>
+          </form>
+        ) : null}
+        {returnAction ? (
+          <LocalizedLink href={returnAction.href} className="btn btn--outline btn--sm">
+            {returnAction.label}
+          </LocalizedLink>
         ) : null}
         {(invoices ?? []).map((inv) => (
           <a
@@ -222,148 +350,81 @@ export default async function OrderConfirmationPage({
             rel="noreferrer"
             className="btn btn--outline btn--sm"
           >
-            Download invoice {inv.number}
+            {format(t(downloadLabelKey(inv.kind)), { number: inv.number })}
           </a>
         ))}
-        <Link href="/orders" className="btn btn--ghost btn--sm">
-          See all orders
-        </Link>
+        <LocalizedLink href="/orders" className="btn btn--ghost btn--sm">
+          {t('account.order.allOrders')}
+        </LocalizedLink>
       </div>
 
-      <h2 className="mt-10">Status</h2>
-      <table className="b2b-account__table">
-        <tbody>
-          <tr>
-            <th scope="row">Order status</th>
-            <td>{resolveOrderStatusLabel(order, locale)}</td>
-          </tr>
-          <tr>
-            <th scope="row">Payment status</th>
-            <td>{order.paymentStatus}</td>
-          </tr>
-          <tr>
-            <th scope="row">Placed</th>
-            <td>{new Date(order.placedAt).toLocaleString()}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <h2 className="mt-10">Items</h2>
-      <table className="b2b-account__table">
-        <thead>
-          <tr>
-            <th>Product</th>
-            <th>Qty</th>
-            <th>Unit</th>
-            <th className="text-right">Line</th>
-          </tr>
-        </thead>
-        <tbody>
-          {order.items.map((it) => (
-            <tr key={it.id}>
-              <td>
-                <Link href={`/p/${it.productId}`}>{it.productSnapshot.name}</Link>
-                <br />
-                <small className="text-subtle">
-                  SKU: {it.variantSnapshot?.sku ?? it.productSnapshot.sku}
-                </small>
-              </td>
-              <td>{it.quantity}</td>
-              <td>
-                {formatMoney(it.unitPrice, order.currency, locale)}
-              </td>
-              <td className="text-right">
-                {formatMoney(it.lineTotal, order.currency, locale)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr>
-            <th colSpan={3} className="text-right">
-              Subtotal
-            </th>
-            <td className="text-right">
-              {formatMoney(order.subtotal, order.currency, locale)}
-            </td>
-          </tr>
-          <tr>
-            <th colSpan={3} className="text-right">
-              Tax
-            </th>
-            <td className="text-right">
-              {formatMoney(order.taxTotal, order.currency, locale)}
-            </td>
-          </tr>
-          {order.discountTotal > 0 ? (
+      <h2 className="mt-10">{t('account.common.status')}</h2>
+      <TableScroll label={t('account.common.status')}>
+        <table className="b2b-account__table">
+          <tbody>
             <tr>
-              <th colSpan={3} className="text-right">
-                Discount
-              </th>
-              <td className="text-right">
-                −{formatMoney(order.discountTotal, order.currency, locale)}
-              </td>
+              <th scope="row">{t('account.order.status.order')}</th>
+              <td>{resolveOrderStatusLabel(order, locale)}</td>
             </tr>
-          ) : null}
-          <tr>
-            <th colSpan={3} className="text-right">
-              Delivery
-            </th>
-            <td className="text-right">
-              {formatMoney(order.deliveryTotal, order.currency, locale)}
-            </td>
-          </tr>
-          <tr>
-            <th colSpan={3} className="text-right">
-              <strong>Total</strong>
-            </th>
-            <td className="text-right">
-              <strong>
-                {formatMoney(order.total, order.currency, locale)}
-              </strong>
-            </td>
-          </tr>
-        </tfoot>
-      </table>
+            <tr>
+              <th scope="row">{t('account.order.status.payment')}</th>
+              <td>{codeLabel(t, 'account.paymentStatus', order.paymentStatus)}</td>
+            </tr>
+            <tr>
+              <th scope="row">{t('account.order.status.placed')}</th>
+              <td>{formatDayAndTime(order.placedAt, locale, timeZone)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </TableScroll>
 
-      {awaitingPayment ? (
+      <OrderDeliveryAndPayment order={order} locale={locale} />
+
+      <h2 className="mt-10">{t('account.common.items')}</h2>
+      <OrderItemsTable order={order} locale={locale} side={side} />
+
+      {awaitingPayment && !nothingLeft ? (
         <p className="b2b-auth__hint">
-          This order is awaiting payment.{' '}
-          {order.nextAction?.kind === 'awaiting_transfer'
-            ? 'Use the bank-transfer details above to pay.'
-            : 'Complete payment to proceed.'}
+          {t('account.order.awaitingPayment')}{' '}
+          {byTransfer
+            ? transfer?.kind === 'account'
+              ? t('account.order.awaitingTransfer')
+              : null
+            : amountDue
+              ? null
+              : t('account.order.completePayment')}
         </p>
       ) : null}
 
-      <h2 className="mt-10">Comments</h2>
+      <h2 className="mt-10">{t('account.order.comments.heading')}</h2>
       {comments.length === 0 ? (
-        <p className="b2b-auth__hint">No comments yet.</p>
+        <p className="b2b-auth__hint">{t('account.order.comments.none')}</p>
       ) : (
         <ul className="b2b-account__comments">
           {comments.map((c) => (
             <li key={c.id}>
-              <small>{new Date(c.createdAt).toLocaleString()}</small>
+              <small>{formatDayAndTime(c.createdAt, locale, timeZone)}</small>
               <p>{c.body}</p>
             </li>
           ))}
         </ul>
       )}
       {isTerminal ? (
-        <p className="b2b-auth__hint">Commenting is closed for this order.</p>
+        <p className="b2b-auth__hint">{t('account.order.comments.closed')}</p>
       ) : (
         <form action={addCommentAction} className="mt-4">
           <input type="hidden" name="id" value={order.id} />
           <textarea
             name="body"
             required
-            aria-label="Add a comment"
+            aria-label={t('account.order.comments.label')}
             rows={4}
-            placeholder="Write a message to our team…"
+            placeholder={t('account.order.comments.placeholder')}
             className="w-full resize-y rounded-md border border-line bg-surface px-[12px] py-[10px] text-[14px] leading-[1.5] text-fg placeholder:text-muted focus:border-line-strong focus:outline-none"
           />
           <div className="mt-4">
             <button type="submit" className="btn btn--outline btn--sm">
-              Add comment
+              {t('account.order.comments.submit')}
             </button>
           </div>
         </form>
@@ -375,34 +436,38 @@ export default async function OrderConfirmationPage({
 async function addCommentAction(formData: FormData): Promise<void> {
   'use server';
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const id = (formData.get('id') as string) ?? '';
   const body = ((formData.get('body') as string) ?? '').trim();
   if (body) {
     try {
       await addOrderComment(session, id, body);
     } catch (err) {
-      const message = err instanceof StorefrontApiError ? err.message : 'Could not add comment.';
-      redirect(`/orders/${id}?error=${encodeURIComponent(message)}`);
+      return await localeRedirect(`/orders/${id}?error=${ORDER_ERRORS.failureCode(err, 'COMMENT_FAILED')}`);
     }
   }
-  redirect(`/orders/${id}`);
+  return await localeRedirect(`/orders/${id}`);
 }
 
 async function reorderAction(formData: FormData): Promise<void> {
   'use server';
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const id = (formData.get('id') as string) ?? '';
   let target = '/cart';
   try {
     const result = await reorderOrder(session, id);
     target = result.checkoutUrl || '/cart';
+    if (result.unavailableItems.length > 0) {
+      const query = new URLSearchParams({ leftOut: encodeLeftOut(result.unavailableItems) });
+      // Nothing of the order in the basket: there is no checkout to go on to.
+      if (result.addedCount !== 0) query.set('cartId', result.cartId);
+      target = `/orders/${id}?${query.toString()}`;
+    }
   } catch (err) {
-    const message = err instanceof StorefrontApiError ? err.message : 'Could not reorder.';
-    redirect(`/orders/${id}?error=${encodeURIComponent(message)}`);
+    return await localeRedirect(`/orders/${id}?error=${ORDER_ERRORS.failureCode(err, 'REORDER_FAILED')}`);
   }
-  redirect(target);
+  return await localeRedirect(target);
 }
 
 /**
@@ -415,25 +480,17 @@ async function reorderAction(formData: FormData): Promise<void> {
 async function retryPaymentAction(formData: FormData): Promise<void> {
   'use server';
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const id = (formData.get('id') as string) ?? '';
-  const { locale } = await getServerContext();
-  const t = tForLocale(locale);
 
   let target: string;
   try {
     const result = await retryOrderPayment(session, id);
-    target =
-      paymentRetryDestination(result) ??
-      `/orders/${id}?error=${encodeURIComponent(
-        result.opened ? t('order.payment.retry.failed') : t('order.payment.retry.inProgress'),
-      )}`;
+    target = paymentRetryDestination(result) ?? paymentRetryRefusedHref(id, result.opened);
   } catch (err) {
-    const message =
-      err instanceof StorefrontApiError ? err.message : t('order.payment.retry.failed');
-    target = `/orders/${id}?error=${encodeURIComponent(message)}`;
+    target = `/orders/${id}?error=${ORDER_ERRORS.failureCode(err, 'PAYMENT_RETRY_FAILED')}`;
   }
-  redirect(target);
+  return await localeRedirect(target);
 }
 
 /**
@@ -442,36 +499,37 @@ async function retryPaymentAction(formData: FormData): Promise<void> {
  * The buyer **cancels** — the owner's ruling is that there is no approval step
  * and no pending state — so this is one call and a reload of the same page,
  * which then shows the order cancelled and no longer offers the control. A
- * refusal comes back through the page's own `?error=` channel; the server owns
- * the sentence, because the server owns the rule.
+ * refusal comes back through the page's own `?error=` channel, as a code the
+ * page words (issue #745).
  */
 async function cancelOrderAction(formData: FormData): Promise<void> {
   'use server';
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const id = (formData.get('id') as string) ?? '';
-  const { locale } = await getServerContext();
-  const t = tForLocale(locale);
   try {
     await cancelMyOrder(session, id);
   } catch (err) {
-    const message = err instanceof StorefrontApiError ? err.message : t('order.cancel.failed');
-    redirect(`/orders/${id}?error=${encodeURIComponent(message)}`);
+    return await localeRedirect(`/orders/${id}?error=${ORDER_ERRORS.failureCode(err, 'CANCEL_FAILED')}`);
   }
-  redirect(`/orders/${id}`);
+  return await localeRedirect(`/orders/${id}`);
 }
 
 async function reorderToQuoteAction(formData: FormData): Promise<void> {
   'use server';
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const id = (formData.get('id') as string) ?? '';
+  let target = '/quote-requests';
   try {
     const { ctx } = await getServerContext();
-    await cloneOrderToQuote(session, id, ctx);
+    const { quoteRequestId, unavailableItems } = await cloneOrderToQuote(session, id, ctx);
+    if (unavailableItems && unavailableItems.length > 0) {
+      const query = new URLSearchParams({ leftOut: encodeLeftOut(unavailableItems), rfqId: quoteRequestId });
+      target = `/orders/${id}?${query.toString()}`;
+    }
   } catch (err) {
-    const message = err instanceof StorefrontApiError ? err.message : 'Could not create quote request.';
-    redirect(`/orders/${id}?error=${encodeURIComponent(message)}`);
+    return await localeRedirect(`/orders/${id}?error=${ORDER_ERRORS.failureCode(err, 'REORDER_TO_QUOTE_FAILED')}`);
   }
-  redirect('/quote-requests');
+  return await localeRedirect(target);
 }

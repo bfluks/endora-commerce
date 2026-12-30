@@ -8,15 +8,12 @@ import {
   type MfaLoginPort,
 } from '@endora-commerce/contracts';
 import { HttpError } from '@endora-commerce/platform/http';
-import { hashPassword, verifyPassword, verifyPasswordOrDummy } from '@endora-commerce/platform/kernel';
+import { hashPassword, rethrowIfModuleDisabled, verifyPassword, verifyPasswordOrDummy } from '@endora-commerce/platform/kernel';
 import { CustomerAccount } from '../entities/customer-account.entity.js';
-import { recordAuditFromContext } from '@endora-commerce/platform/commands';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
-import {
-  ownCustomerSessionId,
-  retireResetTokens,
-  withdrawCustomerCredentials,
-} from './credential-withdrawal.js';
+import type { CommandBus } from '@endora-commerce/platform/commands';
+import type { SalesChannelAccessPort } from '@endora-commerce/platform/kernel';
+import { makeChangeCustomerAccountPasswordCommand } from '../commands/customer-account-change-password.command.js';
+import { ownCustomerSessionId, withdrawCustomerCredentials } from './credential-withdrawal.js';
 
 /**
  * Customer-side auth flows (T119; two-step login added in feature 042).
@@ -27,11 +24,13 @@ import {
  *   the second step is completed by the MFA module's verify endpoint. When no
  *   port is present (or it returns `proceed`), login issues the session exactly
  *   as before (password-only fallback, FR-033).
- * - logout: destroy session.
- * - changePassword: argon2 verify of `currentPassword`; reject with
- *   401 CURRENT_PASSWORD_INVALID otherwise; rehash + persist, then end every
- *   other session of the account, retire its outstanding reset tokens and
- *   withdraw the logins it had begun.
+ * - logoutByCookie: destroy the session the cookie proves.
+ * - changePassword: argon2 verify of `currentPassword`, inside the sign-in
+ *   attempt limit; reject with 401 CURRENT_PASSWORD_INVALID otherwise (429
+ *   while the limit's wait runs); rehash, then run the
+ *   `customer_account.change_password` Command (issue #2474), which persists
+ *   the hash and retires the account's outstanding reset tokens; then end
+ *   every other session of the account and withdraw the logins it had begun.
  *
  * Feature 075, Phase C — the three things this service needed from `auth` are
  * now named where they belong rather than in `auth`'s directory. Sessions come
@@ -60,13 +59,29 @@ export type CustomerLoginOutcome =
   | { status: 'mfaRequired'; challengeId: string }
   | { status: 'mfaSetupRequired'; setupTicket: string };
 
+/**
+ * Issue #652 (D-292) — how a sign-in fills an account's unknown preferred
+ * language: `captureIfUnset` is `customerAccountPreferencePort`'s, and
+ * `onFailure` is told about a capture that threw. A capture never fails the
+ * sign-in it rides on.
+ */
+export interface SignInLanguageCapture {
+  captureIfUnset(customerAccountId: string, preferredLanguage: string): Promise<void>;
+  onFailure(err: unknown, customerAccountId: string): void;
+}
+
 export class CustomerAuthService {
   constructor(
     private readonly emFactory: () => EntityManager,
     private readonly sessionService: AuthSessionPort,
     /** Lazily resolved so composition can late-bind the MFA module. */
     private readonly getMfaLoginPort?: () => MfaLoginPort | undefined,
-    private readonly auditLog?: AuditPort,
+    /**
+     * Issue #2474 — runs the password change as the
+     * `customer_account.change_password` Command. Optional so a composition
+     * that only signs in keeps working; `changePassword` throws without it.
+     */
+    private readonly commandBus?: Pick<CommandBus, 'run'>,
     /**
      * The customer authentication throttle. Every password comparison at
      * sign-in runs inside it, keyed by the folded e-mail address — whether or
@@ -74,6 +89,19 @@ export class CustomerAuthService {
      * `CUSTOMER_AUTHENTICATION_THROTTLED` before anything is looked up.
      */
     private readonly throttle?: CustomerAuthenticationThrottlePort,
+    /**
+     * Feature 154 — the kernel's sales-channel access rule. The sign-in route
+     * is open to the access step (a visitor of a closed store has to be able
+     * to sign in), so the rule is decided here: after the password and the
+     * blocked check, before a second factor is started or a session issued.
+     * Optional so a unit composition without it keeps working.
+     */
+    private readonly channelAccess?: Pick<SalesChannelAccessPort, 'assertCustomerMayUse'>,
+    /**
+     * Issue #652 (D-292) — the preferred-language capture. Optional so a unit
+     * composition without it keeps working; absent, nothing is captured.
+     */
+    private readonly languageCapture?: SignInLanguageCapture,
   ) {}
 
   async login(input: {
@@ -83,6 +111,7 @@ export class CustomerAuthService {
     userAgent?: string;
     salesChannelId?: string | null;
     knownDevice?: string;
+    language?: string | null;
   }): Promise<CustomerLoginOutcome> {
     const em = this.emFactory();
     // Folded, because the row is. `=` on `text` is case-sensitive in Postgres,
@@ -131,6 +160,33 @@ export class CustomerAuthService {
       );
     }
 
+    // Feature 154 — the account may only sign in on a sales channel its
+    // Organization is assigned to. Decided after the password, so somebody
+    // without it learns nothing about assignments, and before anything is
+    // issued: a refused sign-in starts no second factor, creates no session and
+    // leaves `lastLoginAt` alone. No channel (a caller outside a request) is
+    // refused rather than waved through.
+    if (this.channelAccess) {
+      if (!input.salesChannelId) {
+        throw new HttpError(
+          403,
+          ERROR_CODES.SALES_CHANNEL_NOT_PERMITTED,
+          'This account does not have access to this store.',
+        );
+      }
+      await this.channelAccess.assertCustomerMayUse(
+        customer.organizationId ?? null,
+        input.salesChannelId,
+      );
+    }
+
+    // Issue #652 (D-292) — an account that has no preferred language yet takes
+    // the sign-in's. Here, after every refusal above and before the second
+    // factor, so a sign-in that goes on to a code captures too and a refused
+    // one captures nothing. A known language is never overwritten: only the
+    // owner's explicit choice does that.
+    await this.capturePreferredLanguage(customer, input.language);
+
     // Second factor (feature 042). No session is issued until it succeeds.
     const mfaPort = this.getMfaLoginPort?.();
     if (mfaPort) {
@@ -173,18 +229,53 @@ export class CustomerAuthService {
     };
   }
 
+  private async capturePreferredLanguage(
+    customer: CustomerAccount,
+    language: string | null | undefined,
+  ): Promise<void> {
+    const capture = this.languageCapture;
+    if (!capture || !language || customer.preferredLanguage != null) return;
+    try {
+      await capture.captureIfUnset(customer.id, language);
+    } catch (err) {
+      // The capture reads the account's two-factor enrolment through `mfa`'s
+      // gated port. Its reader decides presence first, so the gate cannot
+      // arrive here; were it to, it is not a capture failure to log and pass.
+      rethrowIfModuleDisabled(err);
+      capture.onFailure(err, customer.id);
+    }
+  }
+
   async changePassword(
     customerAccountId: string,
     currentPassword: string,
     newPassword: string,
     context: CustomerChangePasswordContext = {},
   ): Promise<void> {
-    const em = this.emFactory();
-    const customer = await em.findOne(CustomerAccount, { id: customerAccountId });
+    const commandBus = this.commandBus;
+    if (!commandBus) throw new Error('CustomerAuthService: changePassword needs the Command Bus');
+    const customer = await this.emFactory().findOne(CustomerAccount, { id: customerAccountId });
     if (!customer) {
       throw new HttpError(401, ERROR_CODES.UNAUTHORIZED, 'Customer session required.');
     }
-    const ok = await verifyPassword(customer.passwordHash, currentPassword);
+    // Counted under the account's e-mail address, the key sign-in uses: one
+    // budget for the password wherever it is asked for. While a wait runs this
+    // rejects with 429 before the password is looked at, and before anything
+    // below is written.
+    const check = async (): Promise<{ ok: boolean; customerAccountId: string }> => ({
+      ok: await verifyPassword(customer.passwordHash, currentPassword),
+      customerAccountId: customer.id,
+    });
+    const ok = this.throttle
+      ? await this.throttle.verify(
+          {
+            factor: 'password',
+            account: customer.email,
+            ...(context.knownDevice !== undefined ? { knownDevice: context.knownDevice } : {}),
+          },
+          check,
+        )
+      : (await check()).ok;
     if (!ok) {
       throw new HttpError(
         401,
@@ -192,28 +283,16 @@ export class CustomerAuthService {
         'Current password is incorrect.',
       );
     }
+    // Hashed, and the caller's session worked out, before the Command's
+    // transaction opens: neither belongs inside it.
     const passwordHash = await hashPassword(newPassword);
-    // Which session is the caller's is worked out before anything is written.
     const keep = await ownCustomerSessionId(
       this.sessionService,
       customer.id,
       context.sessionCookieValue,
     );
-    customer.passwordHash = passwordHash;
-    await retireResetTokens(em, customer.id);
-    // Issue #222 — the holder proved the current password and chose the new
-    // one, so the account has a password on record whatever it had before.
-    customer.passwordSetAt = new Date();
-    if (this.auditLog) {
-      recordAuditFromContext(this.auditLog, em, {
-        action: 'customer_account.change_password',
-        objectType: 'customer_account',
-        objectId: customer.id,
-        stateBefore: null,
-        stateAfter: { via: 'self_service' },
-      });
-    }
-    await em.flush();
+    await commandBus.run(makeChangeCustomerAccountPasswordCommand({ customerAccountId: customer.id, passwordHash }));
+    // After the commit: the sessions and pending logins the old password minted.
     await withdrawCustomerCredentials(
       this.sessionService,
       this.getMfaLoginPort?.(),
@@ -224,5 +303,16 @@ export class CustomerAuthService {
 
   async logout(sessionId: string): Promise<void> {
     await this.sessionService.destroySession(sessionId);
+  }
+
+  /**
+   * Sign out the session `sessionCookieValue` proves. A value that resolves to
+   * no session — a token that does not match, an ended session, a bare id —
+   * ends nothing.
+   */
+  async logoutByCookie(sessionCookieValue: string): Promise<void> {
+    const resolved = await this.sessionService.loadSession(sessionCookieValue);
+    if (!resolved) return;
+    await this.sessionService.destroySession(resolved.session.id);
   }
 }
