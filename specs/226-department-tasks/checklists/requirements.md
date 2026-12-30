@@ -32,7 +32,7 @@
 ## Notes
 
 - Two markers remain on purpose: Q1 (FR-051) blocks User Story 6 only; Q3 (Key Entities) must be answered
-  before planning User Stories 2, 3 and 5. Q18 and Q20 carry a default and wait for the owner.
+  before planning User Stories 2, 3 and 5.
 - The owner decided the other questions on 2026-12-30 (spec § *Clarifications*).
 - Pass 1 found two statements that could not be tested (later extensions of groups, the week on a dashboard).
   They moved from the requirements to *Assumptions*. Pass 2 found no further failing item.

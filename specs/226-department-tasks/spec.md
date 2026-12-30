@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/226-department-tasks`
 **Created**: 2026-12-29
-**Status**: Draft — clarified in part 2026-12-30 (§ *Clarifications*); open: Q1, Q3, Q18, Q20
+**Status**: Draft — clarified in part 2026-12-30 (§ *Clarifications*); open: Q1, Q3
 **Input**: Task: Endora Hub TM-194. A person hands a task to a colleague or to a whole department.
 Everybody in the department gets it, anyone may decline for themselves, and whoever accepts does it.
 Also asked for: a type on a task, with fields that depend on the type; a week calendar of one's own
@@ -267,8 +267,8 @@ without it and be refused; save a *Call* and never see it.
 - **The bell is switched off**: offers work; nobody is told, and *My tasks* still shows them.
 - **An Organization is merged while Tasks is off**: its links follow when Tasks is back (192 FR-071).
 - **A merged-away Organization** cannot be newly linked.
-- **A personal Organization** (a private customer): it can be linked from its own screen. The picker does not
-  offer it and no other record prefills it, because business screens leave personal Organizations out.
+- **A personal Organization** (a private customer): it can be linked like any other, from its own screen, from
+  the picker and by prefilling. The picker marks it as a private customer, so it is not taken for a company.
 - **A task due near midnight, read in another time zone**: the calendar uses the Tasks time zone for both
   the day and the time, and names it. The list may show another hour, as today.
 - **The clocks change during the week**: there are still seven days and each task is on one of them.
@@ -284,6 +284,8 @@ without it and be refused; save a *Call* and never see it.
 - **FR-001** [platform]: A task MUST be linkable to an Organization, within the existing limit of 20 links.
 - **FR-002** [platform]: Linking or picking an Organization MUST need the right to read it, and the
   Organization within the user's reach. Changing a task's links still needs *Create and edit tasks*.
+- **FR-060** [platform]: Personal Organizations MUST be linkable wherever others are, and MUST be marked as
+  private customers in the picker.
 - **FR-003** [platform]: A link to an Organization the reader may not read, or that no longer exists, MUST
   read *Unavailable record* and reveal nothing about it. A link MUST NOT change who sees the task.
 - **FR-004** [platform]: The Organization's screen MUST have a *Tasks* tab for holders of *View tasks*. It
@@ -481,7 +483,9 @@ without it and be refused; save a *Call* and never see it.
 | Q15 | Is the delegator told when somebody accepts? | Yes, in the bell. |
 | Q16 | Who may offer a task to a group? | Holders of a separate permission who may edit the task, to any active group (FR-016). |
 | Q17 | In which time zone does the calendar write a due time? | The Tasks time zone, named on the screen. The list writes the browser's, so the two can differ for somebody in another zone. |
+| Q18 | Can a task be attached to a private customer's personal Organization? | Yes, everywhere (FR-060). |
 | Q19 | Must the calendar be ready for a dashboard? | Yes, a requirement (FR-059). |
+| Q20 | Is one flat list of groups enough for now? | Yes; nothing asked for needs a lead or nesting. |
 | Q21 | What belongs to the platform? | Every [platform] requirement here. Dictionaries, statuses, types and the members of groups are an installation's configuration. |
 
 ## Open questions
@@ -492,8 +496,6 @@ Each has a default, already written into the requirements.
 | --- | --- | --- | --- | --- |
 | Q1 | Which types need their own fields, and which fields? | User Story 6 is specified and waits; nothing else depends on it. | Drop it: all fields always shown. | The requester names the fields; blocks User Story 6 only |
 | Q3 | What is a staff group? | A new platform record, separate from roles. | A role used as a group (one per person); or one department field on the administrator. | The requester; blocks planning of User Stories 2, 3 and 5 |
-| Q18 | Can a task be attached to a private customer's personal Organization? | Yes, from its own screen only; not from the picker, not prefilled. | Everywhere, or nowhere. | The owner |
-| Q20 | Is one flat list of groups enough for now? | Yes; a lead and nesting can be added later. | Add a lead, or a lead and nesting, now. | The owner |
 
 ## Assumptions
 
