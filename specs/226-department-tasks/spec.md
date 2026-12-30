@@ -1,8 +1,8 @@
-# Feature Specification: Tasks offered to a staff group, a week calendar, and tasks of an Organization
+# Feature Specification: Tasks offered to a staff group, a task calendar, and tasks of an Organization
 
 **Feature Branch**: `feat/226-department-tasks`
 **Created**: 2026-12-29
-**Status**: Draft — not clarified; every default is the author's until the owner confirms it (§ *Open questions*)
+**Status**: Draft — clarified in part 2026-12-30 (§ *Clarifications*); open: Q1, Q3, Q18, Q20
 **Input**: Task: Endora Hub TM-194. A person hands a task to a colleague or to a whole department.
 Everybody in the department gets it, anyone may decline for themselves, and whoever accepts does it.
 Also asked for: a type on a task, with fields that depend on the type; a week calendar of one's own
@@ -14,12 +14,12 @@ Organization, listed on its screen.
 | Statement of 165 | What changes |
 | --- | --- |
 | FR-001: a task has zero or more assignees | A task without assignees can also be **offered** to one staff group (User Story 3). |
-| FR-018, User Story 3: a list and a board | A **calendar** is the third view, on *Tasks* and on *My tasks* (User Story 4). |
+| FR-018, User Story 3: a list and a board | A **calendar**, by week or by month, is the third view, on *Tasks* and on *My tasks* (User Story 4). |
 | User Story 3 scenario 6: *My tasks* holds the tasks one is assigned to | It also has a separate part for tasks offered to one's groups (FR-024). |
 | FR-020: the filters | More: an Organization, no due date, offered, the group offered to, declined by everyone (FR-006, FR-031, FR-038). |
 | FR-031, FR-032: links to opportunities, orders and quote requests | An Organization is the fourth kind of linked record (User Story 1). |
-| FR-041: *Create and edit tasks* is needed to change a task | Accepting and declining for oneself needs *View tasks* only (FR-023). |
-| Out of scope: calendar views | A week calendar is in scope. Timeline views stay out. |
+| FR-041: *Create and edit tasks* is needed to change a task | Accepting and declining for oneself needs *View tasks* only (FR-023). Offering to a group needs one more permission (FR-016). |
+| Out of scope: calendar views | A week and a month calendar are in scope. Timeline views stay out. |
 | Out of scope: automations | One is added: an optional status on acceptance (FR-029). No general rules engine. |
 
 It also amends `specs/192-organization-merge/spec.md`: task links join the records that follow a
@@ -158,14 +158,16 @@ to accept as the third; read who did what in the task's history.
 10. **Given** a person who joins the group while an offer is open, **Then** they find the task in their
     offered part; a person who leaves the group no longer does.
 11. **Given** a member who holds *View tasks* only, **Then** they can accept and decline.
-12. **Given** the setting *Status on acceptance* names a status, **When** a task is accepted, **Then** it
+12. **Given** a user who may edit a task but does not hold *Offer tasks to staff groups*, **Then** the offer is
+    absent from the forms and a direct request is refused; they can still assign a person or withdraw an offer.
+13. **Given** the setting *Status on acceptance* names a status, **When** a task is accepted, **Then** it
     moves there if the workflow allows it; otherwise the acceptance still succeeds and the status stays.
 
 ---
 
-### User Story 4 — My week (Priority: P2)
+### User Story 4 — My week and month (Priority: P2)
 
-A user switches *My tasks* or *Tasks* to a calendar and sees the week, each task on its due day.
+A user switches *My tasks* or *Tasks* to a calendar and sees the week or the month, each task on its due day.
 
 **Why this priority**: a list sorted by due date does not show how work falls across the week.
 
@@ -186,7 +188,9 @@ open the calendar; find the two on their days and the others in the two counts.
    still apply; the choice of view is remembered.
 6. **Given** *Tasks*, **When** the calendar opens, **Then** it shows open tasks, and closed ones once the
    filter asks for them. *My tasks* shows open tasks only, as in its other views.
-7. **Given** a window narrower than 640 px, **Then** the week is a list of days and nothing scrolls sideways.
+7. **Given** a window narrower than 640 px, **Then** the calendar is a list of days and nothing scrolls sideways.
+8. **Given** the month and a day with five tasks, **Then** the day shows three and *+2 more*, which opens that
+   day's week.
 
 ---
 
@@ -310,7 +314,8 @@ without it and be refused; save a *Call* and never see it.
 
 **Offer, accept, decline (User Story 3)**
 
-- **FR-016** [platform]: A user who may edit a task MUST be able to offer it to one active staff group, when
+- **FR-016** [platform]: A user who may edit a task and holds a permission of its own, *Offer tasks to staff
+  groups*, MUST be able to offer it to one active staff group, any of them, when
   creating it or later, if it has no assignee, is open and is not private.
 - **FR-017** [platform]: Eligibility MUST follow today's rules for an assignee and MUST be judged by the
   current membership whenever the offer is shown or answered. An offer MUST NOT let anybody see a task
@@ -333,11 +338,11 @@ without it and be refused; save a *Call* and never see it.
   screen MUST offer the same two actions.
 - **FR-025** [platform]: A user who may edit the task MUST be able to withdraw the offer. Assigning somebody,
   by a person or another module, or closing the task MUST end it.
-- **FR-026** [platform]: Offering again, to the same or another group, MUST start afresh: earlier declines
+- **FR-026** [platform]: Offering again, to the same or another group, MUST need the permission of FR-016 and
+  start afresh: earlier declines
   do not count and eligible members are told.
 - **FR-027** [platform]: An exhausted offer MUST leave the task open, unassigned and in its status, and MUST
   read *Declined by everyone*. The delegator MUST be told once per offer, within one hour.
-  [NEEDS CLARIFICATION: Q2 — is it enough that the delegator is told?]
 - **FR-028** [platform]: The task, the list and the board card MUST show *Offered to* and the group's name
   in place of *Unassigned*. The task MUST name the delegator, also after acceptance.
 - **FR-029** [platform]: A setting, empty by default and changed with *Configure tasks*, MUST let the
@@ -354,16 +359,17 @@ without it and be refused; save a *Call* and never see it.
 
 - **FR-033** [platform]: *Tasks* and *My tasks* MUST offer a calendar beside the list and the board, with
   the same filters and saved views. The choice MUST be remembered per person and per screen.
-- **FR-034** [platform]: The calendar MUST show seven days from Monday, today marked, with *Previous*,
-  *Next*, *Today* and going to a date. The address MUST hold the week.
+- **FR-034** [platform]: The calendar MUST offer a *Week*, seven days from Monday, and a *Month* of whole weeks,
+  today marked, with *Previous*, *Next*, *Today* and going to a date. The address MUST hold the view and
+  the date. A day of the month MUST show up to three tasks and how many more, which opens that week.
 - **FR-035** [platform]: Each task MUST be on its due day, those without a time first, then by time. There
   are no hours to scroll through, because a task has a due moment and no length.
 - **FR-036** [platform]: Days and due times on the calendar MUST be in the Tasks time zone, and the screen
   MUST name it. A task's day MUST be the day the due-date filters use.
 - **FR-037** [platform]: Each task MUST show its number, title, status and, if any, time; mark overdue,
-  draft and private; and be a link to the task that leads back to the same week.
+  draft and private; and be a link to the task that leads back to the same week or month.
 - **FR-038** [platform]: The calendar MUST show how many matching open tasks have no due date and how many
-  are overdue from before the week shown. Each count MUST open the list of exactly those tasks. A filter
+  are overdue from before the week or month shown. Each count MUST open the list of exactly those tasks. A filter
   for *no due date*, which does not exist today, MUST be added to both screens.
 - **FR-039** [platform]: On *Tasks* the calendar MUST show open tasks unless the status filter asks for
   others. *My tasks* MUST show open, published tasks assigned to the reader.
@@ -372,6 +378,9 @@ without it and be refused; save a *Call* and never see it.
   terms of 143 FR-150. Under 640 px it MUST be a list of days. Loading, empty and error states MUST be
   in words.
 - **FR-042** [platform]: One read MUST cover at most 45 days and 500 tasks, and MUST say when there are more.
+- **FR-059** [platform]: The calendar MUST be usable on another screen, such as a dashboard, for a given person or
+  group: it works from the people, view and date it is given, does not need the address of the *Tasks*
+  screen, and follows the same rules on who sees what.
 
 **Group calendar (User Story 5)**
 
@@ -379,8 +388,9 @@ without it and be refused; save a *Call* and never see it.
   or both: at most 50 people, and the screen says when a group has more. It MUST offer every active
   holder of *View tasks* by name, also one with no tasks. With nobody chosen it is one week of all
   matching tasks.
-- **FR-044** [platform]: With people chosen there MUST be one row per person and seven days, each person
-  once, with the two counts of FR-038 per row.
+- **FR-044** [platform]: With people chosen, the *Week* MUST have one row per person and seven days, each person
+  once, with the two counts of FR-038 per row. The *Month* MUST show their tasks together, each with its
+  assignees' names.
 - **FR-045** [platform]: With a group chosen, a row *Offered, not accepted* MUST show the open offers to it
   by due day.
 - **FR-046** [platform]: Chosen people MUST take the place of the assignee filter while they are chosen; the
@@ -450,30 +460,40 @@ without it and be refused; save a *Call* and never see it.
   leaving the screen.
 - **SC-009**: With no staff group created, every existing task check gives the same result as before.
 
+## Clarifications
+
+### Session 2026-12-30 (owner)
+
+| # | Question | Decision |
+| --- | --- | --- |
+| Q2 | What happens when everybody declines? | The task stays open and the delegator is told. |
+| Q4 | Does acceptance change the status? | Only if the operator sets a status. |
+| Q5 | Must one directly assigned person also accept? | No, as today. |
+| Q6 | Is a third person needed on a task? | No: creator or delegator, and assignee. |
+| Q7 | Who sees an offered task? | Everybody who sees it today. |
+| Q8 | How is a group's week laid out? | A row per person. |
+| Q9 | Does the calendar hint at hidden tasks? | No: one fixed sentence. |
+| Q10 | Is the Organization prefilled from an order, a quote request or an opportunity? | Yes, removable. |
+| Q11 | Is a month view needed? | Yes, week and month from the start (FR-034). |
+| Q12 | Can the person who accepted give the task back? | No special action; a holder of the permission of FR-016 offers it again. |
+| Q13 | Are offered tasks in the daily digest? | No. |
+| Q14 | May an assignee with *View tasks* only change the status of their task? | No, as today. Members who will do the work need *Create and edit tasks*. |
+| Q15 | Is the delegator told when somebody accepts? | Yes, in the bell. |
+| Q16 | Who may offer a task to a group? | Holders of a separate permission who may edit the task, to any active group (FR-016). |
+| Q17 | In which time zone does the calendar write a due time? | The Tasks time zone, named on the screen. The list writes the browser's, so the two can differ for somebody in another zone. |
+| Q19 | Must the calendar be ready for a dashboard? | Yes, a requirement (FR-059). |
+| Q21 | What belongs to the platform? | Every [platform] requirement here. Dictionaries, statuses, types and the members of groups are an installation's configuration. |
+
 ## Open questions
 
-Each has a default, already written into the requirements. The first three carry a marker.
+Each has a default, already written into the requirements.
 
-| # | Question | Default applied | Alternative |
-| --- | --- | --- | --- |
-| Q1 | Which types need their own fields, and which fields? | User Story 6 is specified and waits; nothing else depends on it. | Drop it: all fields always shown. |
-| Q2 | What happens when everybody declines? | The task stays open and the delegator is told. | Also move it to a chosen status, or pass it to a group lead. |
-| Q3 | What is a staff group? | A new platform record, separate from roles. | A role used as a group (one per person); or one department field on the administrator. |
-| Q4 | Does acceptance change the status? | Only if the operator sets a status. | Never, or always. |
-| Q5 | Must one directly assigned person also accept? | No, as today. | Yes: the same accept and decline. |
-| Q6 | Is a third person needed on a task? | No: creator or delegator, and assignee. | A separate *responsible* person. |
-| Q7 | Who sees an offered task? | Everybody who sees it today. | Only the group. |
-| Q8 | How is a group's week laid out? | A row per person. | One merged week with names on the tasks. |
-| Q9 | Does the calendar hint at hidden tasks? | No: one fixed sentence. | A nameless "busy" mark, which reveals that something exists. |
-| Q10 | Is the Organization prefilled from an order, a quote request or an opportunity? | Yes, removable. | No, or not from every one of them. |
-| Q11 | Is a month view needed? | No, week only. | Month as well. |
-| Q12 | Can the person who accepted give the task back? | No special action; somebody who may edit it offers it again. | *Give back* reopens the offer. |
-| Q13 | Are offered tasks in the daily digest? | No. | Yes, in a part of their own. |
-| Q14 | May an assignee with *View tasks* only change the status of their task? | No, as today. Members who will do the work need *Create and edit tasks*. | Yes, for tasks assigned to them. |
-| Q15 | Is the delegator told when somebody accepts? | Yes, in the bell. | No: the task and its history show it. |
-| Q16 | Who may offer a task to a group? | Everybody who may edit it, to any active group. | Only to one's own groups, or with a separate permission. |
-| Q17 | In which time zone does the calendar write a due time? | The Tasks time zone, named on the screen. The list writes the browser's, so the two can differ for somebody in another zone. | Change the list to the Tasks time zone too. |
-| Q18 | Can a task be attached to a private customer's personal Organization? | Yes, from its own screen only; not from the picker, not prefilled. | Everywhere, or nowhere. |
+| # | Question | Default applied | Alternative | Waits for |
+| --- | --- | --- | --- | --- |
+| Q1 | Which types need their own fields, and which fields? | User Story 6 is specified and waits; nothing else depends on it. | Drop it: all fields always shown. | The requester names the fields; blocks User Story 6 only |
+| Q3 | What is a staff group? | A new platform record, separate from roles. | A role used as a group (one per person); or one department field on the administrator. | The requester; blocks planning of User Stories 2, 3 and 5 |
+| Q18 | Can a task be attached to a private customer's personal Organization? | Yes, from its own screen only; not from the picker, not prefilled. | Everywhere, or nowhere. | The owner |
+| Q20 | Is one flat list of groups enough for now? | Yes; a lead and nesting can be added later. | Add a lead, or a lead and nesting, now. | The owner |
 
 ## Assumptions
 
@@ -482,8 +502,8 @@ Each has a default, already written into the requirements. The first three carry
 - Anybody who holds *View tasks* may learn who is in a staff group, as they can already find every
   colleague when mentioning one.
 - The week starts on Monday in both languages, as in CRM's calendar.
-- For planning: a group's lead, nested groups and visibility by group are likely later needs, and so is the
-  week on a dashboard, for a given person or group. None is built. The plan should not make them a rewrite.
+- For planning: a group's lead, nested groups and visibility by group are likely later needs. None is built. The
+  plan should not make them a rewrite.
 - The CRM calendar is not changed. The two calendars should look and behave alike.
 - Demonstration data gains one or two groups, an open offer, and tasks with due dates in the current week.
 
@@ -492,7 +512,7 @@ Each has a default, already written into the requirements. The first three carry
 Absences, although showing them on the group calendar and warning when delegating is a likely next step;
 recurring tasks; the dashboard widgets themselves; roles or visibility by group; reassigning many tasks at
 once; a group's lead and nested groups; CRM events on the same calendar; offering to several groups at once;
-changing dates by dragging; a month view; addressing staff announcements to a group; naming an Organization
+changing dates by dragging; addressing staff announcements to a group; naming an Organization
 inside a task's text; dependent fields on forms customers fill in.
 
 ## Dependencies

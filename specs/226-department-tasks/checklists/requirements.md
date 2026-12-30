@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Tasks offered to a staff group, a week calendar, and tasks of an Organization
+# Specification Quality Checklist: Tasks offered to a staff group, a task calendar, and tasks of an Organization
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-29
@@ -31,9 +31,9 @@
 
 ## Notes
 
-- Three markers remain on purpose: Q1 (FR-051), Q2 (FR-027), Q3 (Key Entities). Each has a default in
-  *Open questions*. Q1 blocks User Story 6 only. Q3 must be answered before planning User Story 2.
-- Q4 to Q18 carry a default and no marker. The owner has confirmed none of them yet.
+- Two markers remain on purpose: Q1 (FR-051) blocks User Story 6 only; Q3 (Key Entities) must be answered
+  before planning User Stories 2, 3 and 5. Q18 and Q20 carry a default and wait for the owner.
+- The owner decided the other questions on 2026-12-30 (spec § *Clarifications*).
 - Pass 1 found two statements that could not be tested (later extensions of groups, the week on a dashboard).
   They moved from the requirements to *Assumptions*. Pass 2 found no further failing item.
 - The section on what the platform does today names screens and permissions, not code; its facts were read
