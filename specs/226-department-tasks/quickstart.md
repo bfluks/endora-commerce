@@ -56,6 +56,9 @@ step says otherwise. Walk each PR once in English and once in Polish, and once a
 3. Offer another; try to delete *Support*: 409, and the answer names no task. Switch Tasks off: the deletion works. Tasks on:
    the task is unassigned and not offered; history names the group.
 
+4. Offer that same task to *Sales* at once: 201, without `replacesOfferId`.
+5. As an administrator outside a project ask `offer-reach` for it and for a made-up id: the same answer.
+
 ## PR 3b — Offers on the screens
 
 1. As A create a task, *Offer to a group*, *Support*: "2 of 2 people will get this task". Save.
@@ -63,7 +66,8 @@ step says otherwise. Walk each PR once in English and once in Polish, and once a
    still offers *Accept*.
 3. As C *Decline* too. A is told once: declined by everyone. The task reads so.
 4. A offers it again. B and C have it again. B accepts: it is among B's tasks; C no longer has it; A is told.
-5. Open the task as B and as C in two windows, accept in both: the second says who took it.
+5. Open the task as B and as C in two windows, accept in both: the second says who took it. Repeat with C, who may edit,
+   moving the card on the board to a closing status: the card goes back and the board says who took it.
 6. Offer a task of a project that only B may see: "1 of 2". Of one that neither may see: refused with a reason.
 7. Offer a draft: nobody has it. Publish: they do.
 8. Settings: *Status on acceptance* = *In progress*. Accept: the status moves. Remove the move from the workflow: accepting

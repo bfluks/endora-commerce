@@ -44,23 +44,41 @@ Every route needs `staff_groups:manage`.
 | `POST /tasks/:id/offers/:offerId/accept` | `tasks:read` | none | `200`, the task's detail |
 | `POST /tasks/:id/offers/:offerId/decline` | `tasks:read` | none | `200` `{ offer }` |
 | `POST /tasks/:id/offers/:offerId/withdraw` | `tasks:write` | none | `200`, the task's detail |
-| `GET /tasks/offered` | `tasks:read` | the filters of `/tasks/mine` | tasks offered to the caller's groups and not declined by them: at most 100, and `total` |
+| `GET /tasks/offered` | `tasks:read` | the filters of `/tasks/mine` | tasks offered to the caller's groups and not declined by them: `{ items, total, inGroups }`, at most 100 items |
 | `GET /tasks/lookups/staff-groups?q=&id=` | `tasks:read` | | active groups by name; an archived one only by `id`; at most 20 |
 | `GET /tasks/lookups/offer-reach?staffGroupId=&taskId=` or `&contextType=&contextId=` | `tasks:write` and `tasks:offer` | | `{ members, eligible }`, numbers only |
 
+- `inGroups` is true when the caller is a member of at least one group that is not deleted. It lets the screen tell "nothing
+  is offered to you now" from "you are in no group". It says nothing about tasks the caller may not see.
 - `offer-reach` counts active members other than the caller. `eligible` are those who will be told.
-- While an offer is open, a new one needs `replacesOfferId`. Without it, or with an old one: `409 TASK_OFFER_ENDED` or
-  `409 TASK_OFFER_OPEN`. So two people cannot replace each other's offer unseen.
+- While an offer is **live**, a new one needs `replacesOfferId`. Without it, or with an old one: `409 TASK_OFFER_ENDED` or
+  `409 TASK_OFFER_OPEN`. So two people cannot replace each other's offer unseen. An open offer
+  that is not live any more is shown to nobody and needs no `replacesOfferId`: the Command ends it (research R4).
+
+### What a caller who may not see the task learns
+
+The first check of each route is the caller's own sight of the task or context.
+
+| Route | Hidden and missing answer alike |
+| --- | --- |
+| offer, accept, decline, withdraw | `404 TASK_NOT_FOUND` |
+| `offer-reach` with `taskId` | `404 TASK_NOT_FOUND` |
+| `offer-reach` with a context, and create with an offer in a context | `422 TASK_CONTEXT_INVALID`, as `lookups/assignees` and `POST /tasks` today |
+| `offered`, list, board, count, calendar and its counts | the visibility rule is a condition of the read: hidden tasks are neither listed nor counted |
+| filters `offeredToGroup`, `linkedId` | an unknown and a real id with no visible task both match nothing |
+| calendar with a person or group that may not be chosen | left out and counted in `dropped`; unknown and inactive alike |
 
 ### Changed bodies
 
 | Body | Change |
 | --- | --- |
 | `CreateTaskBody` | `offer?: { staffGroupId }`; not together with assignees or `private`; the route asks `tasks:offer` when present; task and offer are one transaction |
-| `UpdateTaskBody` | `seenOfferId?`, only together with a change of assignees |
+| `UpdateTaskBody` | `seenOfferId?`, only with a change of assignees and no other field; otherwise `400 VALIDATION_FAILED` |
 | `TaskStatusChangeBody` | `seenOfferId?` |
 
-`seenOfferId` is optional. When present: refuse with `409 TASK_OFFER_ENDED` when that offer ended before this write (research R5).
+`seenOfferId` is optional. When present: refuse with `409 TASK_OFFER_ENDED` when that offer ended before this write; nothing
+of the request is written (research R5). Making an offered task private is refused before any other change of the same
+request is written.
 
 ### Changed answers
 
@@ -89,7 +107,7 @@ calendar. `assignee=none` includes offered tasks, as today. An offer that is not
 | `TASK_OFFER_NOT_MEMBER` | 403 | |
 
 Order of the checks for accept and decline: task visible (`404`), offer belongs to the task (`404`), already accepted by
-the caller and still assigned (`200`), offer live (`409`), member (`403`).
+the caller and still assigned (`200`), offer live (`409`, with the reason that holds when it is dead), member (`403`).
 
 Publishing a draft whose offer has nobody eligible: `422 TASK_OFFER_INVALID`, `nobody_eligible`; the task stays a draft.
 

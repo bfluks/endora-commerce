@@ -45,8 +45,7 @@ screen are then absent, and no group exists.
 - *Inside `tasks`.* FR-009 forbids it.
 - *A role as a group.* An administrator has one role; FR-008 allows many groups; a role grants permissions (FR-010).
 
-**Consequence.** The spec's edge case "Staff groups are not available" cannot happen. It applies only "if planning
-gives them a switch of their own".
+**Consequence.** Groups have no off-state, so nothing in offers or the calendar has to handle one.
 
 **Later, additive.** A lead is a nullable column on the membership. Nesting is a nullable `parent_id` and a new port
 method. Visibility by group is a new reader of the port. None is built now.
@@ -91,8 +90,16 @@ bulk reassignment (spec 228), which changes rows of `task_assignees`.
 
 The known writers also **close the row**, in the same transaction, through one helper `endOpenOffer(em, taskId,
 reason, actor)`: change of assignees, change of status to a closing one, removal of a status whose replacement is
-closing, withdrawal, a new offer. The sweep (R6) closes what a foreign writer left behind, with a history entry. A
+closing, withdrawal, a new offer, making a task private. The sweep (R6) closes what a foreign writer left behind, with a history entry. A
 static test lists the files that write `task_assignees` and fails on a new one that does not call the helper.
+
+**An offer that is open but no longer live is "dead".** Nobody is shown it, so nobody can be asked to replace it.
+
+- The offer Command, under the task lock, closes a dead one itself with the reason that holds (`group_deleted`, `closed`,
+  `assigned`) and then goes on. `replacesOfferId` is asked for a **live** offer only. For a task that may be offered at all,
+  the usual case is a deleted group; an assigned or closed task is refused for its own reason first.
+- Making a task private is refused by a live offer only, and closes a dead one.
+- Accept, decline and withdraw of a dead offer answer `409 TASK_OFFER_ENDED` with that reason.
 
 **The gap this leaves.** If a foreign writer assigns somebody and the assignment is removed before the sweep runs,
 the offer would look live again. The sweep runs every few minutes, the known writers close at once, and the static
@@ -128,8 +135,22 @@ offer to another group.
 **How assign and close know.** Their requests may carry `seenOfferId`, the open offer the screen was showing. When it is
 present and that offer has ended meanwhile, the write is refused under the lock. Our screens always send it while an
 offer is shown. Without it (another module, an older client) assigning and closing work as today: they end the offer if
-it is open, and change the task if it is not. So nobody's integration is refused for a field it does not know. This is a gap against the letter of the spec's edge case
-("the other is refused"): it holds for our screens, not for a caller that omits the field.
+it is open, and change the task if it is not. So nobody's integration is refused for a field it does not know. The spec
+says the same. Our screens that assign or change a status are `TaskDetail.tsx`, `TaskFacts.tsx` and `TaskBoard.tsx`.
+
+**A refused `PATCH` writes nothing.** `updateTask` runs one Command per kind of change, the assignees near the end and
+*make private* last. A `409` there would leave the title or the due date already saved. So:
+
+- `seenOfferId` is accepted only in a request that changes the assignees **and nothing else**; otherwise `400
+  VALIDATION_FAILED` before anything is read. Such a request is one Command. Our screens already save the assignees alone
+  (`TaskFacts.tsx`, *Assign to me* in `TaskDetail.tsx`).
+- The refusal to make an offered task private is checked in `#checkPrivacy`, before the first Command, beside today's
+  checks for assignees and context. The privacy Command checks again under the lock.
+- What remains: an offer made between that check and the last Command of a `PATCH` that changes several things. The
+  assignee rule of private tasks has the same window today. Our screen sends *Private* alone, so it cannot meet it.
+
+*Rejected*: one transaction for the whole `PATCH`. It would change seven Commands, their audit entries and
+`taskCommandPort`, for one refusal. *Moving the assignees first*: a changed context decides who may be assigned.
 
 **Rejected.** *A conditional `update … where ended_at is null` without the lock*: it settles two accepts, but not
 accept against assign, which writes another table. *A Redis lock*: a second truth beside the row.
@@ -144,9 +165,11 @@ accept against assign, which writes another table. *A Redis lock*: a second trut
 The pass covers causes that send no request: a deactivated person, a lost permission, lost access to a project, a
 person who joins later (the flag is cleared).
 
-- The worker ticks every 60 seconds. The pass takes at most 200 live, published offers whose `checked_at` is older
-  than 10 minutes, oldest first, `for update skip locked`, and stamps `checked_at`. That is 12 000 offers an hour, and
+- The worker ticks every 60 seconds. The pass takes at most 200 **open** offers, drafts included and live or not, whose `checked_at`
+  is older than 10 minutes, oldest first, `for update skip locked`, and stamps `checked_at`. That is 12 000 offers an hour, and
   the cost of a tick does not grow with the number of open offers.
+- A dead offer (R4) is closed with its reason and a history entry. A live offer of a published task is judged for
+  exhaustion. A live offer of a draft is only stamped.
 - Members, permissions and project access are read once per pass and kept in memory for that pass only.
 - **Once.** The Command that sets the flag also claims `exhausted_notified_at` and writes the bell entry with
   `recordWithin`, in one transaction, under the task lock. Two workers, or a worker and a decline, cannot both write.
@@ -156,7 +179,6 @@ person who joins later (the flag is cleared).
 - Eligibility is worked out before the lock is taken. Under the lock the members and declines are read again; if they
   changed, nothing is written and the next tick tries again.
 - Recipient: the delegator; if they are inactive or may not see the task, the creator; if they may not either, nobody.
-- Drafts are skipped: their offer is not announced.
 
 **Rejected.** *Working it out in every list read*: up to 50 people and a project check per task on a page.
 *Events for deactivation and project membership*: several modules, several events, and one missed event is a silent
@@ -177,12 +199,24 @@ the end of the offer, and the configured status move. Everything else keeps its 
 | Withdraw, assign directly | `tasks:write` |
 | Accept, decline | `tasks:read`, member of the group, task visible |
 
-**Status on acceptance.** The setting `tasks.accept_status`, empty by default. Before the move the service asks the
-workflow whether the move is allowed and the status is open. If not, it skips the move. The move runs as a child
-Command with the same core as `TaskTransitionService.apply`, so its history entry is the usual one.
+**Status on acceptance.** The setting `tasks.accept_status`, empty by default. Its value is read before the Command. Whether
+the move is possible is decided **inside** the accept Command, after the task is locked: the target status is read with the
+lock `apply` takes today, then the workflow. A status that is gone, closing, the current one, or not reachable means no move,
+and the acceptance goes on. Deciding earlier would leave a gap in which another request changes the status and the move is
+refused, which would undo the acceptance (FR-029).
+
+The in-Command part of `TaskTransitionService.apply` is split in two: a function that **answers** whether a move is allowed,
+and one that makes it. `apply` turns a "no" into today's errors; accept turns it into "no move". Nothing is thrown and
+nothing is caught. The move runs as a child Command, so its history entry is the usual one.
 
 **Rejected.** *Letting accept go through `PATCH /tasks/:id`*: it needs `tasks:write`, and a special case in a general
 route is how a right widens by accident. *Catching a refused move*: a caught error inside a transaction hides others.
+
+**A number can be an oracle.** `offer-reach` answers how many people may see a task or a project. So it first asks whether
+the **caller** may see it, and answers as for a missing one if not: `404 TASK_NOT_FOUND` for a task (`TaskAccess.loadVisible`),
+`422 TASK_CONTEXT_INVALID` for a context. The second is what `GET /tasks/lookups/assignees` answers today, the same for a
+missing and a hidden project (`#assertSeesContext` in `task-service.ts`); a `404` here would be a second convention for one
+question. The other new routes were checked for the same gap; the table is in `contracts/admin-api.md` §3.
 
 ## R8 — A calendar shared with CRM, in part
 
@@ -207,8 +241,8 @@ wants the two to look and behave alike.
 durations, which tasks do not have. *`tasks` importing CRM*: a module may not import another module's screen, and CRM
 has a switch.
 
-**Tension with the spec.** *Assumptions* says "The CRM calendar is not changed". PR 4a changes where its code lives and
-nothing a user can see; CRM's own tests stay as they are and must pass. This is reported to the product owner.
+**The spec allows it**: its assumption says that the behaviour of CRM's calendar does not change, although its code may move.
+CRM's own tests stay as they are and must pass.
 
 ## R9 — One calendar read, in the Tasks time zone
 

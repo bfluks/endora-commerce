@@ -25,19 +25,21 @@ layer, checks copy, a manifest literal or a type. A claim that something is abse
 | **1** Organization link | T001–T028 | — | no |
 | **4a** Shared calendar parts | T100–T109 | — | no |
 | **4b** My week and month | T200–T226 | 4a, 1 | no |
-| **5a** Rows for people | T300–T317 | 4b | the owner: may it start before Q3? |
+| **5a** Rows for people | T300–T317 | 4b | **Q3** (held by the product owner, unless the owner says otherwise) |
 | **2** Staff groups | T400–T422 | — | **Q3** |
-| **3a** Offers: rules and API | T500–T534 | 2, 1 | **Q3** |
+| **3a** Offers: rules and API | T500–T534, T514a, T518a | 2, 1 | **Q3** |
 | **3b** Offers on the screens | T600–T624 | 3a | **Q3** |
 | **3c** Marks and filters | T700–T711 | 3b | **Q3** |
 | **5b** The group's week | T800–T813 | 5a, 2, 3a | **Q3** |
 | **6** Dependent fields | T900–T913 | — | **Q1** |
 
 ```text
-1 ──┬──> 4b ──> 5a ──────────┐
-4a ─┘                        ├──> 5b
-Q3 ──> 2 ──> 3a ──┬──────────┘
-                  └──> 3b ──> 3c
+1 ──┬──> 4b ──────> 5a ──────┐
+4a ─┘               ^        ├──> 5b
+                    │        │
+Q3 ──┬── (holds) ───┘        │
+     └──> 2 ──> 3a ──┬───────┘
+                     └──> 3b ──> 3c
 Q1 ──> 6
 ```
 
@@ -177,7 +179,8 @@ Q1 ──> 6
   due date, on the list, *My tasks* and the count; with it absent both kinds are answered.
 - [ ] T204 [US4] Implement `noDueDate` in `#filters` of `TK/backend/services/task-service.ts`.
 - [ ] T205 [US4] Failing `BT/integration/tasks/calendar.test.ts`, first half: a task due 23:30 and one due 00:30 in the Tasks zone
-  are on the days the due filter finds them on, with the process in another zone; a week with a clock change has each task once;
+  are on the days the due filter finds them on, with the process in another zone; a week and a month with a clock change have each day and
+  each task once;
   within a day no time first, then by time; the answer carries the zone's name and its today; a changed zone setting changes both; a read
   without a range answers the server's own week or month and names its days.
 - [ ] T206 [US4] Second half: only open tasks by default, closed ones when the filter asks; own drafts and private tasks are
@@ -236,7 +239,8 @@ Q1 ──> 6
 - [ ] T222 [US4] `BT/perf/tasks/calendar.perf.test.ts`: a week and a month among 20 000 tasks; the plan uses the new index.
 - [ ] T223 [US4] Extend `BT/integration/tasks/off-state.test.ts`: the calendar's address answers as absent with Tasks off; a
   remembered calendar does no harm and is there again.
-- [ ] T224 [P] [US4] Docs of tasks in both languages, pin; changesets (contracts, admin-kit, tasks, minor; `@endora-commerce/mod-i18n`,
+- [ ] T224 [P] [US4] Docs of tasks in both languages, pin: the calendar, and how to set up a type (a single-choice custom field of
+  tasks, offered as a filter and on the board card, and who may filter by it; FR-049); changesets (contracts, admin-kit, tasks, minor; `@endora-commerce/mod-i18n`,
   patch); `UP/`: the third view mode for code over `AdminListViewMode`, and the index that blocks writes for a moment.
 - [ ] T225 [US4] Run the named integration and contract tests locally, the docs and release checks; result in the pull request.
 - [ ] T226 [US4] Walk `quickstart.md` § PR 4b.
@@ -245,7 +249,10 @@ Q1 ──> 6
 
 ---
 
-## PR 5a — Rows for chosen people (US5)
+## PR 5a — Rows for chosen people (US5) — **held until Q3 is answered**
+
+It uses neither groups nor offers. The product owner still holds it with the rest of User Story 5; only the owner can
+release it earlier.
 
 ### Phase 5a.1 — Server
 
@@ -365,7 +372,7 @@ Q1 ──> 6
 ### Phase 3a.1 — Contract and schema
 
 - [ ] T500 [P] [US3] Failing cases in `CON/tasks.test.ts`: a create body with an offer and assignees, or an offer and `private`, is
-  refused; `seenOfferId` alone is not a change; a summary parses with and without `offer`; the three filters parse.
+  refused; `seenOfferId` alone, or beside anything but a change of assignees, is refused; a summary parses with and without `offer`; the three filters parse.
 - [ ] T501 [US3] Extend `CON/tasks.ts` per `contracts/admin-api.md` §3 and the doc comments of `TaskCommandPort.create`,
   `setAssignees`, `setStatus`; build the packages.
 - [ ] T502 [US3] Failing cases in `BT/integration/tasks/migration.test.ts`: a second open offer of one task is refused by the
@@ -396,7 +403,9 @@ Q1 ──> 6
 
 - [ ] T509 [US3] Failing `BT/integration/tasks/offers.test.ts`, offering: refused for an assigned, a closed and a private task, an
   archived or deleted group, and nobody eligible but the delegator, each with its `reason` and nothing written; offering again
-  ends the old offer and earlier declines no longer count; a stale `replacesOfferId` is refused; creating a task with an offer
+  ends the old offer and earlier declines no longer count; a stale or missing `replacesOfferId` is refused while the
+  offer is live; after the group was deleted the task can be offered to another at once, without it, and the dead offer has
+  ended with its reason; creating a task with an offer
   that is refused creates no task.
 - [ ] T510 [US3] Answering: after accept the caller is the only assignee; a second accept by the same person is a success with one
   history entry; a decline changes neither the status nor the others' view and can be followed by an accept; a person who left
@@ -406,29 +415,39 @@ Q1 ──> 6
   first; extend `createTaskCommand`.
 - [ ] T512 [US3] Failing `BT/integration/tasks/offers-race.test.ts` on separate connections: 20 members accept at once and exactly
   one is assigned, repeated 5 times (100 in T533); accept against withdraw, against assign with `seenOfferId`, and against close
-  with `seenOfferId`: one takes effect, the other gets `TASK_OFFER_ENDED` with the reason; the taker's name is there for a
+  with `seenOfferId`: one takes effect, the other gets `TASK_OFFER_ENDED` with the reason; **without**
+  the field an assignment and a closing after an accept change the task as today; the taker's name is there for a
   reader who sees the task.
 - [ ] T513 [US3] Implement `endOpenOffer` and `seenOfferId` in `changeTaskAssigneesCommand` and in the status Command.
 - [ ] T514 [US3] Failing cases in `offers.test.ts`, endings: closing ends the offer and reopening leaves the task unassigned and not
   offered; removing a status whose replacement closes ends the offers of the moved tasks; making an offered task private is
   refused until it is withdrawn; moving it into a project keeps the offer for those who see the project; `taskCommandPort`
   assigning somebody ends it.
-- [ ] T515 [US3] Implement in `changeTaskPrivacyCommand`, `task-reassignment.ts` and `workflow-config-service.ts`.
+- [ ] T514a [US3] Failing cases in `offers.test.ts`, no half-written request: a `PATCH` with a new title and `private: true` on an
+  offered task is `409`, and the title, the audit log and the offer are as before; a `PATCH` with `seenOfferId`, assignees and a
+  title is `400` and nothing is written; the assignees alone with an ended `seenOfferId` are `409` and unchanged; a control
+  `PATCH` of the same title alone is saved.
+- [ ] T515 [US3] Implement in `#checkPrivacy` of `task-service.ts` (before the first Command), `changeTaskPrivacyCommand`, `task-reassignment.ts` and `workflow-config-service.ts`.
 - [ ] T516 [US3] Failing cases, drafts: an offer of a draft is in nobody's offered part; publishing makes it so; publishing is
   refused when nobody is eligible any more and the task stays a draft.
 - [ ] T517 [US3] Implement in `publishTaskCommand` and `task-service.ts`.
 
-**Verification**: T509, T510, T514, T516 (integration), T512 (integration, real concurrency).
+**Verification**: T509, T510, T514, T514a, T516 (integration), T512 (integration, real concurrency).
 
 ### Phase 3a.4 — Routes, reads, history
 
 - [ ] T518 [US3] Failing `BT/contract/tasks/offers.contract.test.ts`: a holder of *View tasks* only accepts and declines, and is
   refused offer, withdraw, assign and status; a holder of *Create and edit tasks* without *Offer tasks to staff groups* is
   refused an offer (also inside create) and may withdraw; a body naming another person in accept changes nothing.
+- [ ] T518a [US3] Failing cases in `offers.contract.test.ts`, no oracle: a holder of both offer rights outside a project gets for
+  `offer-reach`, offer and withdraw on its task exactly the answer a missing task gets (`404 TASK_NOT_FOUND`), and for
+  `offer-reach` and create with that project exactly the answer of a missing project (`422 TASK_CONTEXT_INVALID`); the same
+  for somebody else's draft; a control caller who sees the project gets the numbers.
 - [ ] T519 [US3] Implement `TK/backend/routes/routes.offers.ts` and the check in the create route; permission `tasks:offer` and error
   codes in `TK/manifest.ts`; label and sentences in `TKP/i18n/en.json`, `pl.json`.
 - [ ] T520 [US3] Failing cases in `offers.test.ts`, reads: `GET /tasks/offered` holds only live offers to the caller's groups that
-  the caller sees and has not declined, with a total; the summary and detail name the group in the reader's language; after an
+  the caller sees and has not declined, with a total; `inGroups` is true for a member with nothing offered and false for
+  somebody in no group or only in a deleted one; the summary and detail name the group in the reader's language; after an
   acceptance the detail names the delegator; the three filters; `assignee=none` includes offered tasks; `offer-reach` answers
   numbers and no names; the staff-group lookup needs *View tasks* only and offers no archived group.
 - [ ] T521 [US3] Implement the reads in `offer-service.ts` and `task-service.ts` (`#filters`, `#summaries`, `#detail`), one
@@ -440,14 +459,15 @@ Q1 ──> 6
   one entry with who and when, a deleted group is still named, no title is in an audit state. Implement in
   `task-history-service.ts` and `task-audit-state.ts`.
 
-**Verification**: T518 (contract), T520, T522 (integration), T523 (unit).
+**Verification**: T518, T518a (contract), T520, T522 (integration), T523 (unit).
 
 ### Phase 3a.5 — Declined by everyone, deleting a group
 
 - [ ] T524 [US3] Failing `BT/integration/tasks/offers-sweep.test.ts`: the last decline marks the offer at once; the last person
   deactivated, or taken out of the project, marks it at the next pass; a person who joins later clears it; two passes at the
-  same time take different offers; at most 200 a tick, the oldest first; a draft is left alone; an offer whose group is deleted
-  or whose task got an assignee by SQL is closed with a history entry; with no open offer the pass opens no scope.
+  same time take different offers; at most 200 a tick, the oldest first; a draft's live offer is never marked;
+  an offer, a draft's too, whose group is deleted, whose task got an assignee by SQL or was closed by SQL, is ended with its
+  reason and a history entry; with no open offer the pass opens no scope.
 - [ ] T525 [US3] Implement `TK/backend/services/offer-sweep-service.ts` and the pass in `TK/backend/workers/tasks-reminders-worker.ts` with its
   probe in `scheduled-work-probe.ts`.
 - [ ] T526 [US3] Failing cases in `BT/integration/admin_users/staff-groups.test.ts`: a group named by a live offer, a draft's too, is
@@ -496,11 +516,13 @@ Q1 ──> 6
   has committed, so a failed notice undoes no decline (a case in T602 proves it).
 - [ ] T604 [US3] Failing cases in `offers.test.ts`, status on acceptance: empty changes nothing; an allowed open status is set by the
   same request with its own history entry; a move the workflow does not allow, a status that is gone and one that now closes all
-  leave the status and the acceptance succeeds; a member with *View tasks* only gets the move too.
-- [ ] T605 [US3] Setting `tasks.accept_status` in `TK/manifest.ts`; extract the in-Command part of `TaskTransitionService.apply`;
-  use it in the accept Command.
+  leave the status and the acceptance succeeds; a status change, and a removed move of the workflow, that commit while the
+  accept waits for the task's lock do not fail the acceptance; a member with *View tasks* only gets the move too.
+- [ ] T605 [US3] Setting `tasks.accept_status` in `TK/manifest.ts`; split the in-Command part of `TaskTransitionService.apply`
+  into *may it move* and *move*; the accept Command asks the first after the lock and skips on no; nothing is caught.
 - [ ] T606 [US3] Failing cases in `BT/contract/tasks/tasks.contract.test.ts`: the settings answer says why a stored status has no
-  effect; storing a closing one is refused; `tasks:configure` is needed. Implement in `task-settings-service.ts`, `routes.settings.ts`.
+  effect; storing a closing one is refused; `tasks:configure` is needed; a change writes one audit entry
+  with the actor and the old and new code, and a refused one writes none. Implement in `task-settings-service.ts`, `routes.settings.ts`.
 
 **Verification**: T600 (unit), T602, T604 (integration), T606 (contract).
 
@@ -514,9 +536,12 @@ Q1 ──> 6
 - [ ] T608 [US3] Implement `TK/admin/components/offers/OfferToGroup.tsx` and `StaffGroupPicker.tsx`; use them in `TaskCreate.tsx`.
 - [ ] T609 [US3] Failing `AT/modules/tasks/task-offer-panel.test.tsx`: offered, the screen shows the group, the delegator and the buttons
   each right allows; after a decline the member can still accept; after an acceptance the delegator is named; a lost race shows
-  who took it and the fresh task; assigning and closing send `seenOfferId`.
-- [ ] T610 [US3] Implement `TK/admin/components/offers/TaskOfferPanel.tsx`; use it in `TaskDetail.tsx`, `TaskFacts.tsx`, `AssigneePicker.tsx`.
-- [ ] T611 [US3] Failing case in `AT/modules/tasks/history.test.tsx`: each kind of offer entry is a sentence naming the person and the
+  who took it and the fresh task; assigning, *Assign to me* and closing send `seenOfferId`, and the assignees
+  travel alone. In `AT/modules/tasks/TaskBoard.test.tsx`: moving an offered card, by drag and by menu, sends `seenOfferId`; a
+  task without an offer sends none; on `TASK_OFFER_ENDED` the card goes back, the taker is named and the board loads again.
+- [ ] T610 [US3] Implement `TK/admin/components/offers/TaskOfferPanel.tsx`; use it in `TaskDetail.tsx`, `TaskFacts.tsx`, `AssigneePicker.tsx`;
+  `seenOfferId` in `TK/admin/api.ts`, `TaskDetail.tsx`, `TaskFacts.tsx` and `TaskBoard.tsx`.
+- [ ] T611 [US3] Failing case in a new file, `AT/modules/tasks/TaskDetail.history.test.tsx`: each kind of offer entry is a sentence naming the person and the
   group. Implement the sentences.
 - [ ] T612 [US3] Failing case for *Status on acceptance* in `AT/modules/tasks/TaskGeneralSettingsPage.test.tsx`: only open statuses are
   offered; a stored one without effect is explained. Implement in `TaskGeneralSettingsPage.tsx`.
@@ -527,7 +552,8 @@ Q1 ──> 6
 
 - [ ] T613 [US3] Failing cases in `AT/modules/tasks/MyTasksPage.test.tsx`: the part has its count and stands above list and board;
   *Accept* moves the task to one's own list without a reload of the page; *Decline* removes it; a lost race says who took it;
-  focus goes to the next row, then to the heading; the filters of the screen apply; it is absent with no groups.
+  focus goes to the next row, then to the heading; the filters of the screen apply; it is absent when the server
+  answers `inGroups: false`, and says that nothing is offered when it answers true with no tasks.
 - [ ] T614 [US3] Implement `TK/admin/components/offers/OfferedToMyGroups.tsx`; use it in `MyTasksPage.tsx`; read functions in `api.ts`.
 - [ ] T615 [P] [US3] Remaining texts in both languages, with Polish plural forms.
 - [ ] T616 [P] [US3] Demo: an open offer to a demo group in `packages/demo-composition/src/tasks.ts`; a case in `tasks.test.ts` that it is
@@ -684,16 +710,16 @@ Read `specs/conventions/custom-field-writes.md` and design the details (research
 | FR-014 | T526, T527, T523 (history) |
 | FR-015 | T403, T405 |
 | FR-016 | T509, T511, T518, T607, T608 |
-| FR-017 | T504, T505, T510, T522 |
-| FR-018 | T504, T509, T520, T607 |
+| FR-017 | T504, T505, T510, T518a, T522 |
+| FR-018 | T504, T509, T518a, T520, T607 |
 | FR-019 | T600, T601 |
 | FR-020 | T510–T513, T600, T609 |
 | FR-021 | T510 |
 | FR-022 | T518 |
 | FR-023 | T518, T519 |
 | FR-024 | T520, T609, T613, T614, T617 or T219 |
-| FR-025 | T506–T508, T512–T515 |
-| FR-026 | T509, T518 |
+| FR-025 | T506–T508, T512–T515, T514a, T609, T610 |
+| FR-026 | T509, T518, T524 |
 | FR-027 | T524, T525, T602, T603 |
 | FR-028 | T520, T609, T610, T700–T702 |
 | FR-029 | T604–T606, T612 |
@@ -721,9 +747,9 @@ Read `specs/conventions/custom-field-writes.md` and design the details (research
 | FR-051 | T900–T903, T908, T909 |
 | FR-052 | T904–T906 |
 | FR-053 | T904, T906, T907 |
-| FR-054 | T009, T206, T304, T522, T529, T802 |
+| FR-054 | T009, T206, T304, T518a, T522, T529, T802 |
 | FR-055 | T021, T223, T315, T416, T528, T618 |
-| FR-056 | T007, T013, T403, T523; settings: the existing audit of settings (T606) |
+| FR-056 | T007, T013, T403, T523; settings: T606 |
 | FR-057 | T022, T220, T224, T314, T418, T531, T619, T708, T809, T910 |
 | FR-058 | T003, T223, T300, T706; no group exists because T402 only creates tables |
 | FR-059 | T212, T213 |
@@ -755,17 +781,16 @@ Read `specs/conventions/custom-field-writes.md` and design the details (research
 | The delegator cannot see the task or is deactivated | T602 |
 | An offered task is closed, then reopened | T514 |
 | An offered task moves into a project | T514 |
-| An offered task is made private | T514 |
+| An offered task is made private | T514, T514a |
 | A draft is offered | T516, T524 |
 | The status on acceptance is removed or closes tasks | T604, T606, T612 |
 | Tasks is switched off; a group is deleted meanwhile | T526, T528 |
-| Staff groups are not available | cannot happen (research R1) |
 | The bell is switched off | T602, T618 |
 | An Organization is merged while Tasks is off | T013 |
 | A merged-away Organization | T005, T007 |
 | A personal Organization | T005, T019 |
 | A task due near midnight, read in another zone | T205, T212 |
-| The clocks change during the week | T100, T205 |
+| The clocks change during the week or month shown | T100, T205 |
 
 Acceptance scenarios with no line above: US1-7 → T013; US2-4 → T403, T405, T408; US3-10 → T510, T600; US4-2 → T205; US4-8 → T105,
 T216; US5-2 → T304, T308; US5-6 → T310.

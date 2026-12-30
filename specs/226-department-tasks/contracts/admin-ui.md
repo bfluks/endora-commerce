@@ -47,8 +47,13 @@ everyone* when so. Buttons by right: *Accept*, *Decline* (members); *Withdraw*, 
 
 **A lost race** shows, for example, "Anna Nowak has already accepted this task." and reloads the task. No error page.
 
+**What the screen was showing.** While a task shows an offer, assigning somebody, *Assign to me*, a status change on the
+task's screen and a move on the board (drag or menu) send `seenOfferId`. On `TASK_OFFER_ENDED` the board puts the card back,
+says who took the task and loads again. An assignment is sent alone, without other fields.
+
 **My tasks.** Above the list, the board and the calendar: a section *Offered to my groups* with a count, one row per task:
-number, title, group, due date, *Accept*, *Decline*. It is absent when there is nothing and the reader is in no group. It
+number, title, group, due date, *Accept*, *Decline*. It is absent when the answer says
+`inGroups: false`; in a group with nothing offered it says so in one line. It
 obeys the filters of the screen. After an answer, focus goes to the next row or to the section's heading, and a status
 line says what happened.
 

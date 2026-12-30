@@ -69,7 +69,7 @@ Both entities are `@RuleScoped()`. Each file that reads them is listed in `TASK_
 | `announced_at` | timestamptz null | null while the task is a draft; set at offer or at publication |
 | `exhausted_at` | timestamptz null | set: *Declined by everyone* |
 | `exhausted_notified_at` | timestamptz null | the claim of the one notice; never cleared |
-| `checked_at` | timestamptz null | when eligibility was last worked out |
+| `checked_at` | timestamptz null | when the sweep last looked at the offer |
 | `ended_at` | timestamptz null | |
 | `end_reason` | varchar(16) null | `accepted`, `withdrawn`, `assigned`, `closed`, `replaced`, `group_deleted` |
 | `ended_by_admin_user_id` | uuid null | who ended it; the taker for `accepted`; null for the system |
@@ -79,7 +79,7 @@ Both entities are `@RuleScoped()`. Each file that reads them is listed in `TASK_
 | unique `(task_id) where ended_at is null` | at most one open offer per task |
 | check: `ended_at` and `end_reason` are both null or both set | |
 | index `(staff_group_id) where ended_at is null` | *My tasks*, the group filter, the group row, the delete check |
-| index `(checked_at nulls first) where ended_at is null and announced_at is not null` | the sweep |
+| index `(checked_at nulls first) where ended_at is null` | the sweep: all open offers, drafts and dead ones too |
 | index `(task_id, offered_at desc)` | the last offer on the task's screen, history |
 
 ### `task_offer_answers`
@@ -106,6 +106,8 @@ and staff_group_id is not among the deleted groups that open offers name
 
 The deleted groups come from the port: the distinct groups of open offers (tens of ids), asked in one call.
 
+An open offer that is not live is **dead**: the next offer Command or the sweep ends it (research R4).
+
 ### States
 
 ```text
@@ -114,7 +116,7 @@ The deleted groups come from the port: the distinct groups of open offers (tens 
                    |---assign----> ended: assigned
                    |---close-----> ended: closed
                    |---offer again-> ended: replaced, and a new open offer
-                   |---group deleted (sweep)-> ended: group_deleted
+                   |---group deleted (sweep, or the next offer)-> ended: group_deleted
 open: exhausted_at null <-> set, as members decline, leave or join
 ```
 

@@ -182,7 +182,7 @@ open the calendar; find the two on their days and the others in the two counts.
    without a time, 9:00, 14:00.
 3. **Given** the week, **When** the user chooses *Previous*, *Next*, *Today* or a date, **Then** that week is
    shown and the address leads back to it.
-4. **Given** tasks without a due date and tasks overdue from before the week shown, **Then** two counts
+4. **Given** tasks without a due date and tasks overdue from before the week or month shown, **Then** two counts
    say how many, and each opens the list of exactly those tasks.
 5. **Given** filters or a saved view on the list, **When** the user switches to the calendar, **Then** they
    still apply; the choice of view is remembered.
@@ -242,8 +242,11 @@ without it and be refused; save a *Call* and never see it.
 - **A member loses eligibility between seeing and accepting**, for example by leaving the group or the
   project: the acceptance is refused. If they no longer see the task, the answer is the one for a task
   that does not exist.
-- **Acceptance meets a withdrawal, a direct assignment or a closing**: one of them takes effect; the other
-  is refused and says what happened.
+- **Acceptance meets a withdrawal, a direct assignment or a closing**: one of them takes effect. An acceptance
+  or a withdrawal that comes second is refused and says what happened. So is an assignment or a closing whose
+  sender was shown the offer, and every screen of this application MUST say which offer it showed. A request
+  that does not say, such as another module's or an older integration's, assigns or closes as it does today
+  (FR-058): an offer still open ends, and an already accepted task is changed like any assigned task.
 - **The same person accepts twice** (a double click): the second answer is a success and changes nothing.
 - **The delegator is a member too**: they may accept, are not told about their own offer, and do not count
   when deciding that everyone declined.
@@ -261,9 +264,6 @@ without it and be refused; save a *Call* and never see it.
 - **Tasks is switched off**: tab, calendar and offers disappear and return unchanged. Staff groups stay.
   Eligibility is worked out afresh on return. A group can be deleted meanwhile, because nothing of a module
   that is off may show; an offer to it has then ended and its task is unassigned.
-- **Staff groups are not available** (if planning gives them a switch of their own): nothing can be offered,
-  accepted or declined and no group chosen. Open offers are kept and return with the groups. Tasks, *My
-  week* and rows for chosen people work.
 - **The bell is switched off**: offers work; nobody is told, and *My tasks* still shows them.
 - **An Organization is merged while Tasks is off**: its links follow when Tasks is back (192 FR-071).
 - **A merged-away Organization** cannot be newly linked.
@@ -271,7 +271,7 @@ without it and be refused; save a *Call* and never see it.
   the picker and by prefilling. The picker marks it as a private customer, so it is not taken for a company.
 - **A task due near midnight, read in another time zone**: the calendar uses the Tasks time zone for both
   the day and the time, and names it. The list may show another hour, as today.
-- **The clocks change during the week**: there are still seven days and each task is on one of them.
+- **The clocks change during the week or month shown**: each day appears once and each task is on one of them.
 
 ## Requirements *(mandatory)*
 
@@ -357,7 +357,7 @@ without it and be refused; save a *Call* and never see it.
 - **FR-032** [platform]: Offering, accepting, declining, withdrawing and an offer's other endings MUST be
   in the task's history, with who and when.
 
-**Week calendar (User Story 4)**
+**Week and month calendar (User Story 4)**
 
 - **FR-033** [platform]: *Tasks* and *My tasks* MUST offer a calendar beside the list and the board, with
   the same filters and saved views. The choice MUST be remembered per person and per screen.
@@ -388,7 +388,7 @@ without it and be refused; save a *Call* and never see it.
 
 - **FR-043** [platform]: On the calendar of *Tasks* a reader MUST be able to choose people, one staff group,
   or both: at most 50 people, and the screen says when a group has more. It MUST offer every active
-  holder of *View tasks* by name, also one with no tasks. With nobody chosen it is one week of all
+  holder of *View tasks* by name, also one with no tasks. With nobody chosen it is the week or month of all
   matching tasks.
 - **FR-044** [platform]: With people chosen, the *Week* MUST have one row per person and seven days, each person
   once, with the two counts of FR-038 per row. The *Month* MUST show their tasks together, each with its
@@ -505,7 +505,8 @@ Each has a default, already written into the requirements.
 - The week starts on Monday in both languages, as in CRM's calendar.
 - For planning: a group's lead, nested groups and visibility by group are likely later needs. None is built. The
   plan should not make them a rewrite.
-- The CRM calendar is not changed. The two calendars should look and behave alike.
+- The behaviour of CRM's calendar does not change, although its code may move to be shared. The two calendars
+  should look and behave alike.
 - Demonstration data gains one or two groups, an open offer, and tasks with due dates in the current week.
 
 ## Out of scope

@@ -31,7 +31,7 @@ index on `tasks`; one widened check on `task_record_links`
 calendar read
 **Constraints**: 45 days and 500 tasks per read; 50 people; accept is decided under one row lock
 **Scale/Scope**: tens of groups, about 50 people each; designed for 20 000 tasks and more
-**Open**: Q1 blocks PR 6. Q3 blocks PRs 2, 3a, 3b, 3c and 5b (and 5a by the letter of the spec, see *Slicing*)
+**Open**: Q1 blocks PR 6. Q3 blocks PRs 2, 3a, 3b, 3c and 5b, and holds 5a (see *Slicing*)
 
 ## Constitution Check
 
@@ -115,7 +115,7 @@ backend/test/{contract,integration,perf}/, admin/test/modules/, admin/test/admin
 | **1** | Organization link, tab, prefill, filter, merge | — | no | the tab and the merge step belong to `tasks` |
 | **4a** | Calendar parts from CRM to admin-kit; nothing visible changes | — | no | no surface |
 | **4b** | *My week* and month on *Tasks* and *My tasks*; *no due date* filter | 4a; after 1 (same files) | no | routes and views belong to `tasks` |
-| **5a** | Rows for chosen people; the choice is remembered | 4b | by the letter of the spec, see below | same |
+| **5a** | Rows for chosen people; the choice is remembered | 4b | **held** until the answer, unless the owner says otherwise | same |
 | **2** | Staff groups: screen, API, port | — | **waits** | `admin_users` cannot be off |
 | **3a** | Offers: rules, API, history, sweep, delete guard | 2; after 1 (same files) | **waits** | participant and worker pass are skipped |
 | **3b** | Offers on the screens; *My tasks* part; bell; status on acceptance | 3a | **waits** | same |
@@ -124,11 +124,11 @@ backend/test/{contract,integration,perf}/, admin/test/modules/, admin/test/admin
 | **6** | Dependent custom fields | Q1 | no | general, in `custom_fields` |
 
 **What changed against the provisional slicing.** The group calendar is split. Rows for chosen people (5a) use neither
-groups nor offers, so they do not depend on what a department is. The spec's sentence holds back all of User Story 5, so
-5a starts early only if the owner agrees.
+groups nor offers, so they do not depend on what a department is. The spec holds back all of User Story 5,
+and the product owner holds 5a with it until Q3 is answered, unless the owner says otherwise.
 
-**Order.** 1 and 4a run side by side: they share no source file. Then 4b, then 5a. After the answer to Q3: 2, 3a, 3b, 3c,
-5b in a row. 2 may run beside 4b or 5a.
+**Order.** 1 and 4a run side by side: they share no source file. Then 4b. After the answer to Q3: 2, 3a, 3b,
+3c, 5b in a row, with 5a beside 2 or before 5b. If the owner releases 5a earlier, it follows 4b.
 
 **Files that several PRs change.** Do not build two of these PRs at the same time on them:
 `packages/contracts/src/tasks.ts`, `tasks/src/backend/services/task-service.ts`, `tasks/src/admin/lib/task-filters.ts`,
@@ -151,9 +151,14 @@ If 4b is merged already, 3b tests it above the calendar; if not, 4b does. Both h
 - Eligibility asks `createTaskAudience(...).maySee` with the task as if it were published. Otherwise a draft's offer would
   look empty.
 - No `catch` around a port. Presence of the bell is asked first.
-- The accept service reads whether the configured move is possible before it opens the Command.
+- Whether the move on acceptance is possible is decided inside the accept Command, after the task lock. It is a question
+  with an answer, not a move that throws (research R7).
 - `today` in the shared calendar frame is a prop. A frame that asks the browser is a defect for tasks (FR-036).
-- `seenOfferId` is sent by our screens on assign and on status change while an offer is shown.
+- `seenOfferId` is sent by every screen of ours that assigns or changes a status while an offer is shown: `TaskFacts.tsx`,
+  `TaskDetail.tsx`, `TaskBoard.tsx`. It travels with an assignee change alone.
+- A refusal that `updateTask` can meet is checked before its first Command; its Commands commit one by one.
+- A route that answers a number about a task or project asks first whether the caller may see it.
+- The open row of a dead offer still holds the unique index. End it before inserting the next one, in the same Command.
 - After a contract change run `pnpm run build:packages`; after a migration `composer:generate`.
 - CI on a pull request does not run integration and contract tests. Each PR's verification task runs the named ones
   locally, with at most 2 workers.
@@ -180,8 +185,7 @@ No new runtime dependency.
 
 ## Handoff
 
-- `product-owner`: run `speckit-analyze` on `spec.md`, `plan.md` and `tasks.md`; decide on PR 5a before the answer to Q3 and
-  on the sentence about the CRM calendar.
+- `product-owner`: run `speckit-analyze` again on `spec.md`, `plan.md` and `tasks.md`.
 - `security-engineer`: read R5, R7, R9, R13 as a threat model: accept with *View tasks* only, counts as an oracle, names of
   Organizations.
 - Implementation starts with PR 1 and PR 4a, after analyze is clean.
