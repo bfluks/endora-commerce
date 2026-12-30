@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dateOnlyMoment, dueOnFor, isOverdue, todayIn } from './due-moment.js';
+import { calendarRangeAround, dateOnlyMoment, dueOnFor, isOverdue, todayIn } from './due-moment.js';
 
 const WARSAW = 'Europe/Warsaw';
 
@@ -53,5 +53,25 @@ describe('due-moment — overdue at a time and at a date only (research R-17)', 
   it('todayIn: the calendar day of a moment in a zone', () => {
     expect(todayIn(WARSAW, new Date('2026-10-24T22:30:00Z'))).toBe('2026-10-25');
     expect(todayIn('UTC', new Date('2026-10-24T22:30:00Z'))).toBe('2026-10-24');
+  });
+});
+
+describe('due-moment — the calendar\'s own week and month (226 FR-034)', () => {
+  // Counted on dates: a range worked out on local midnights loses or repeats a day across a change of the clocks.
+  it.each([
+    ['the spring change, on its Sunday', 'week', '2041-03-31', '2041-03-25', '2041-03-31'],
+    ['the autumn change, on its Monday', 'week', '2041-10-21', '2041-10-21', '2041-10-27'],
+    ['a week over the turn of the year', 'week', '2041-01-01', '2040-12-31', '2041-01-06'],
+    ['October, with its change, as six weeks', 'month', '2041-10-27', '2041-09-30', '2041-11-10'],
+    ['March, beginning on a Friday', 'month', '2041-03-15', '2041-02-25', '2041-04-07'],
+  ] as const)('%s', (_label, view, today, from, to) => {
+    const previous = process.env.TZ;
+    process.env.TZ = WARSAW;
+    try {
+      expect(calendarRangeAround(view, today)).toEqual({ from, to });
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
   });
 });

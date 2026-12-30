@@ -1,3 +1,5 @@
+import { addCalendarDays, isoWeekday, type TaskCalendarView } from '@endora-commerce/contracts';
+
 /**
  * A Task's due moment — pure domain (`specs/165-task-management/` research
  * R-17, data-model §5).
@@ -70,4 +72,27 @@ export function dateOnlyMoment(dueOn: string, timeZone: string, hour = 9): Date 
   // a change between the two; asking again at the first answer settles it.
   const first = wallClock - offsetMinutes(timeZone, new Date(wallClock)) * 60_000;
   return new Date(wallClock - offsetMinutes(timeZone, new Date(first)) * 60_000);
+}
+
+/** The wall-clock time of `at` in `timeZone`, as `HH:mm` — a due time as the calendar writes it (226 FR-036). */
+export function timeOfDayIn(at: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).formatToParts(at);
+  const part = (type: 'hour' | 'minute') => parts.find((p) => p.type === type)?.value ?? '00';
+  return `${part('hour')}:${part('minute')}`;
+}
+
+/**
+ * The days a calendar shows around `today` when it is asked for no range
+ * (226 FR-034): the week from its Monday, or the month as six whole weeks from
+ * the Monday of the week holding its first day. Counted on dates, so a change
+ * of the clocks cannot add or drop a day.
+ */
+export function calendarRangeAround(view: TaskCalendarView, today: string): { from: string; to: string } {
+  const mondayOf = (day: string) => addCalendarDays(day, 1 - isoWeekday(day));
+  if (view === 'week') {
+    const from = mondayOf(today);
+    return { from, to: addCalendarDays(from, 6) };
+  }
+  const from = mondayOf(`${today.slice(0, 8)}01`);
+  return { from, to: addCalendarDays(from, 41) };
 }

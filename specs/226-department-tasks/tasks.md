@@ -177,17 +177,17 @@ Q1 ──> 6
 - [x] T203 [US4] Failing cases in `BT/contract/tasks/tasks-list.contract.test.ts`: `noDueDate=true` answers only tasks without a
   due date, on the list, *My tasks* and the count; with it absent both kinds are answered.
 - [x] T204 [US4] Implement `noDueDate` in `#filters` of `TK/backend/services/task-service.ts`.
-- [ ] T205 [US4] Failing `BT/integration/tasks/calendar.test.ts`, first half: a task due 23:30 and one due 00:30 in the Tasks zone
+- [x] T205 [US4] Failing `BT/integration/tasks/calendar.test.ts`, first half: a task due 23:30 and one due 00:30 in the Tasks zone
   are on the days the due filter finds them on, with the process in another zone; a week and a month with a clock change have each day and
   each task once;
   within a day no time first, then by time; the answer carries the zone's name and its today; a changed zone setting changes both; a read
   without a range answers the server's own week or month and names its days.
-- [ ] T206 [US4] Second half: only open tasks by default, closed ones when the filter asks; own drafts and private tasks are
+- [x] T206 [US4] Second half: only open tasks by default, closed ones when the filter asks; own drafts and private tasks are
   marked; a task the reader may not see is neither an item nor in a count, and a control reader sees it; 501 tasks answer 500 and
   `truncated`; each count equals the length of the list that the query of `contracts/admin-api.md` §4 opens, with a closed undated task
   present and also when the reader filters by `dueTo`; the
   number of statements is the same for 5 and for 50 tasks.
-- [ ] T207 [US4] Implement `TK/backend/services/calendar-service.ts` on the list's conditions and `TK/backend/routes/routes.calendar.ts`;
+- [x] T207 [US4] Implement `TK/backend/services/calendar-service.ts` on the list's conditions and `TK/backend/routes/routes.calendar.ts`;
   list the reader in `TASK_ACCESS_READERS`.
 
 **Verification**: T203 (contract), T205 and T206 (integration, real database: days, visibility, counts, limits).

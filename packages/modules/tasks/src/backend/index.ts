@@ -60,6 +60,7 @@ import { TaskStatusTransition } from './entities/task-status-transition.entity.j
 import { TaskTag } from './entities/task-tag.entity.js';
 import { TaskTagAssignment } from './entities/task-tag-assignment.entity.js';
 import { registerTaskBoardRoutes } from './routes/routes.board.js';
+import { registerTaskCalendarRoutes } from './routes/routes.calendar.js';
 import { registerTaskCollaborationRoutes } from './routes/routes.collaboration.js';
 import { registerTaskPriorityRoutes } from './routes/routes.priorities.js';
 import { registerTaskReminderRoutes } from './routes/routes.reminders.js';
@@ -71,6 +72,7 @@ import { registerTaskWorkflowRoutes } from './routes/routes.workflow.js';
 import { TaskAttachmentService } from './services/attachment-service.js';
 import { TaskBoardCardFieldService } from './services/board-card-field-service.js';
 import { TaskBoardService } from './services/board-service.js';
+import { TaskCalendarService } from './services/calendar-service.js';
 import { TaskCommentService } from './services/comment-service.js';
 import { TaskDigestService } from './services/digest-service.js';
 import { TaskHierarchyService } from './services/hierarchy-service.js';
@@ -170,6 +172,7 @@ interface TasksCradle {
   readonly tasksWorkflowConfigService: TaskWorkflowConfigService;
   readonly tasksBoardCardFieldService: TaskBoardCardFieldService;
   readonly tasksBoardService: TaskBoardService;
+  readonly tasksCalendarService: TaskCalendarService;
   readonly tasksListViewService: TaskListViewService;
   readonly tasksMineViewService: TaskListViewService;
   readonly tasksSettingsService: TaskSettingsService;
@@ -546,6 +549,18 @@ export function registerModule(ctx: ModuleContext): void {
           }),
       )
       .singleton(),
+    // The calendar is the list again, by due day (`specs/226-department-tasks/`
+    // research R9): the list's conditions and mapping, in `tasks.time_zone`.
+    tasksCalendarService: ctx
+      .asFunction(({ emFactory, tasksTaskService }: TasksCradle) => {
+        const settings = lazyPort<SettingsReadPort>(ctx, 'settingsReadPort');
+        return new TaskCalendarService({
+          emFactory,
+          tasks: tasksTaskService,
+          timeZone: () => settings.get('tasks.time_zone', null, TaskTimeZoneSchema.shape.timeZone),
+        });
+      })
+      .singleton(),
     tasksListViewService: ctx
       .asFunction(({ emFactory }: TasksCradle) => new TaskListViewService(emFactory, ctx.log))
       .singleton(),
@@ -559,6 +574,10 @@ export function registerModule(ctx: ModuleContext): void {
     await registerTaskBoardRoutes(app, {
       boardService: cradle.tasksBoardService,
       boardCardFieldService: cradle.tasksBoardCardFieldService,
+      requireAdmin: cradle.requireAdmin,
+    });
+    await registerTaskCalendarRoutes(app, {
+      calendarService: cradle.tasksCalendarService,
       requireAdmin: cradle.requireAdmin,
     });
     await registerTaskViewRoutes(app, {

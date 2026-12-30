@@ -9776,6 +9776,15 @@
         }
       }
     },
+    "/api/v1/admin/tasks/calendar": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/tasks/count": {
       "get": {
         "responses": {
