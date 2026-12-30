@@ -33,8 +33,9 @@ type State = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ready'; task
 /**
  * The Tasks linked to a record, on that record's own screen
  * (`specs/165-task-management/` User Story 6 scenario 2, FR-032;
- * `contracts/admin-surfaces.md` §3): an Order's, a Quote Request's or an
- * Opportunity's. Each Task the reader may see — the server lists no other
+ * `contracts/admin-surfaces.md` §3): an Order's, a Quote Request's, an
+ * Opportunity's or an Organization's (`specs/226-department-tasks/` FR-004) —
+ * only those linked to that record itself, open and closed. Each Task the reader may see — the server lists no other
  * (`GET /tasks?linkedKind=&linkedId=`) — with its number and title, its
  * status, its assignees and its due date; *Add task* for a writer, which opens
  * the create form with the link filled in; and the same list on the Tasks

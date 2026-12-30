@@ -15,6 +15,7 @@ const API = '/api/v1/admin/tasks';
 const PROJECT = '00000000-0000-4000-8000-0000000000c1';
 const ORDER = '00000000-0000-4000-8000-0000000000c2';
 const PARENT = '00000000-0000-4000-8000-0000000000c3';
+const ORGANIZATION = '00000000-0000-4000-8000-0000000000c4';
 const getSpy = vi.spyOn(apiClient, 'get');
 const asked = (): string[] => getSpy.mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith(API));
 
@@ -37,6 +38,9 @@ beforeEach(() => {
     if (path.startsWith(`${API}/lookups/context-filters`)) {
       const hit = { contextType: 'project', id: PROJECT, label: 'PRJ-1 Fit-out', groups: [] };
       return Promise.resolve({ data: query.has('contextId') && query.get('contextId') !== PROJECT ? [] : [hit] });
+    }
+    if (path.startsWith(`${API}/lookups/records`) && query.get('kind') === 'organization') {
+      return Promise.resolve({ data: [{ id: ORGANIZATION, label: 'Jan Kowalski', personal: true }] });
     }
     if (path.startsWith(`${API}/lookups/records`)) return Promise.resolve({ data: [{ id: ORDER, label: 'ORD-7' }] });
     if (path === `${API}/${PARENT}`) return Promise.resolve({ data: { id: PARENT, number: 'TSK-9', title: 'Fit the shop' } });
@@ -104,6 +108,28 @@ describe('RecordFilters', () => {
     await waitFor(() => expect(field(en('filter.linked.record')).value).toBe('ORD-7'));
     const byId = asked().filter((path) => path.startsWith(`${API}/lookups/records`) && path.includes('id='));
     expect(byId).toEqual([`${API}/lookups/records?kind=quote_request&id=${ORDER}&purpose=filter`]);
+  });
+
+  it('226 — filters by an Organization, a personal one marked a private customer, through the address both ways', async () => {
+    show('', ['tasks:read', 'customers:read'], ['tasks', 'organizations']);
+    const kind = screen.getByLabelText(en('filter.linked'));
+    await userEvent.selectOptions(kind, 'organization');
+    await userEvent.click(field(en('filter.linked.record')));
+    const option = await screen.findByRole('option', { name: /Jan Kowalski/ });
+    expect(option).toHaveTextContent(en('links.personal'));
+    await userEvent.click(option);
+    expect(address.toString()).toBe(`linkedKind=organization&linkedId=${ORGANIZATION}`);
+    expect(asked().filter((path) => path.startsWith(`${API}/lookups/records`)).every((path) => path.includes('purpose=filter'))).toBe(true);
+  });
+
+  it('226 — names the Organization of an address through the filter lookup, and offers the kind only to a reader of customers', async () => {
+    const { unmount } = show(`linkedKind=organization&linkedId=${ORGANIZATION}`, ['tasks:read', 'customers:manage'], ['tasks', 'organizations']);
+    await waitFor(() => expect(field(en('filter.linked.record')).value).toBe('Jan Kowalski'));
+    expect(asked()).toContain(`${API}/lookups/records?kind=organization&id=${ORGANIZATION}&purpose=filter`);
+    unmount();
+    show('', ['tasks:read', 'orders:read'], ['tasks', 'orders', 'organizations']);
+    const kinds = within(screen.getByLabelText(en('filter.linked'))).getAllByRole('option');
+    expect(kinds.map((option) => option.getAttribute('value'))).toEqual(['', 'order']);
   });
 
   it('offers as a parent only tasks that have sub-tasks', async () => {

@@ -6,7 +6,7 @@ import { Alert, AlertDescription, Button, Label, Select } from '@endora-commerce
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { tasksApi } from '../api.js';
 import { errorMessage } from '../lib/labels.js';
-import { useLinkableKinds } from '../lib/linkable-kinds.js';
+import { useLinkableKinds, useMarkedRecordOptions } from '../lib/linkable-kinds.js';
 import { useEditorFocus } from '../lib/use-editor-focus.js';
 import { LookupPicker } from './LookupPicker.js';
 
@@ -19,7 +19,7 @@ export interface LinkedRecordsSectionProps {
 }
 
 /**
- * The Opportunities, Orders and Quote Requests a Task is linked to
+ * The Opportunities, Orders, Quote Requests and Organizations a Task is linked to
  * (`specs/165-task-management/` User Story 6, FR-031 – FR-033;
  * `contracts/admin-surfaces.md` §2, side column). The links come with the
  * Task, each resolved for the reader by the server: a named one leads to its
@@ -40,6 +40,7 @@ export function LinkedRecordsSection(props: LinkedRecordsSectionProps): ReactNod
   const kindId = useId();
   const recordId = useId();
   const linkable = useLinkableKinds();
+  const marked = useMarkedRecordOptions();
   const [picking, setPicking] = useState(false);
   const [kind, setKind] = useState<TaskLinkKind | null>(null);
   const [chosen, setChosen] = useState<TaskLookupOption | null>(null);
@@ -50,8 +51,8 @@ export function LinkedRecordsSection(props: LinkedRecordsSectionProps): ReactNod
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const load = useCallback(
-    (q: string): Promise<TaskLookupOption[]> => (pickedKind ? tasksApi.lookupRecords(pickedKind, q) : Promise.resolve([])),
-    [pickedKind],
+    async (q: string): Promise<TaskLookupOption[]> => (pickedKind ? marked(await tasksApi.lookupRecords(pickedKind, q)) : []),
+    [pickedKind, marked],
   );
 
   const close = (): void => {

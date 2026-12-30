@@ -195,9 +195,26 @@ describe('tasks contributes the Tasks panel', () => {
   });
 });
 
-/** The Opportunity screen's strip, reduced to what the zone hands it: the tabs and the selected panel. */
-function TabHost({ active }: { active: string }): ReactNode {
-  const zone = useRecordTabZone('opportunity.detail.tabs', { opportunityId: RECORD_ID }, { reservedIds: ['overview'] });
+/**
+ * The record screens `tasks` adds a *Tasks* tab to: an Opportunity's (`specs/183-record-tab-contributions/`)
+ * and an Organization's (`specs/226-department-tasks/` FR-004, `contracts/admin-ui.md` §1), whose tab
+ * carries the module's prefix as spec 197 asks of a new tab.
+ */
+const TAB_HOSTS = [
+  { zone: 'opportunity.detail.tabs', kind: 'opportunity', id: 'tasks', props: { opportunityId: RECORD_ID }, other: 'crm:read' },
+  {
+    zone: 'organization.detail.tabs',
+    kind: 'organization',
+    id: 'tasks.linked',
+    props: { organizationId: RECORD_ID },
+    other: 'customers:read',
+  },
+] as const;
+type TabHostEntry = (typeof TAB_HOSTS)[number];
+
+/** A record screen's strip, reduced to what the zone hands it: the tabs and the selected panel. */
+function TabHost({ host, active }: { host: TabHostEntry; active: string }): ReactNode {
+  const zone = useRecordTabZone(host.zone, host.props as never, { reservedIds: ['overview'] });
   return (
     <>
       <ul aria-label="strip">
@@ -210,12 +227,16 @@ function TabHost({ active }: { active: string }): ReactNode {
   );
 }
 
-const countPath = `/api/v1/admin/tasks/count?linkedKind=opportunity&linkedId=${RECORD_ID}&statusCategory=open`;
-const tabListPath = `/api/v1/admin/tasks?linkedKind=opportunity&linkedId=${RECORD_ID}&limit=50`;
+const countPath = (kind: string): string =>
+  `/api/v1/admin/tasks/count?linkedKind=${kind}&linkedId=${RECORD_ID}&statusCategory=open`;
+const tabListPath = (kind: string): string => `/api/v1/admin/tasks?linkedKind=${kind}&linkedId=${RECORD_ID}&limit=50`;
 
-function renderTab(options: { permissions?: readonly string[]; present?: readonly string[]; active?: string } = {}): HTMLElement {
+function renderTab(
+  host: TabHostEntry,
+  options: { permissions?: readonly string[]; present?: readonly string[]; active?: string } = {},
+): HTMLElement {
   cleanup();
-  const { container } = renderTasks(<TabHost active={options.active ?? 'tasks'} />, {
+  const { container } = renderTasks(<TabHost host={host} active={options.active ?? host.id} />, {
     path: RECORD_SCREEN,
     permissions: options.permissions ?? ['tasks:read', 'tasks:write'],
     present: options.present ?? ['tasks'],
@@ -224,7 +245,7 @@ function renderTab(options: { permissions?: readonly string[]; present?: readonl
   return container;
 }
 
-describe('tasks contributes a Tasks tab to an Opportunity', () => {
+describe.each(TAB_HOSTS)('tasks contributes a Tasks tab to $zone', (host) => {
   beforeEach(() => {
     getSpy.mockImplementation((path: string) => {
       if (path.startsWith('/api/v1/admin/tasks/count?')) return Promise.resolve({ data: { count: 3 } });
@@ -234,49 +255,61 @@ describe('tasks contributes a Tasks tab to an Opportunity', () => {
   });
 
   it('labels the tab "Tasks" and counts the open Tasks, read once with the record and a signal (FR-013)', async () => {
-    renderTab({ active: 'none' });
+    renderTab(host, { active: 'none' });
     const tab = (): string => within(screen.getByRole('list', { name: 'strip' })).getByRole('listitem').textContent ?? '';
-    expect(tab()).toBe(`tasks|${en('recordTab.label')}|`);
-    await waitFor(() => expect(tab()).toBe(`tasks|${en('recordTab.label')}|${en('recordTab.countLabel', { label: en('recordTab.label'), count: 3 })}`));
+    expect(tab()).toBe(`${host.id}|${en('recordTab.label')}|`);
+    await waitFor(() => expect(tab()).toBe(`${host.id}|${en('recordTab.label')}|${en('recordTab.countLabel', { label: en('recordTab.label'), count: 3 })}`));
     expect(getSpy).toHaveBeenCalledTimes(1);
-    expect(getSpy).toHaveBeenCalledWith(countPath, { signal: expect.any(AbortSignal) });
+    expect(getSpy).toHaveBeenCalledWith(countPath(host.kind), { signal: expect.any(AbortSignal) });
   });
 
-  it('lists the linked Tasks without a second heading, offers Add task back to ?tab=tasks, and links the full list (FR-014)', async () => {
-    renderTab();
+  it('lists the linked Tasks, open and closed, without a second heading, offers Add task back to the tab, and links the full list (FR-014)', async () => {
+    answer = () => Promise.resolve({ items: [...linked, taskSummary({ id: '00000000-0000-4000-8000-0000000007a3', number: 'TSK-000003', title: 'Send the offer', status: STATUS.done, closed: true, assignees: [] })], nextCursor: null });
+    renderTab(host);
     const panel = screen.getByTestId('panel');
     const first = await within(panel).findByRole('link', { name: /TSK-000001/ });
     expect(first).toHaveAttribute('href', `/tasks/${TASK_ID}?${BACK_HERE}`);
     expect(within(panel).getByText(STATUS.in_progress.name)).toBeInTheDocument();
+    expect(within(panel).getByText(STATUS.done.name)).toBeInTheDocument();
+    expect(within(panel).getByRole('link', { name: /TSK-000003/ })).toBeInTheDocument();
     expect(within(panel).getByText('Anna Nowak')).toBeInTheDocument();
     // The tab names the panel; the panel does not repeat it.
     expect(within(panel).queryByRole('heading')).toBeNull();
     expect(within(panel).getByRole('link', { name: en('panel.add') })).toHaveAttribute(
       'href',
-      `/tasks/new?link=${encodeURIComponent(`opportunity:${RECORD_ID}`)}&${BACK_HERE}`,
+      `/tasks/new?link=${encodeURIComponent(`${host.kind}:${RECORD_ID}`)}&${BACK_HERE}`,
     );
-    expect(BACK_HERE).toContain(encodeURIComponent('?tab=tasks'));
     expect(within(panel).getByRole('link', { name: en('panel.all') })).toHaveAttribute(
       'href',
-      `/tasks?linkedKind=opportunity&linkedId=${RECORD_ID}`,
+      `/tasks?linkedKind=${host.kind}&linkedId=${RECORD_ID}`,
     );
-    expect(getSpy).toHaveBeenCalledWith(tabListPath);
+    // Every linked Task the reader may see, whatever its status: the count alone is of the open ones.
+    expect(getSpy).toHaveBeenCalledWith(tabListPath(host.kind));
   });
 
   it('shows the empty state with Add task when no Task is linked', async () => {
     answer = () => Promise.resolve({ items: [], nextCursor: null });
-    renderTab();
+    renderTab(host);
     expect(await screen.findByText(en('panel.empty'))).toBeInTheDocument();
     expect(screen.getByRole('link', { name: en('panel.add') })).toBeInTheDocument();
   });
 
+  it('offers no Add task to a reader without tasks:write', async () => {
+    renderTab(host, { permissions: ['tasks:read', host.other] });
+    expect(await within(screen.getByTestId('panel')).findByRole('link', { name: /TSK-000001/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: en('panel.add') })).toBeNull();
+  });
+
   it('is not there — and asks nothing — while tasks is off, or for a reader without tasks:read (FR-015)', async () => {
-    for (const hidden of [{ present: [] }, { permissions: ['crm:read'] }]) {
-      renderTab(hidden);
+    for (const hidden of [{ present: [] }, { permissions: [host.other, 'tasks:write'] }]) {
+      renderTab(host, hidden);
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(within(screen.getByRole('list', { name: 'strip' })).queryAllByRole('listitem')).toHaveLength(0);
       expect(screen.getByTestId('panel')).toBeEmptyDOMElement();
     }
     expect(getSpy).not.toHaveBeenCalled();
+    // The control: present and permitted, the tab is there.
+    renderTab(host, { active: 'none' });
+    expect(within(screen.getByRole('list', { name: 'strip' })).getAllByRole('listitem')).toHaveLength(1);
   });
 });

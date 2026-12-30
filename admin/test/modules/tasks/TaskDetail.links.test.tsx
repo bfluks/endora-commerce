@@ -213,6 +213,30 @@ describe('TaskDetail — linked records (US6)', () => {
     );
   });
 
+  it('226 — links an Organization through the picker, a personal one marked a private customer (FR-060)', async () => {
+    const ORGANIZATION_ID = '00000000-0000-4000-8000-0000000000a9';
+    const lookup = getSpy.getMockImplementation()!;
+    getSpy.mockImplementation((path: string) =>
+      path.startsWith(`${BASE}/lookups/records?kind=organization`)
+        ? Promise.resolve({ data: [{ id: ORGANIZATION_ID, label: 'Jan Kowalski', personal: true }] })
+        : lookup(path),
+    );
+    postSpy.mockResolvedValue({ data: {} });
+    await renderPage({
+      permissions: [...EVERYTHING, 'customers:read'],
+      present: ['tasks', 'admin_users', 'orders', 'quote_requests', 'crm', 'organizations'],
+    });
+    const section = linksSection();
+    await userEvent.click(within(section).getByRole('button', { name: en('links.add') }));
+    await userEvent.selectOptions(within(section).getByLabelText(en('links.kindPicker')), 'organization');
+    await userEvent.type(await within(section).findByRole('combobox', { name: en('links.recordPicker') }), 'Kowal');
+    const option = await within(section).findByRole('option', { name: /Jan Kowalski/ });
+    expect(option).toHaveTextContent(en('links.personal'));
+    await userEvent.click(option);
+    await userEvent.click(within(section).getByRole('button', { name: core('common.action.save') }));
+    await waitFor(() => expect(postSpy).toHaveBeenCalledWith(`${TASK_PATH}/links`, { kind: 'organization', id: ORGANIZATION_ID }));
+  });
+
   it('offers only the kinds whose module is on and whose read code the writer holds', async () => {
     await renderPage({ permissions: ['tasks:read', 'tasks:write', 'orders:read', 'crm:read'], present: ['tasks', 'orders', 'quote_requests'] });
     await userEvent.click(within(linksSection()).getByRole('button', { name: en('links.add') }));
@@ -354,6 +378,111 @@ describe('TaskCreate — ?link= and ?context= (US6)', () => {
         context: { contextType: 'project', contextId: PROJECT_ID, contextGroupId: STAGE_ID },
       }),
     );
+  });
+
+  describe('prefilled with the record\'s Organization, which can be removed (`specs/226-department-tasks/` FR-005)', () => {
+    const ORGANIZATION_ID = '00000000-0000-4000-8000-0000000000a9';
+    const organization = { id: ORGANIZATION_ID, label: 'Jan Kowalski', personal: true };
+    const answerLookups = (answer: (path: string) => Promise<unknown> | null): void => {
+      getSpy.mockImplementation((path: string) => answer(path) ?? Promise.resolve({ data: [] }));
+    };
+    const linkedTo = async (): Promise<void> => {
+      postSpy.mockResolvedValue({ data: taskDetail() });
+      await userEvent.type(await screen.findByLabelText(new RegExp(en('field.title'))), 'Chase the payment');
+      await userEvent.click(screen.getByRole('button', { name: en('create.submit') }));
+    };
+
+    it('opened from an order, holds the order and its Organization, marked a private customer, and sends both', async () => {
+      answerLookups((path) =>
+        path === `${BASE}/lookups/records?kind=order&id=${ORDER_ID}`
+          ? Promise.resolve({ data: [{ id: ORDER_ID, label: 'ORD-0042', organization }] })
+          : null,
+      );
+      renderCreate(`link=order:${ORDER_ID}`);
+      const linked = await screen.findByRole('region', { name: en('detail.links') });
+      expect(await within(linked).findByText(en('create.link.organization.named', { record: 'Jan Kowalski' }))).toBeInTheDocument();
+      expect(within(linked).getByText(en('create.link.order.named', { record: 'ORD-0042' }))).toBeInTheDocument();
+      expect(within(linked).getByText(en('links.personal'))).toBeInTheDocument();
+      await linkedTo();
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith(BASE, {
+          title: 'Chase the payment',
+          links: [
+            { kind: 'order', id: ORDER_ID },
+            { kind: 'organization', id: ORGANIZATION_ID },
+          ],
+        }),
+      );
+    });
+
+    it('after Remove on the Organization, sends the order alone, and keeps the keyboard in the section', async () => {
+      answerLookups((path) =>
+        path.startsWith(`${BASE}/lookups/records?kind=order`)
+          ? Promise.resolve({ data: [{ id: ORDER_ID, label: 'ORD-0042', organization }] })
+          : null,
+      );
+      renderCreate(`link=order:${ORDER_ID}`);
+      const linked = await screen.findByRole('region', { name: en('detail.links') });
+      await userEvent.click(await within(linked).findByRole('button', { name: en('links.remove', { label: 'Jan Kowalski' }) }));
+      expect(within(linked).queryByText(en('create.link.organization.named', { record: 'Jan Kowalski' }))).toBeNull();
+      expect(within(linked).getByRole('heading', { name: en('detail.links') })).toHaveFocus();
+      expect(within(linked).getByRole('status')).toHaveTextContent(en('links.removed'));
+      await linkedTo();
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment', links: [{ kind: 'order', id: ORDER_ID }] }),
+      );
+    });
+
+    it('still saves the order\'s link when the lookup fails, and adds no Organization the reader may not read', async () => {
+      for (const failure of [
+        (): Promise<unknown> => Promise.reject(new Error('down')),
+        (): Promise<unknown> => Promise.resolve({ data: [{ id: ORDER_ID, label: 'ORD-0042' }] }),
+      ]) {
+        postSpy.mockReset();
+        answerLookups((path) => (path.startsWith(`${BASE}/lookups/records?kind=order`) ? failure() : null));
+        const { unmount } = renderTasks(
+          <Routes>
+            <Route path="/tasks/new" element={<TaskCreate />} />
+            <Route path="/tasks/:id" element={<p>task screen</p>} />
+          </Routes>,
+          { path: `/tasks/new?link=order:${ORDER_ID}` },
+        );
+        await waitFor(() => expect(getSpy).toHaveBeenCalledWith(`${BASE}/lookups/records?kind=order&id=${ORDER_ID}`));
+        await linkedTo();
+        await waitFor(() =>
+          expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment', links: [{ kind: 'order', id: ORDER_ID }] }),
+        );
+        unmount();
+      }
+    });
+
+    it('opened from an Organization, holds that one, named, and sends it', async () => {
+      answerLookups((path) =>
+        path === `${BASE}/lookups/records?kind=organization&id=${ORGANIZATION_ID}`
+          ? Promise.resolve({ data: [{ id: ORGANIZATION_ID, label: 'Acme Ltd', personal: false }] })
+          : null,
+      );
+      renderCreate(`link=organization:${ORGANIZATION_ID}`);
+      expect(await screen.findByText(en('create.link.organization.named', { record: 'Acme Ltd' }))).toBeInTheDocument();
+      expect(screen.queryByText(en('links.personal'))).toBeNull();
+      await linkedTo();
+      await waitFor(() =>
+        expect(postSpy).toHaveBeenCalledWith(BASE, {
+          title: 'Chase the payment',
+          links: [{ kind: 'organization', id: ORGANIZATION_ID }],
+        }),
+      );
+    });
+
+    it('removing the record it was opened from sends no link at all', async () => {
+      answerLookups(() => null);
+      renderCreate(`link=order:${ORDER_ID}`);
+      const linked = await screen.findByRole('region', { name: en('detail.links') });
+      await userEvent.click(within(linked).getByRole('button', { name: en('create.link.order.remove') }));
+      expect(within(linked).getByText(en('links.empty'))).toBeInTheDocument();
+      await linkedTo();
+      await waitFor(() => expect(postSpy).toHaveBeenCalledWith(BASE, { title: 'Chase the payment' }));
+    });
   });
 
   it('ignores a malformed ?link=', async () => {

@@ -13,7 +13,8 @@
  * and a Quote Request's sidebar (`specs/165-task-management/` User Story 6,
  * `contracts/admin-surfaces.md` §3), and a *Tasks* tab, counting the open
  * Tasks, to an Opportunity's tab strip (`specs/183-record-tab-contributions/`
- * FR-012, FR-013).
+ * FR-012, FR-013), and the same tab to an Organization's
+ * (`specs/226-department-tasks/` FR-004).
  *
  * **This entry exports data and nothing else**; every component is a
  * dynamic-import factory, so none of the screens is in the admin's entry chunk.
@@ -146,6 +147,14 @@ export const contributions: AdminContributions = {
     recordTabComponent('opportunity.detail.tabs', () => import('./zones/OpportunityTasksTab.js'), {
       tab: { id: 'tasks', labelKey: 'recordTab.label', countLabelKey: 'recordTab.countLabel' },
       count: () => import('./zones/opportunity-task-count.js'),
+      weight: 100,
+      requiredPermission: READ_PERMISSION,
+    }),
+    // Spec 226 — the Tasks linked to an Organization, a tab of its screen counting the open ones.
+    // A new tab, so its id carries this module's prefix (spec 197 RT7a).
+    recordTabComponent('organization.detail.tabs', () => import('./zones/OrganizationTasksTab.js'), {
+      tab: { id: 'tasks.linked', labelKey: 'recordTab.label', countLabelKey: 'recordTab.countLabel' },
+      count: () => import('./zones/organization-task-count.js'),
       weight: 100,
       requiredPermission: READ_PERMISSION,
     }),

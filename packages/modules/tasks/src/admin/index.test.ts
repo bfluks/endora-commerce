@@ -62,11 +62,12 @@ describe('tasks admin contributions', () => {
     for (const zone of contributions.zones ?? []) for (const code of [zone.requiredPermission ?? ''].flat()) expect(declared.has(code)).toBe(true);
   });
 
-  it('contributes the Tasks panel to an Order and a Quote Request, and a Tasks tab to an Opportunity (165 US6, 183 FR-012)', () => {
+  it('contributes the Tasks panel to an Order and a Quote Request, and a Tasks tab to an Opportunity and an Organization (165 US6, 183 FR-012, 226 FR-004)', () => {
     expect((contributions.zones ?? []).map((zone) => [zone.zone, zone.weight, zone.requiredPermission])).toEqual([
       ['order.detail.sidebar', 660, 'tasks:read'],
       ['quote_request.detail.sidebar', 660, 'tasks:read'],
       ['opportunity.detail.tabs', 100, 'tasks:read'],
+      ['organization.detail.tabs', 100, 'tasks:read'],
     ]);
     // The Opportunity's Tasks moved from its sidebar into a tab of their own.
     expect((contributions.zones ?? []).filter((zone) => zone.zone === 'opportunity.detail.sidebar')).toEqual([]);

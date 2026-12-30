@@ -1,6 +1,6 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { CornerLeftUp, Link2, UserCheck } from 'lucide-react';
+import { CornerLeftUp, Link2, UserCheck, X } from 'lucide-react';
 import type { CreateTaskBody, TaskContext, TaskDetail, TaskLinkTarget } from '@endora-commerce/contracts';
 import { TASK_LINK_KINDS, TASK_TITLE_MAX, UUID_SHAPE_PATTERN } from '@endora-commerce/contracts';
 import { CustomFieldValuesPanel, StickyFormActions } from '@endora-commerce/admin-kit/components';
@@ -44,6 +44,17 @@ function contextFromParam(value: string | null): TaskContext | null {
   };
 }
 
+/** A link the form was opened with, or its record's Organization: named once the lookup answers. */
+interface PrefilledLink {
+  target: TaskLinkTarget;
+  /** The record's name, or `null` while it is not known — the lookup failed, or the reader may not read it. */
+  label: string | null;
+  /** A private customer's personal Organization (`specs/226-department-tasks/` FR-060). */
+  personal: boolean;
+}
+
+const sameTarget = (a: TaskLinkTarget, b: TaskLinkTarget): boolean => a.kind === b.kind && a.id === b.id;
+
 /**
  * Creating a Task (`specs/163-projects-and-tasks/`, User Story 2;
  * `contracts/admin-surfaces.md` §2).
@@ -66,7 +77,12 @@ function contextFromParam(value: string | null): TaskContext | null {
  * Request's *Tasks* panel — creates the Task linked to that record, and
  * `?context=<type>:<id>[:<group>]` creates it in that record and group
  * (User Story 6). The form says so, naming the record to who may see it
- * (issue #512); the server validates both.
+ * (issue #512); the server validates both. Opened from an Order, a Quote
+ * Request or an Opportunity, the form also holds that record's Organization
+ * when the reader may read it (`specs/226-department-tasks/` FR-005): the
+ * lookup of the record answers it, the server never adds it by itself, and
+ * each prefilled link can be removed before saving. When the lookup fails, the
+ * record's own link is still sent.
  *
  * *Save as draft* creates the Task as its caller's draft — nobody else sees
  * it or is told until it is published on its screen — and the **Private**
@@ -89,7 +105,7 @@ export function TaskCreate(): ReactNode {
   const link = linkFromParam(searchParams.get('link'));
   const context = contextFromParam(searchParams.get('context'));
   const [parent, setParent] = useState<TaskDetail | null>(null);
-  const ids = { title: useId(), assignee: useId(), private: useId(), draftHint: useId() };
+  const ids = { title: useId(), assignee: useId(), private: useId(), draftHint: useId(), links: useId() };
   const [title, setTitle] = useState('');
   const [fields, setFields] = useState<TaskFieldValues>(() => taskFieldValuesOf());
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, unknown>>({});
@@ -119,31 +135,70 @@ export function TaskCreate(): ReactNode {
     };
   }, [parentTaskId]);
 
-  // The record the note names. One the reader may not see is not answered, and is not named.
-  const [recordLabel, setRecordLabel] = useState<string | null>(null);
+  // The links the Task will be created with: the record it was started from, then its Organization.
+  const [links, setLinks] = useState<PrefilledLink[]>(() => (link ? [{ target: link, label: null, personal: false }] : []));
+  /** Said once a prefilled link was removed; the region is there before it has text (WCAG 4.1.3). */
+  const [linkNotice, setLinkNotice] = useState('');
+  const linksHeadingRef = useRef<HTMLHeadingElement>(null);
   const linkKind = link?.kind;
   const linkId = link?.id;
-  const contextType = context?.contextType;
-  const contextId = context?.contextId;
+  // The record the note names, and its Organization. One the reader may not see is not answered,
+  // and is not named; a failed lookup leaves the record's link as it is.
   useEffect(() => {
-    setRecordLabel(null);
-    const read =
-      linkKind && linkId
-        ? tasksApi.lookupRecord(linkKind, linkId)
-        : contextType && contextId
-          ? tasksApi.lookupContextFilters({ contextType, contextId }).then((found) => found[0] ?? null)
-          : null;
-    if (!read) return undefined;
+    if (!linkKind || !linkId) return undefined;
+    const started: TaskLinkTarget = { kind: linkKind, id: linkId };
     let live = true;
-    read
+    tasksApi
+      .lookupRecord(linkKind, linkId)
       .then((record) => {
-        if (live) setRecordLabel(record?.label ?? null);
+        if (!live || !record) return;
+        setLinks((previous) => {
+          const named = previous.map((item) =>
+            sameTarget(item.target, started) ? { ...item, label: record.label, personal: record.personal === true } : item,
+          );
+          const organization = record.organization;
+          if (!organization || named.some((item) => sameTarget(item.target, { kind: 'organization', id: organization.id }))) {
+            return named;
+          }
+          return [
+            ...named,
+            { target: { kind: 'organization', id: organization.id }, label: organization.label, personal: organization.personal },
+          ];
+        });
       })
       .catch(() => undefined);
     return (): void => {
       live = false;
     };
-  }, [linkKind, linkId, contextType, contextId]);
+  }, [linkKind, linkId]);
+
+  // The record a `?context=` places the Task in, named to who may see it.
+  const [recordLabel, setRecordLabel] = useState<string | null>(null);
+  const contextType = context?.contextType;
+  const contextId = context?.contextId;
+  useEffect(() => {
+    setRecordLabel(null);
+    if (!contextType || !contextId) return undefined;
+    let live = true;
+    tasksApi
+      .lookupContextFilters({ contextType, contextId })
+      .then((found) => {
+        if (live) setRecordLabel(found[0]?.label ?? null);
+      })
+      .catch(() => undefined);
+    return (): void => {
+      live = false;
+    };
+  }, [contextType, contextId]);
+
+  const removeLink = (removed: PrefilledLink): void => {
+    setLinks((previous) => previous.filter((item) => !sameTarget(item.target, removed.target)));
+    setLinkNotice(t('links.removed'));
+    // The removed row's button goes with it: focus rests on the section's heading.
+    linksHeadingRef.current?.focus();
+  };
+  /** Still linked to the record it was started from: the way back leads there. */
+  const keepsStartedRecord = link !== null && links.some((item) => sameTarget(item.target, link));
 
   const submit = async (event: Pick<FormEvent, 'preventDefault'>, asDraft = false): Promise<void> => {
     event.preventDefault();
@@ -163,7 +218,7 @@ export function TaskCreate(): ReactNode {
       ...(assignees.length > 0 ? { assigneeIds: assignees.map((chosen) => chosen.id) } : {}),
       ...(Object.keys(customFieldValues).length > 0 ? { customFieldValues } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
-      ...(link ? { links: [link] } : {}),
+      ...(links.length > 0 ? { links: links.map((item) => item.target) } : {}),
       ...(context ? { context } : {}),
       ...(isPrivate ? { private: true } : {}),
       ...(asDraft ? { draft: true } : {}),
@@ -177,7 +232,7 @@ export function TaskCreate(): ReactNode {
       // to be finished, so it opens.
       // `replace`: Back from the record does not reopen this form, which would invite a second
       // Task. The record's Tasks panel says which Task was created (`TASK_CREATED_STATE`).
-      if (returnTo && (link || context) && !asDraft) {
+      if (returnTo && (keepsStartedRecord || context) && !asDraft) {
         void navigate(returnTo, { replace: true, state: { [TASK_CREATED_STATE]: created.number } });
         return;
       }
@@ -208,12 +263,56 @@ export function TaskCreate(): ReactNode {
               </p>
             ) : null}
             {link ? (
-              <p className="flex items-center gap-2 text-sm">
-                <Link2 aria-hidden="true" className="size-4 text-muted-foreground" />
-                {recordLabel
-                  ? t(`create.link.${link.kind}.named`, { record: recordLabel })
-                  : t(`create.link.${link.kind}`)}
-              </p>
+              <section aria-labelledby={ids.links} className="space-y-2 text-sm">
+                <h2 ref={linksHeadingRef} id={ids.links} tabIndex={-1} className="font-medium">
+                  {t('detail.links')}
+                </h2>
+                {links.length > 0 ? (
+                  <ul className="divide-y">
+                    {links.map((item) => (
+                      <li
+                        key={`${item.target.kind}:${item.target.id}`}
+                        className="flex items-center justify-between gap-3 py-1"
+                      >
+                        <span className="flex min-w-0 items-start gap-2">
+                          <Link2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            <span>
+                              {item.label
+                                ? t(`create.link.${item.target.kind}.named`, { record: item.label })
+                                : t(`create.link.${item.target.kind}`)}
+                            </span>
+                            {item.personal ? (
+                              <span className="block text-xs text-muted-foreground">{t('links.personal')}</span>
+                            ) : null}
+                          </span>
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="min-h-11 shrink-0 px-2 sm:min-h-8"
+                          disabled={busy}
+                          aria-label={
+                            item.label
+                              ? t('links.remove', { label: item.label })
+                              : t(`create.link.${item.target.kind}.remove`)
+                          }
+                          onClick={(): void => removeLink(item)}
+                        >
+                          <X aria-hidden="true" />
+                          {t('create.link.remove')}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-muted-foreground">{t('links.empty')}</p>
+                )}
+                <p role="status" className="sr-only">
+                  {linkNotice}
+                </p>
+              </section>
             ) : null}
             {context ? (
               <p className="text-sm">

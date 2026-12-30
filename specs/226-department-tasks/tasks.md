@@ -102,17 +102,17 @@ Q1 ──> 6
 
 ### Phase 1.4 — Screens
 
-- [ ] T015 [P] [US1] Failing `AT/modules/tasks/organization-tab.test.tsx`: the tab lists open and closed tasks and shows the
+- [x] T015 [P] [US1] Failing `AT/modules/tasks/organization-tab.test.tsx`: the tab lists open and closed tasks and shows the
   number of open ones; without `tasks:read` the tab is absent, with it present; *Add task* only with `tasks:write`.
-- [ ] T016 [US1] Implement `TK/admin/zones/OrganizationTasksTab.tsx`, `organization-task-count.ts`, the registration in
+- [x] T016 [US1] Implement `TK/admin/zones/OrganizationTasksTab.tsx`, `organization-task-count.ts`, the registration in
   `TK/admin/index.ts` (id `tasks.linked`), and the kind in `TasksPanel.tsx`.
-- [ ] T017 [US1] Failing `AT/modules/tasks/TaskCreate.prefill.test.tsx`: opened from an order, the form sends both links; after
+- [x] T017 [US1] Failing `AT/modules/tasks/TaskCreate.prefill.test.tsx`: opened from an order, the form sends both links; after
   *Remove* on the Organization, only the order; when the lookup fails the form still saves the order's link; from an
   Organization, that one.
-- [ ] T018 [US1] Implement removable prefilled links in `TK/admin/pages/TaskCreate.tsx`.
-- [ ] T019 [US1] Failing cases in `AT/modules/tasks/RecordFilters.test.tsx`: Organization can be picked as a link and as a
+- [x] T018 [US1] Implement removable prefilled links in `TK/admin/pages/TaskCreate.tsx`.
+- [x] T019 [US1] Failing cases in `AT/modules/tasks/RecordFilters.test.tsx`: Organization can be picked as a link and as a
   filter; a personal one carries its mark in words; the filter is written to and read from the address.
-- [ ] T020 [US1] Implement in `TK/admin/components/LinkedRecordsSection.tsx`, `RecordFilter.tsx`, `RecordFilters.tsx`,
+- [x] T020 [US1] Implement in `TK/admin/components/LinkedRecordsSection.tsx`, `RecordFilter.tsx`, `RecordFilters.tsx`,
   `lib/linkable-kinds.ts`; texts in `TKP/i18n/en.json` and `pl.json`.
 
 **Verification**: T015, T017, T019 (screen tests). Run `check:admin-zones`, `check:bundle-pairing`.

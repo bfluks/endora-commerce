@@ -4,7 +4,7 @@ import { ApiError } from '@endora-commerce/admin-kit/lib';
 import { Label, Select } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { tasksApi } from '../api.js';
-import { useFilterableKinds } from '../lib/linkable-kinds.js';
+import { useFilterableKinds, useMarkedRecordOptions } from '../lib/linkable-kinds.js';
 import { withFilter } from '../lib/task-filters.js';
 import type { LookupOption } from './LookupPicker.js';
 import { RecordFilter } from './RecordFilter.js';
@@ -53,6 +53,8 @@ export function RecordFilters(props: RecordFiltersProps): ReactNode {
   const id = (name: string): string => `${props.idPrefix}-${name}`;
   // Filtering by a record is reading it: a Quote Request with `rfqs:read` too (issue #3238).
   const linkable = useFilterableKinds();
+  // A private customer's Organization says so among the options (`specs/226-department-tasks/` FR-060).
+  const marked = useMarkedRecordOptions();
   /** The kind chosen before a record of it is. */
   const [pending, setPending] = useState<TaskLinkKind | null>(null);
   const inAddress = params.get('linkedKind') as TaskLinkKind | null;
@@ -68,7 +70,10 @@ export function RecordFilters(props: RecordFiltersProps): ReactNode {
       contextType === null ? null : ((await tasksApi.lookupContextFilters({ contextType, contextId }))[0] ?? null),
     [contextType],
   );
-  const searchRecords = useCallback((q: string) => (kind ? tasksApi.lookupRecords(kind, q, 'filter') : Promise.resolve([])), [kind]);
+  const searchRecords = useCallback(
+    async (q: string) => (kind ? marked(await tasksApi.lookupRecords(kind, q, 'filter')) : []),
+    [kind, marked],
+  );
   const readRecord = useCallback(
     (recordId: string) => (kind ? tasksApi.lookupRecord(kind, recordId, 'filter') : Promise.resolve(null)),
     [kind],
