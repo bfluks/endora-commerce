@@ -438,6 +438,10 @@
   "notifications.mention.title": "You were mentioned in project {number}",
   "notifications.mentionByAuthor.title": "{author} mentioned you in project {number}",
   "notifications.stageDeadline.title": "Stage \"{stage}\" of project {number} is due on {deadline} (days left: {days})",
+  "notifications.bulk_members_replaced.recipient.title": "You were added to projects",
+  "notifications.bulk_members_replaced.recipient.body": "Projects: {projects}",
+  "notifications.bulk_members_replaced.replaced.title": "You were replaced as a project member",
+  "notifications.bulk_members_replaced.replaced.body": "Projects: {projects}, now with {recipient}",
   "tabs.notes": "Notes",
   "tabs.messages": "Messages",
   "tabs.attachments": "Attachments",
@@ -863,5 +867,6 @@
   "history.lead.organization": "Organization: {organization}",
   "history.lead.organizationOutOfReach": "An organization outside your access",
   "panel.baseNotLinked": "This quote is not linked to its base quote's project.",
-  "assetReferences.project": "Project {number}"
+  "assetReferences.project": "Project {number}",
+  "history.bulkChange": "Part of a bulk change"
 }

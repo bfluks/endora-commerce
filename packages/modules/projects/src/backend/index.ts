@@ -84,6 +84,7 @@ import { registerHistoryRoutes } from './routes/routes.history.js';
 import { registerLinkRoutes } from './routes/routes.links.js';
 import { registerLookupRoutes } from './routes/routes.lookups.js';
 import { registerProjectRoutes } from './routes/routes.projects.js';
+import { registerProjectBulkRoutes } from './routes/routes.bulk.js';
 import { registerProjectListViewRoutes } from './routes/routes.list-views.js';
 import { registerStageTaskRoutes } from './routes/routes.stage-tasks.js';
 import { registerStageRoutes } from './routes/routes.stages.js';
@@ -116,6 +117,7 @@ import { reportingTimeZoneOf } from './services/reporting-time-zone.js';
 import { ProjectReadService } from './services/project-read-service.js';
 import { ProjectListViewService } from './services/project-list-view-service.js';
 import { ProjectService } from './services/project-service.js';
+import { ProjectBulkService } from './services/project-bulk-service.js';
 import { ProjectStageGuardRegistry } from './services/project-stage-guard-registry.js';
 import type { ProjectTasks } from './services/project-tasks.js';
 import { RecordProjectService } from './services/record-project-service.js';
@@ -978,6 +980,21 @@ export function registerModule(ctx: ModuleContext): void {
         attach: (em, host, records, requested) => ctx.cradle<ProjectsCradle>().schemaExtensionReads.attach(em, host, records, requested),
       },
       emFactory: () => ctx.cradle<ProjectsCradle>().emFactory(),
+    });
+    // `specs/228-bulk-owner-reassignment/` — the selection action on the list: the Members of
+    // many Projects replaced at once through `ProjectService.replaceMembers`, and the present
+    // Members of a selection. The bell (`degrades-without`) is resolved only once present.
+    await registerProjectBulkRoutes(app, {
+      projectBulkService: new ProjectBulkService({
+        emFactory: cradle.emFactory,
+        projects: cradle.projectsService,
+        access: cradle.projectsAccess,
+        adminUsers: lazyPort<AdminUserReadPort>(ctx, 'adminUserReadPort'),
+        bell: () => lazyPort<AdminNotificationRecordPort>(ctx, 'adminNotificationRecordPort'),
+        isPresent: (moduleId) => effectiveState.isPresent(moduleId),
+        log: ctx.log,
+      }),
+      requireAdmin: cradle.requireAdmin,
     });
     await registerStageRoutes(app, {
       projectReadService: cradle.projectsReadService,

@@ -438,6 +438,10 @@
   "notifications.mention.title": "Wspomniano o Tobie w projekcie {number}",
   "notifications.mentionByAuthor.title": "{author} wspomina o Tobie w projekcie {number}",
   "notifications.stageDeadline.title": "Etap „{stage}” projektu {number} kończy się {deadline} (pozostało dni: {days})",
+  "notifications.bulk_members_replaced.recipient.title": "Dodano Cię do projektów",
+  "notifications.bulk_members_replaced.recipient.body": "Projekty: {projects}",
+  "notifications.bulk_members_replaced.replaced.title": "Zastąpiono Cię jako członka projektów",
+  "notifications.bulk_members_replaced.replaced.body": "Projekty: {projects}, teraz: {recipient}",
   "tabs.notes": "Notatki",
   "tabs.messages": "Wiadomości",
   "tabs.attachments": "Załączniki",
@@ -863,5 +867,6 @@
   "history.lead.organization": "Organizacja: {organization}",
   "history.lead.organizationOutOfReach": "Organizacja, do której nie masz dostępu",
   "panel.baseNotLinked": "Ta oferta nie jest powiązana z projektem oferty bazowej.",
-  "assetReferences.project": "Projekt {number}"
+  "assetReferences.project": "Projekt {number}",
+  "history.bulkChange": "Część zmiany zbiorczej"
 }

@@ -66,6 +66,10 @@ export const PROJECT_ACCESS_READERS: Readonly<Record<string, string>> = {
   'services/project-service.ts':
     'Every write starts from `loadVisible`; inside its Command the Project is locked (and asked again whether the caller sees it) and its ' +
     'Organizations, Members and links are read by that id only.',
+  'services/project-bulk-service.ts':
+    'The present Members of a selection (`specs/228-bulk-owner-reassignment/` §1.3) are read only for the ' +
+    'ids `visibleIds` handed back for the caller; the replacement itself is `ProjectService.replaceMembers`, ' +
+    'which starts from `loadVisible`.',
   'services/stage-service.ts':
     'Every write starts from `loadVisible`; inside its Command the Project is locked (and asked again whether the caller sees it) and its ' +
     'Stages and moves are read by that id only.',
@@ -714,6 +718,29 @@ export class ProjectAccess {
     }>;
     for (const row of rows) seeing.add(row.admin_user_id);
     return seeing;
+  }
+
+  /**
+   * `specs/228-bulk-owner-reassignment/` (FR-008, Q-12) — **another** administrator as a
+   * {@link ProjectViewer}, for the pure rules of `domain/visibility-rule.ts`: whether they hold
+   * `projects:read` and `projects:see_all`, and their own Organization reach, established as
+   * {@link canSeeAsMany} establishes it. A person who is not active, or not found, reads nothing;
+   * a reach that cannot be established reaches nothing.
+   */
+  async viewerOf(adminUserId: string): Promise<ProjectViewer> {
+    const none: ProjectViewer = { adminUserId, canRead: false, seeAll: false, reach: await orgReachOf({ kind: 'allowed', organizationIds: [] }) };
+    if (!isUuid(adminUserId)) return none;
+    const [admin] = await this.deps.adminUsers.findByIds([adminUserId]);
+    if (!admin || admin.status !== 'active' || admin.deletedAt !== null) return none;
+    const held = (await this.deps.permissions.resolveRoles([adminUserId])).get(adminUserId)?.role?.permissions ?? [];
+    const scope = (await this.deps.tenantScopes.resolveForAdmins([adminUserId])).get(adminUserId);
+    const constraint = orgConstraintForAdminScope(scope ?? { allowAll: false, allowedOrganizationIds: [] });
+    return {
+      adminUserId,
+      canRead: holds(held, PROJECTS_READ_PERMISSION),
+      seeAll: holds(held, PROJECTS_SEE_ALL_PERMISSION),
+      reach: await orgReachOf(constraint),
+    };
   }
 
   /**

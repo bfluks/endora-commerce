@@ -6,6 +6,7 @@ import {
   type AdminUserReadPort,
   type CreateProjectBody,
   type CustomFieldValuePort,
+  type HandoverMoveResult,
   type OrganizationDetailsPort,
   type ProjectCreatedEvent,
   type ProjectCreateHookData,
@@ -25,6 +26,7 @@ import { HttpError } from '@endora-commerce/platform/http';
 import { assertMergeWritable, mergeWriteRefusal } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 import { enterStage, todayIn } from '../domain/deadline.js';
+import { canSee } from '../domain/visibility-rule.js';
 import { defaultLinearMoves, type StageMoveDef } from '../domain/stage-graph.js';
 import { Project } from '../entities/project.entity.js';
 import { ProjectMember } from '../entities/project-member.entity.js';
@@ -1155,6 +1157,100 @@ export class ProjectService {
   }
 
   /**
+   * `specs/228-bulk-owner-reassignment/` (FR-002 to FR-009, research R-11) — replace the people
+   * named with `toAdminUserId` on one Project, leaving every other Member as they are: the
+   * selection action's write and, later, a hand-over's.
+   *
+   * Same action and the same `{ members }` before and after as the hand-saved set, so the history,
+   * the audit coverage and the trail key on one name (FR-010); the after-state adds `operationId`
+   * (R-12). It differs from {@link applyMembers} in what it checks and what it touches:
+   *
+   * - **Only the recipient is checked** (FR-009): active and able to open the Project as a Member
+   *   (FR-008, Q-12) — the rules of `domain/visibility-rule.ts`, asked with the recipient among the
+   *   Members, on the Organizations read under the lock. A recipient who cannot is a reason on this
+   *   record, not a refusal of the action. Members who stay, inactive ones included, are not asked
+   *   again, and their rows are not touched, so their ids survive.
+   * - The recipient ends with their own Roles and every Role of those replaced, archived ones
+   *   included, and appears once (FR-003). A Project with no Member gets the recipient without a
+   *   Role (FR-005).
+   * - **Lock, then decide**: who holds the Project is read under its lock, so a person who left
+   *   since the caller's read is `no_longer_held`, and the Roles moved are held against a delete
+   *   (issue #453). A Project already as asked — or held by none of the people named — writes
+   *   nothing: no version, no entry (FR-006).
+   *
+   * A Project the caller may not see throws `404 PROJECT_NOT_FOUND` exactly as an unknown id does.
+   */
+  async replaceMembers(
+    id: string,
+    input: { readonly replaceAdminUserIds: readonly string[]; readonly toAdminUserId: string; readonly operationId: string },
+    caller: CallerOptions = {},
+  ): Promise<MemberReplacement> {
+    const visible = await this.deps.access.loadVisible(id);
+    const recipient = input.toAdminUserId;
+    const replacing = new Set(input.replaceAdminUserIds);
+    const nothingWritten = (result: MemberReplacement) => ({ result, skipAudit: true as const });
+
+    return this.deps.commandBus.run(withCallerOptions<MemberReplacement>({
+      action: 'projects.project.member_set',
+      objectType: 'project',
+      objectId: visible.id,
+      run: async ({ em: tx }) => {
+        const em = tx as EntityManager;
+        // The configuration version moves only below, once something is written.
+        const project = await lockProject(em, this.deps.access, visible.id);
+        const rows = await memberRowsOf(em, visible.id);
+        const replaced = rows.filter((row) => replacing.has(row.adminUserId));
+        const recipientRow = rows.find((row) => row.adminUserId === recipient);
+        if (replaced.length === 0) {
+          if (recipientRow) return nothingWritten({ outcome: 'unchanged', replacedAdminUserIds: [] });
+          if (rows.length > 0) return nothingWritten({ outcome: 'skipped', reason: 'no_longer_held', replacedAdminUserIds: [] });
+        }
+
+        const organizationIds = (
+          (await em.execute(`select po."organization_id" from "project_organizations" po where po."project_id" = ?`, [visible.id])) as Array<{
+            organization_id: string;
+          }>
+        ).map((row) => row.organization_id);
+        const opens = canSee(
+          await this.deps.access.viewerOf(recipient),
+          { organizationIds, visibility: project.visibility, memberIds: [...rows.map((row) => row.adminUserId), recipient], viewerIds: [] },
+          await this.deps.access.visibilitySetting(),
+        );
+        if (!opens) return nothingWritten({ outcome: 'skipped', reason: 'recipient_no_record_access', replacedAdminUserIds: [] });
+
+        const roleIds = [...new Set([...(recipientRow?.roleIds ?? []), ...replaced.flatMap((row) => row.roleIds)])].sort();
+        // Issue #453 — the Roles the recipient ends with, held against a delete and asked again.
+        await lockRolesShared(em, roleIds);
+        await assertRolesExist(em, roleIds, memberRoleGone);
+
+        for (const row of replaced) await em.nativeDelete(ProjectMember, { id: row.id });
+        let memberId = recipientRow?.id;
+        if (!memberId) {
+          const member = em.create(ProjectMember, { projectId: visible.id, adminUserId: recipient });
+          // A Member's row before its Roles' (see `create`).
+          await em.flush();
+          memberId = member.id;
+        }
+        const held = new Set(recipientRow?.roleIds ?? []);
+        for (const roleId of roleIds) if (!held.has(roleId)) em.create(ProjectMemberRole, { memberId, roleId });
+        project.configurationVersion += 1;
+
+        const state = (members: readonly MemberRow[]) =>
+          members.map((row) => ({ adminUserId: row.adminUserId, roleIds: row.roleIds })).sort((a, b) => a.adminUserId.localeCompare(b.adminUserId));
+        const after = [
+          ...rows.filter((row) => row.adminUserId !== recipient && !replacing.has(row.adminUserId)),
+          { id: memberId, adminUserId: recipient, roleIds },
+        ];
+        return {
+          result: { outcome: 'moved', replacedAdminUserIds: replaced.map((row) => row.adminUserId) },
+          before: { members: state(rows) },
+          after: { members: state(after), operationId: input.operationId },
+        };
+      },
+    }, caller));
+  }
+
+  /**
    * Each Organization exists and is in the caller's reach (FR-004). The two are
    * one refusal: telling them apart would confirm an Organization exists to
    * somebody who may not see it.
@@ -1219,6 +1315,35 @@ export class ProjectService {
   async #assertRolesExist(roleIds: readonly string[]): Promise<void> {
     await assertRolesExist(this.deps.emFactory(), roleIds);
   }
+}
+
+/**
+ * What {@link ProjectService.replaceMembers} answered for one Project, and whom it replaced there —
+ * for the bell entry of each person replaced (FR-030).
+ */
+export type MemberReplacement = HandoverMoveResult & { readonly replacedAdminUserIds: readonly string[] };
+
+interface MemberRow {
+  readonly id: string;
+  readonly adminUserId: string;
+  readonly roleIds: readonly string[];
+}
+
+/** A Project's Members with their Roles, each list sorted — read on the Command's own `em`, under its lock. */
+async function memberRowsOf(em: EntityManager, projectId: string): Promise<MemberRow[]> {
+  const rows = (await em.execute(
+    `select pm."id", pm."admin_user_id", pmr."role_id" from "project_members" pm
+       left join "project_member_roles" pmr on pmr."member_id" = pm."id"
+      where pm."project_id" = ?`,
+    [projectId],
+  )) as Array<{ id: string; admin_user_id: string; role_id: string | null }>;
+  const byId = new Map<string, { id: string; adminUserId: string; roleIds: string[] }>();
+  for (const row of rows) {
+    const member = byId.get(row.id) ?? { id: row.id, adminUserId: row.admin_user_id, roleIds: [] };
+    if (row.role_id !== null) member.roleIds.push(row.role_id);
+    byId.set(row.id, member);
+  }
+  return [...byId.values()].map((member) => ({ ...member, roleIds: member.roleIds.sort() }));
 }
 
 function organizationInUse(): HttpError {
