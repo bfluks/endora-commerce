@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/227-list-layouts`
 **Created**: 2026-12-29
-**Status**: Draft, not clarified: 15 questions open (§ *Clarify questions*). Task: Endora Hub `TM-225`
+**Status**: Draft. Owner answers received 2026-12-30 (§ *Clarifications*); Q-5 is open. Task: Endora Hub `TM-225`
 **Input**: A deployment uses the admin lists of organizations, quote requests, orders and projects as
 its daily sales tool. The lists lack columns and filters its people work by, and forget which columns
 a person chose. Each administrator should keep their own layout without saving anything, and somebody
@@ -486,10 +486,19 @@ Slices 3 to 8 are independent of each other. Those that change the same list scr
 The shared control is **not** piloted on the quote list, where two other changes are under way. From
 slice 9 on, a list gets role defaults with its layout. Slice 3 needs a security review of its own.
 
+## Clarifications
+
+### Session 2026-12-30 (owner)
+
+- Q-1 to Q-4 and Q-6 to Q-15: **as recommended** in the table below. In short: Q-1 A, Q-2 A, Q-3 A,
+  Q-4 A, Q-6 A, Q-7 A, Q-8 A, Q-9 A, Q-10 A, Q-11 A, Q-12 B, Q-13 A, Q-14 *City* A and *Group* A
+  (no group column now), Q-15 A.
+- The delivery slices and their order: accepted.
+- Q-5, whether a "group" is a role: **open**. FR-018 and FR-023 stand on the recommendation until answered.
+
 ## Clarify questions
 
-Ordered by impact. No answer is assumed: each requirement named is written on the recommendation and
-changes if the answer does.
+Ordered by impact, kept for the reasons. The answers are in § *Clarifications*.
 
 | # | Question | Options | Recommended, and why | Affects |
 | --- | --- | --- | --- | --- |
