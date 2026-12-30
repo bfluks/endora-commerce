@@ -784,6 +784,7 @@ export function RfqDetail(): ReactNode {
     message: t('rfq.detail.modify.unsaved.body'),
   });
   const leaveAsking = unsavedGuard.asking;
+  const modifyPanelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // The dialog gives the focus back to what opened it as it closes, so the field takes it after that.
     if (!leaveSaveRefused || leaveAsking) return;
@@ -792,7 +793,7 @@ export function RfqDetail(): ReactNode {
       return;
     }
     setLeaveSaveRefused(false);
-    focusInvalidDecimal(document);
+    if (!focusInvalidDecimal(document)) focusFirstInvalidField(modifyPanelRef.current);
   }, [leaveSaveRefused, leaveAsking, requestedTab, setTab]);
 
   if (resource.initialLoading) return <DetailSkeleton label={t('rfq.detail.loading')} />;
@@ -1428,7 +1429,7 @@ export function RfqDetail(): ReactNode {
               hidden on the other tabs, so a tab switch keeps the draft. It sits
               inside the one panel; hidden, it is not exposed on another tab. */}
           {modifyDrawn && modifyOpened ? (
-            <div hidden={tab !== 'modify'} data-testid="rfq-modify-panel">
+            <div ref={modifyPanelRef} hidden={tab !== 'modify'} data-testid="rfq-modify-panel">
               <ModifyCard
                 key={modifyEpoch}
                 rfq={rfq}

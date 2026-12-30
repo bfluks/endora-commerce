@@ -134,6 +134,19 @@ describe('RfqDetail — the Modify draft (issue #1469)', () => {
     expect(body.items[0]?.agreedUnitPrice).toBe(95);
   });
 
+  it('Save and continue with a validity that is not a whole number stays, on Modify at that field', async () => {
+    await openModifyAndEdit();
+    const days = document.getElementById('modify-expires-in-days') as HTMLInputElement;
+    await userEvent.clear(days);
+    await userEvent.type(days, '99999');
+    await userEvent.click(tab(/rfq\.detail\.tabs\.overview/));
+    await userEvent.click(screen.getByRole('link', { name: 'rfq.list.title' }));
+    await userEvent.click(screen.getByRole('button', { name: 'form.unsavedChanges.save' }));
+    await waitFor(() => expect(days).toHaveFocus());
+    expect(tab(/rfq\.detail\.tabs\.modify/)).toHaveAttribute('aria-selected', 'true');
+    expect(patchSpy).not.toHaveBeenCalled();
+  });
+
   it.each(['modify', 'overview'])('Save and continue with a price that is not a number stays, on Modify at that price (from %s)', async (from) => {
     const input = await openModifyAndEdit();
     await userEvent.type(input, 'x');
