@@ -59,6 +59,7 @@ packages/contracts/src/
 ├── organizations.ts              row fields, managers port, views                  5a 6a 8
 ├── saved-list-views.ts           column bounds (2a), columnsOrdered (6a)           2a 6a
 ├── custom-fields.ts              listColumn, column port                           7a
+├── id-condition.ts (NEW)         the shared condition type                         3 or 5a
 ├── quote-requests.ts             source lookup port; parameters and row fields     3 9a–9c 10
 ├── catalog.ts                    fragment port                                     10
 └── projects.ts                   row field, view columns                           11a 11b

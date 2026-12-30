@@ -220,6 +220,8 @@ its branches, as an administrator who reaches all of them and as one who does no
 - **A shared view filters by a salesperson the loader cannot be told of**: the list is narrowed by it, and
   the filter shows *unavailable* in place of the name.
 - **A deactivated administrator** is still named on their records and can be filtered by.
+- **An organization was deleted**: its account managers are named nowhere. Its orders show an empty
+  salesperson and are found by *Nobody assigned*.
 - **A quote with no price** has no amount and matches no amount range. An amount of 0.00 matches 0.
 - **The same product is searched twice**, or two terms match one line: each term is judged alone, so one
   line may satisfy both.
@@ -409,7 +411,8 @@ Organizations, orders, catalogue, custom fields, administrators and roles cannot
 | `projects` | Its list, views and group-default action are gone. |
 
 - **FR-060** `[platform]` The table MUST hold. Stored layouts and group defaults MUST survive, and work
-  again when the module is back. Each slice touching such a module MUST ship the off-state test.
+  again when the module is back. Each slice that adds a
+  route of such a module or a call into one MUST ship the off-state test.
 
 ### Language, API and documentation
 
@@ -486,7 +489,7 @@ Each can ship alone, in one small pull request or a few; `plan.md` splits them (
 | 2 | Orders: layout, net amount with its filter, external reference | 1 | `OrdersList.tsx`, `order-list-service.ts`, `orders.ts` | `SavedViewsControl`: clearing a view; amount-range filter | No migration. New parameters and row fields |
 | 3 | Orders: source quote number, column and search | 2 | `order-list-service.ts`, quote read port | none | No migration. New port that finds visible quotes by a part of the number |
 | 4 | Group defaults and their permission, on every list that has the layout by then. **Deferred** | 1, Q-16, the staff-group PR of `226-department-tasks` | `admin_users` (the plan decides), layout control | Layout control: *Set as group default* | New table. New routes and permission |
-| 5 | Account managers on organizations; salesperson column and filter on orders | 1, 2 | Organization list route, assignment service and port, both list screens | Account managers cell | No migration. New port answer, parameter and row fields |
+| 5 | Account managers on organizations; salesperson column and filter on orders | 1, 2 | Organization list route, assignment service and port, both list screens | Account managers cell; salesperson filter | No migration. New port answer, parameter and row fields |
 | 6 | Saved views on organizations; kept column order there and on orders | 1, 2 | `saved-list-views.ts`, new entity and routes in `organizations`, order views | `SavedViewsControl`: kept order | New table; order sign on order views and in the view contract |
 | 7 | Custom fields as columns, on organizations and orders | 1, 2 | `custom_fields` definitions and form, `custom-fields.ts`, both list screens | Cell for a custom-field value | New definition column. New option, port answer and row field |
 | 8 | Organizations: head office/branch marker | 1 | Organization list route, `OrganizationsList.tsx` | none | No migration. New row fields |

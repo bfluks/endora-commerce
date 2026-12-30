@@ -3,6 +3,8 @@
 Four new ports in `packages/contracts/src/`; no existing port changes. Each is a port of its own, so no fake or overlay that
 implements an existing one breaks (research R4). They bind to their module's container and are gated as `providePort` gates.
 
+The shared type lives in a file of its own, `packages/contracts/src/id-condition.ts`, exported from the package root. PR 3 or 5a creates it, whichever is first; the other uses it.
+
 ```ts
 /** A SQL sub-select of ids and its bindings. Wrap it in a fresh raw fragment for every statement. */
 export interface IdCondition { readonly sql: string; readonly params: readonly unknown[] }
@@ -78,5 +80,5 @@ reader may already see, never for listing products. `catalog` cannot be switched
 1. Text and ids are bound, never spliced. `%`, `_` and `\` are literal.
 2. The owner writes the SQL over its own tables; the consumer only places it in `in (…)`.
 3. Every column inside the sub-select is qualified with its table or alias, so none can bind to the consumer's query.
-4. `null` depends on the reader alone, never on data: a text nothing matches still gives a condition.
+4. `null` depends on the reader alone, never on data: a text nothing matches still gives a condition. A consumer reads `null` as *no row matches*: a filter then answers an empty list, never an unfiltered one, and one alternative of a text search drops out while the others stay.
 5. It is made for one request and its reader. It is never cached, logged with its bindings or put in a job.

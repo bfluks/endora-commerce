@@ -163,7 +163,7 @@ The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
 
 ### Phase 3.1 — What Quote Requests answers
 
-- [ ] T301 `QuoteRequestSourceLookupPort` and `IdCondition` in `CON/quote-requests.ts` per `contracts/ports.md`. FR-054
+- [ ] T301 `QuoteRequestSourceLookupPort` in `CON/quote-requests.ts` and, unless 5a is in, `IdCondition` in `CON/id-condition.ts`, exported from the package root, per `contracts/ports.md`. FR-054
 - [ ] T302 Failing `BT/integration/quote_requests/source-lookup-port.test.ts`, a table over readers for one fragment. **Found**: an administrator with everything; with `rfqs:read` only; with `rfqs:handle` only; with setting *own* and
   `rfqs:see_all`; an excluded-set and an allowed-set scope that reach the organization. **Nothing**: setting *own* and a colleague's quote; an excluded-set and an allowed-set scope that do not reach it, with setting *everyone*; an empty
   set; neither permission; a customer; an API key; the system, also when it acts for an administrator. **Throws**: an unresolved scope. `numberCondition` and `numbersOf` agree in every row. *Defect: a reader without the right to a quote
@@ -183,7 +183,7 @@ The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
   whole answers are equal: rows, `sourceQuote`, total, `counts` and `paymentStatusCounts`. For each reason a control reader finds the order and gets the number. *Defect: any answer gives a hidden quote away.* FR-044, FR-051, FR-052, FR-053
 - [ ] T307 Same file, combined cases. **Whoever merges second writes each**, this PR or the other one: with 2b, the whole number together with a net range; with 5b, together with a salesperson, each for a hidden and a visible quote; with 7b, the
   case of T717. FR-043, FR-044, FR-052, FR-059
-- [ ] T308 Same file: the CSV body, `x-export-row-count` and `x-export-truncated` for the same searches; the control reader's CSV holds the order and the present columns. FR-046, FR-052
+- [ ] T308 Same file: the CSV body, `x-export-row-count` and `x-export-truncated` for T306's searches and its three reasons; the control reader's CSV holds the order and the present columns. FR-046, FR-052
 - [ ] T309 Failing case in `BT/integration/orders/order-list-port-explicit-scope.test.ts`: `orderListPort` with a visible quote's number finds nothing by it, while the admin list, the positive control, finds that
   order for the same administrator. *Defect: customer history or a picker starts searching quotes.* FR-051, FR-054
 - [ ] T310 Failing unit in `ORD/src/backend/services/order-list-service.source-quote.test.ts`: a lookup that rejects fails the list; with the accessor answering `null` (module off) the list works. FR-054, FR-060
@@ -218,7 +218,7 @@ The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
 
 ### Phase 5.1 — The rule (PR 5a, backend)
 
-- [ ] T501 `OrganizationAccountManagersPort` and `AccountManagers` in `CON/organizations.ts` per `contracts/ports.md`. FR-025
+- [ ] T501 `OrganizationAccountManagersPort` and `AccountManagers` in `CON/organizations.ts` and, unless 3 is in, `IdCondition` in `CON/id-condition.ts`, exported from the package root, per `contracts/ports.md`. FR-025
 - [ ] T502 Failing `BT/integration/organizations/account-managers.test.ts`, over a tree of three levels: own managers win over the parent's; none takes the nearest above, marked; two are named in name order; a deactivated one is named; an
   organization with an unreadable path gives only its own. For a representative **without** roll-up whose branch lies under a head office of somebody else, that head office is skipped and a reachable one above it is used; with
   nothing reachable: none. *Defect: a manager out of reach is named.* A deleted organization has no entry, and one above is skipped by the walk. FR-025, FR-057
@@ -229,7 +229,7 @@ The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
 - [ ] T507 Failing case in `BT/contract/organizations/sales-reps-reach.contract.test.ts`: a reader with `customers:read` alone gets `accountManagers` on the list, id and name only, and `/sales-reps` still answers `403`. Then the
   row field in `ORG/src/backend/routes.admin.ts`; *OpenAPI*. FR-024, FR-056
 
-**Verification**: T502 to T505, T503 (integration), T507 (contract).
+**Verification**: T502 to T505 (integration), T507 (contract).
 **Checkpoint — security review** of the reach rule.
 
 ### Phase 5.2 — Organizations (PR 5a, admin)
@@ -249,7 +249,7 @@ The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
   organization is not offered, and that organization's orders are found by *nobody* and not by them; a deactivated manager is offered. FR-055, FR-058
 - [ ] T513 [P] Failing cases in `CON/orders.test.ts`: a `salespersonId` that is no uuid and a 51st value are refused; 50 pass. FR-043
 - [ ] T514 Failing case in `BT/contract/orders/list-and-views.test.ts`: the options answer needs `orders:read` and nothing more; `403` without. FR-055, FR-056
-- [ ] T515 `salespersonId` (uuid, at most 50), `salespersonUnassigned` and the row field `salespeople` in `CON/orders.ts`; the condition in `base`; cells only with `adminColumns`, and T202's order and control extended; the options route before `/:id` in `ORD/src/backend/routes.ts`; *OpenAPI*. FR-041, FR-043, FR-055
+- [ ] T515 `salespersonId` (uuid, at most 50), `salespersonUnassigned` and the row field `salespeople` in `CON/orders.ts`; the condition in `base`, where `null` matches no row (first a failing unit beside the service: a port answering `null` gives an empty list and total 0. *Defect: a dropped filter answers every order.*); an organization the port has no entry for gives `{ managers: [], inherited: false }`; cells only with `adminColumns`, and T202's order and control extended; the options route before `/:id` in `ORD/src/backend/routes.ts`; *OpenAPI*. FR-041, FR-043, FR-055
 - [ ] T516 Measure the filter on 10 000 organizations and 100 000 orders. Over the bar: rewrite the condition to start from the chosen managers' organizations (research R8), with T504 as the proof. FR-026
 
 **Verification**: T202, T511, T512 (integration), T513 (unit), T514 (contract).
@@ -347,7 +347,7 @@ The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
 - [ ] T716 Registry marker for `order`; `customFieldValues` in `CON/orders.ts`; values of offered fields in `order-list-service.ts`, only with `adminColumns` and when the route found the permission; the route; T202's order and
   control extended; *OpenAPI*. Extend T702's table. FR-028, FR-030
 - [ ] T717 Failing case in `BT/integration/orders/source-quote-hidden.test.ts`: a value carried from a hidden quote is on the order's row as its own, and `sourceQuote` is still `null`. If slice 3 is not in yet, PR 3 writes it
-  with T306. FR-051, FR-059
+  with T307. FR-051, FR-059
 - [ ] T718 The columns in `OrdersList.tsx`, with one case in `AT/modules/orders/OrdersList.custom-field-filters.test.tsx`: offered and shown from the row. FR-030, FR-031
 - [ ] T719 [P] *Strings*. FR-061
 - [ ] T720 [P] *Pages* of `orders`; changesets for contracts, `custom_fields`, `orders`. FR-062
@@ -408,7 +408,7 @@ Starts when issue #3659 and the filter PR of `specs/225-quote-decline-reasons/` 
 ### Phase 9.2 — Filters (PR 9b)
 
 - [ ] T911 Failing `BT/integration/quote_requests/list-sales-filters.test.ts`, amount: on and beside each bound; a quote with no price is not in a range from 0, one of 0.00 is; a partly priced one is judged by the amount its row shows; another
-  currency is out; no currency and a reversed range are `400`. *Defect: the sort's `coalesce` makes priceless quotes match.* FR-036, FR-037
+  currency is out; no currency is `400`. *Defect: the sort's `coalesce` makes priceless quotes match.* FR-036, FR-037
 - [ ] T912 Same file, created: a quote made at 23:30 and one at 00:30 of the reporting zone, over a clock change; both end days included; UTC with `analytics` off. FR-036
 - [ ] T913 Same file, salesperson: by one, two, a deactivated one, *nobody*; all filters together; total equals rows. Setting *own*: a filter by a colleague of hidden quotes gives no row and total 0, and `GET …/assignees` does not name them, but names one of a visible quote, deactivated or not. FR-036, FR-050, FR-055
 - [ ] T914 Same file, setting *everyone*: for an excluded-set and an allowed-set reader, somebody assigned only to quotes out of reach is not in `/assignees` and filters to nothing; one assigned to a quote in reach is offered. FR-050, FR-055
