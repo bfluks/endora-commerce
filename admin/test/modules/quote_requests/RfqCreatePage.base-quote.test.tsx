@@ -180,7 +180,7 @@ function renderPage(): ReturnType<typeof renderWithI18n> {
 const saveButton = (): HTMLElement => screen.getByRole('button', { name: core('rfqCreate.submit') });
 const shareButton = (): HTMLElement => screen.getByRole('button', { name: quote('create.share') });
 const priceOf = (name: string): HTMLInputElement =>
-  screen.getByRole('spinbutton', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` }) as HTMLInputElement;
+  screen.getByRole('textbox', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` }) as HTMLInputElement;
 const creates = (): Array<Record<string, unknown>> =>
   postSpy.mock.calls.filter(([path]) => path === CREATE).map(([, body]) => body as Record<string, unknown>);
 const closeRadio = (): HTMLElement => screen.getByRole('radio', { name: quote('base.choice.close', { id: BASE_NUMBER }) });
@@ -195,8 +195,8 @@ async function opened(): Promise<void> {
 describe('RfqCreatePage — a quote based on another one: the prefill (T038, T039)', () => {
   it('prefills every carried field: lines with quantity and agreed price, variant, packaging, note, description, separator, header note', async () => {
     await opened();
-    expect(priceOf(RED)).toHaveValue(8);
-    expect(priceOf('Gadget')).toHaveValue(5);
+    expect(priceOf(RED)).toHaveValue('8');
+    expect(priceOf('Gadget')).toHaveValue('5');
     expect(screen.getByRole('textbox', { name: `${core('rfqCreate.field.quantity')} ${RED}` })).toHaveValue('3');
     const widget = screen.getByText('Widget', { selector: '[data-line-name]' }).closest('tr') as HTMLElement;
     expect(widget).toHaveTextContent('Red');
@@ -255,12 +255,12 @@ describe('RfqCreatePage — a quote based on another one: the prefill (T038, T03
     renderPage();
     await waitFor(() => expect(screen.getByLabelText(core('rfqCreate.field.salesChannel'))).toHaveValue('Wholesale'));
     // Control: on the base's channel the copied prices stand, and nothing is said.
-    expect(priceOf(RED)).toHaveValue(8);
+    expect(priceOf(RED)).toHaveValue('8');
     expect(screen.queryByText(quote('base.create.pricesCleared'))).toBeNull();
     await userEvent.click(screen.getByLabelText(core('rfqCreate.field.salesChannel')));
     await userEvent.click(await screen.findByRole('option', { name: /Export/ }));
-    await waitFor(() => expect(priceOf(RED)).toHaveValue(null));
-    expect(priceOf('Gadget')).toHaveValue(null);
+    await waitFor(() => expect(priceOf(RED)).toHaveValue(''));
+    expect(priceOf('Gadget')).toHaveValue('');
     expect(screen.getByText(quote('base.create.pricesCleared'))).toHaveAttribute('role', 'status');
   });
 
@@ -270,8 +270,8 @@ describe('RfqCreatePage — a quote based on another one: the prefill (T038, T03
     renderPage();
     await waitFor(() => expect(screen.getByLabelText(core('rfqCreate.field.salesChannel'))).toHaveValue('Wholesale'));
     await waitFor(() => expect(saveButton()).toBeEnabled());
-    expect(priceOf(RED)).toHaveValue(8);
-    expect(priceOf('Gadget')).toHaveValue(5);
+    expect(priceOf(RED)).toHaveValue('8');
+    expect(priceOf('Gadget')).toHaveValue('5');
     expect(screen.queryByText(quote('base.create.pricesCleared'))).toBeNull();
   });
 

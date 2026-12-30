@@ -154,7 +154,7 @@ describe('RfqDetail — Modify with groups (T030)', () => {
     expect(region('Ungrouped')).not.toHaveTextContent('Discount');
 
     const bolt = within(hall).getByRole('row', { name: 'Bolt' });
-    const agreed = within(bolt).getByRole('spinbutton', { name: /^rfq\.detail\.modify\.agreedUnitPrice / });
+    const agreed = within(bolt).getByRole('textbox', { name: /^rfq\.detail\.modify\.agreedUnitPrice / });
     await userEvent.clear(agreed);
     await userEvent.type(agreed, '11');
     expect(region('Hall')).toHaveTextContent('Net 42.00 PLN');

@@ -195,7 +195,7 @@ function renderPage(): void {
 
 const saveButton = (): HTMLElement => screen.getByRole('button', { name: core('rfqCreate.submit') });
 const priceOf = (name: string): HTMLInputElement =>
-  screen.getByRole('spinbutton', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` }) as HTMLInputElement;
+  screen.getByRole('textbox', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` }) as HTMLInputElement;
 const descriptionOf = (name: string): HTMLTextAreaElement =>
   screen.getByRole('textbox', { name: quote('quoteLines.line.descriptionOf', { name }) }) as HTMLTextAreaElement;
 const separatorTitle = (title: string): HTMLInputElement => screen.getByDisplayValue(title) as HTMLInputElement;
@@ -336,12 +336,12 @@ describe('RfqCreatePage — a base quote’s lines in the quote line table (219 
     });
     await opened();
     // Control: on the base's channel the copied prices hold and no price is asked for.
-    expect(priceOf(RED)).toHaveValue(8);
+    expect(priceOf(RED)).toHaveValue('8');
     expect(postSpy.mock.calls.some(([path]) => path === '/api/v1/admin/price-books/resolve')).toBe(false);
     await userEvent.click(screen.getByLabelText(core('rfqCreate.field.salesChannel')));
     await userEvent.click(await screen.findByRole('option', { name: /Export/ }));
-    await waitFor(() => expect(priceOf(RED)).toHaveValue(null));
-    expect(priceOf('Gadget')).toHaveValue(null);
+    await waitFor(() => expect(priceOf(RED)).toHaveValue(''));
+    expect(priceOf('Gadget')).toHaveValue('');
     expect(screen.getByText(quote('base.create.pricesCleared'))).toHaveAttribute('role', 'status');
     // The cleared lines are asked their price on the new channel, as any line without one — both
     // lines, together in one call since issue #3742 batches them.
@@ -451,7 +451,7 @@ describe('RfqCreatePage — a carried line reads like a line on Overview and Mod
       const name = `Widget (${variant})`;
       await waitFor(() => expect(screen.getByRole('link', { name: quote('quoteLines.identity.openProduct', { name }) })).toBeInTheDocument());
       expect(screen.getByRole('textbox', { name: `${core('rfqCreate.field.quantity')} ${name}` })).toBeInTheDocument();
-      expect(screen.getByRole('spinbutton', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` })).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` })).toBeInTheDocument();
       expect(screen.getByRole('textbox', { name: quote('quoteLines.line.descriptionOf', { name }) })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: quote('lineGroups.announce.handle', { name }) })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: quote('lineGroups.moveLine', { name }) })).toBeInTheDocument();

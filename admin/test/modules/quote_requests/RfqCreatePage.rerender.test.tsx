@@ -198,7 +198,7 @@ async function opened(): Promise<void> {
   await waitFor(() => expect(document.querySelectorAll('[id*="-base-"][id$="-qty"]')).toHaveLength(COUNT));
   // Let whatever the opening still settles land first: line 3's price asked on opening, the channel,
   // the catalogue and the defaults.
-  await waitFor(() => expect(field(3, 'price')).toHaveValue(7));
+  await waitFor(() => expect(field(3, 'price')).toHaveValue('7.00'));
   await new Promise((r) => setTimeout(r, 100));
   fieldRenders.clear();
   handleRenders.clear();
@@ -240,7 +240,7 @@ describe('RfqCreatePage — a keystroke redraws its own row alone (issue #3700)'
     await opened();
     const price = field(8, 'price');
     await userEvent.type(price, '1');
-    expect(price).toHaveValue(51);
+    expect(price).toHaveValue('51');
     expect(ownDrawn(8)).toBe(true);
     expect(othersDrawn(8)).toEqual({ rows: [], moveControls: [] });
   });

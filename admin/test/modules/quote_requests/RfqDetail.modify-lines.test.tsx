@@ -251,7 +251,7 @@ const quantity = (line: HTMLElement): HTMLInputElement =>
   // Named as on the create screen: the column, then the line (this harness shows core keys).
   within(line).getByRole('spinbutton', { name: `rfq.detail.modify.quantity ${nameOf(line)}` }) as HTMLInputElement;
 const agreed = (line: HTMLElement): HTMLInputElement =>
-  within(line).getByRole('spinbutton', { name: `rfq.detail.modify.agreedUnitPrice ${nameOf(line)}` }) as HTMLInputElement;
+  within(line).getByRole('textbox', { name: `rfq.detail.modify.agreedUnitPrice ${nameOf(line)}` }) as HTMLInputElement;
 const footerButton = (sectionName: string, name: string): HTMLElement => within(section(sectionName)).getByRole('button', { name });
 /** The bottom bar's buttons: the ungrouped section's adds. */
 const bottomButton = (name: string): HTMLElement => {
@@ -543,7 +543,7 @@ describe('Modify — Add products (US3, FR-011 – FR-016)', () => {
     });
     const ungrouped = within(section(en('lineGroups.ungrouped'))).getAllByRole('row').map(nameOf).filter((name) => name !== '');
     expect(ungrouped.indexOf('Linen shade')).toBeLessThan(ungrouped.indexOf('Spare bulb'));
-    expect(agreed(row('Linen shade'))).toHaveValue(10);
+    expect(agreed(row('Linen shade'))).toHaveValue('10.00');
   });
 
   it('adds ungrouped picks from the bottom bar to the end of the ungrouped lines', async () => {
@@ -824,7 +824,7 @@ describe('RfqDetail Modify — two variants of one product (contracts/admin-ui.m
     for (const name of ['Brass lamp (Red)', 'Brass lamp (Blue)']) {
       const line = await screen.findByRole('row', { name });
       expect(quantity(line)).toHaveValue(2);
-      expect(agreed(line)).toHaveValue(10);
+      expect(agreed(line)).toHaveValue('10.00');
       expect(description(line)).toHaveValue('Brass finish');
       expect(within(line).getByRole('button', { name: en('quoteLines.line.remove', { name }) })).toBeInTheDocument();
       expect(within(line).getByRole('button', { name: en('lineGroups.announce.handle', { name }) })).toBeInTheDocument();

@@ -278,7 +278,7 @@ const lineRow = (name: string): HTMLElement => {
 const qtyInput = (name: string): HTMLInputElement =>
   screen.getByRole('textbox', { name: `${core('rfqCreate.field.quantity')} ${name}` }) as HTMLInputElement;
 const priceInput = (name: string): HTMLInputElement =>
-  screen.getByRole('spinbutton', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` }) as HTMLInputElement;
+  screen.getByRole('textbox', { name: `${core('rfqCreate.field.agreedUnitPrice')} ${name}` }) as HTMLInputElement;
 /** A line's second row (spec 208, contracts/admin-ui.md §2a): its description, directly below it. */
 const detailRow = (name: string): HTMLElement => {
   const next = lineRow(name).nextElementSibling;
@@ -363,7 +363,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     await pick(user, browseButton(), picks);
 
     expect(browserOpenings).toBe(1);
-    await waitFor(() => expect(priceInput('Widget 20')).toHaveValue(10));
+    await waitFor(() => expect(priceInput('Widget 20')).toHaveValue('10.00'));
     await save(user);
     expect(createBody().items).toEqual(
       // Widget 09 has no price: saved without one (FR-013).
@@ -523,7 +523,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
       for (let tick = 0; tick < 10; tick += 1) await Promise.resolve();
       fireEvent.click(addSeparator);
     });
-    expect(priceInput('Widget 01')).toHaveValue(10);
+    expect(priceInput('Widget 01')).toHaveValue('10.00');
     expect(displayed()).toEqual(['Widget 01', '§']);
   });
 
@@ -545,7 +545,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
       fireEvent.keyDown(handle, { key: 'ArrowDown', altKey: true });
     });
     expect(displayed()).toEqual(['Widget 02', 'Widget 01']);
-    expect(priceInput('Widget 01')).toHaveValue(10);
+    expect(priceInput('Widget 01')).toHaveValue('10.00');
   });
 
   // Defect (review round): without a group the rows had no handle, so the separator stayed last and
@@ -761,7 +761,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     await waitForContact(CUSTOMER.id);
     await pick(user, browseButton(), [product(1, 2), product(2, 3)]);
     await waitFor(() => expect(heldCatalog.length).toBeGreaterThan(0));
-    await waitFor(() => expect(priceInput('Widget 02')).toHaveValue(10));
+    await waitFor(() => expect(priceInput('Widget 02')).toHaveValue('10.00'));
     // The kind is not known until the catalogue answers: no summary, and nothing Unclassified.
     expect(document.querySelector('[data-kind-summary]')).toBeNull();
     for (const release of heldCatalog.splice(0)) release();
@@ -781,7 +781,7 @@ describe('RfqCreatePage — quote lines (spec 208, T072)', () => {
     await user.type(qtyInput('Widget 01'), '4');
     // Issue #3742 — the new quantity's price is asked after the queue's short gathering window:
     // let it land before the price is typed over.
-    await waitFor(() => expect(priceInput('Widget 01')).toHaveValue(10));
+    await waitFor(() => expect(priceInput('Widget 01')).toHaveValue('10.00'));
     await user.clear(priceInput('Widget 01'));
     await user.type(priceInput('Widget 01'), '2.5');
     await waitFor(() => expect(row('Tool')).toEqual(['4', expect.stringContaining('10.00')]));
