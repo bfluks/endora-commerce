@@ -25,7 +25,7 @@ layer, checks copy, a manifest literal or a type. A claim that something is abse
 | **1** Organization link | T001–T028 | — | no |
 | **4a** Shared calendar parts | T100–T109 | — | no |
 | **4b** My week and month | T200–T226 | 4a, 1 | no |
-| **5a** Rows for people | T300–T317 | 4b | **Q3** (held by the product owner, unless the owner says otherwise) |
+| **5a** Rows for people | T300–T317 | 4b | no (released by the owner, 2026-12-30) |
 | **2** Staff groups | T400–T422 | — | **Q3** |
 | **3a** Offers: rules and API | T500–T534, T514a, T518a | 2, 1 | **Q3** |
 | **3b** Offers on the screens | T600–T624 | 3a | **Q3** |
@@ -35,10 +35,9 @@ layer, checks copy, a manifest literal or a type. A claim that something is abse
 
 ```text
 1 ──┬──> 4b ──────> 5a ──────┐
-4a ─┘               ^        ├──> 5b
-                    │        │
-Q3 ──┬── (holds) ───┘        │
-     └──> 2 ──> 3a ──┬───────┘
+4a ─┘                        ├──> 5b
+                             │
+Q3 ─────> 2 ──> 3a ──┬───────┘
                      └──> 3b ──> 3c
 Q1 ──> 6
 ```
@@ -249,10 +248,9 @@ Q1 ──> 6
 
 ---
 
-## PR 5a — Rows for chosen people (US5) — **held until Q3 is answered**
+## PR 5a — Rows for chosen people (US5)
 
-It uses neither groups nor offers. The product owner still holds it with the rest of User Story 5; only the owner can
-release it earlier.
+It uses neither groups nor offers. The owner released it on 2026-12-30, before the answer to Q3.
 
 ### Phase 5a.1 — Server
 

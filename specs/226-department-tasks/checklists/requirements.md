@@ -32,7 +32,8 @@
 ## Notes
 
 - One marker remains on purpose: Q1 (FR-051) blocks User Story 6 only. Q3 is planned on its default by the
-  owner's decision; the requester's answer is needed before the code of User Stories 2, 3 and 5.
+  owner's decision; the requester's answer is needed before the code of User Stories 2, 3 and 5,
+  except the week with a row per chosen person (owner, 2026-12-30).
 - The owner decided the other questions on 2026-12-30 (spec § *Clarifications*).
 - Pass 1 found two statements that could not be tested (later extensions of groups, the week on a dashboard).
   They moved from the requirements to *Assumptions*. Pass 2 found no further failing item.

@@ -31,7 +31,7 @@ index on `tasks`; one widened check on `task_record_links`
 calendar read
 **Constraints**: 45 days and 500 tasks per read; 50 people; accept is decided under one row lock
 **Scale/Scope**: tens of groups, about 50 people each; designed for 20 000 tasks and more
-**Open**: Q1 blocks PR 6. Q3 blocks PRs 2, 3a, 3b, 3c and 5b, and holds 5a (see *Slicing*)
+**Open**: Q1 blocks PR 6. Q3 blocks PRs 2, 3a, 3b, 3c and 5b
 
 ## Constitution Check
 
@@ -115,7 +115,7 @@ backend/test/{contract,integration,perf}/, admin/test/modules/, admin/test/admin
 | **1** | Organization link, tab, prefill, filter, merge | — | no | the tab and the merge step belong to `tasks` |
 | **4a** | Calendar parts from CRM to admin-kit; nothing visible changes | — | no | no surface |
 | **4b** | *My week* and month on *Tasks* and *My tasks*; *no due date* filter | 4a; after 1 (same files) | no | routes and views belong to `tasks` |
-| **5a** | Rows for chosen people; the choice is remembered | 4b | **held** until the answer, unless the owner says otherwise | same |
+| **5a** | Rows for chosen people; the choice is remembered | 4b | no | same |
 | **2** | Staff groups: screen, API, port | — | **waits** | `admin_users` cannot be off |
 | **3a** | Offers: rules, API, history, sweep, delete guard | 2; after 1 (same files) | **waits** | participant and worker pass are skipped |
 | **3b** | Offers on the screens; *My tasks* part; bell; status on acceptance | 3a | **waits** | same |
@@ -124,11 +124,11 @@ backend/test/{contract,integration,perf}/, admin/test/modules/, admin/test/admin
 | **6** | Dependent custom fields | Q1 | no | general, in `custom_fields` |
 
 **What changed against the provisional slicing.** The group calendar is split. Rows for chosen people (5a) use neither
-groups nor offers, so they do not depend on what a department is. The spec holds back all of User Story 5,
-and the product owner holds 5a with it until Q3 is answered, unless the owner says otherwise.
+groups nor offers, so they do not depend on what a department is. The owner released 5a on
+2026-12-30, before the answer to Q3.
 
 **Order.** 1 and 4a run side by side: they share no source file. Then 4b. After the answer to Q3: 2, 3a, 3b,
-3c, 5b in a row, with 5a beside 2 or before 5b. If the owner releases 5a earlier, it follows 4b.
+3c, 5b in a row. 5a follows 4b.
 
 **Files that several PRs change.** Do not build two of these PRs at the same time on them:
 `packages/contracts/src/tasks.ts`, `tasks/src/backend/services/task-service.ts`, `tasks/src/admin/lib/task-filters.ts`,
