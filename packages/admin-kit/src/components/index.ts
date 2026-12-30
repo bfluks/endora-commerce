@@ -362,3 +362,5 @@ export {
 } from './calendar/day-labels.js';
 export { SegmentedRadio } from './calendar/SegmentedRadio.js';
 export type { SegmentedRadioOption, SegmentedRadioProps } from './calendar/SegmentedRadio.js';
+export { CalendarFrame } from './calendar/CalendarFrame.js';
+export type { CalendarFrameMessages, CalendarFrameProps } from './calendar/CalendarFrame.js';
