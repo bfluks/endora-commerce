@@ -236,7 +236,7 @@ const SUBJECTS: readonly Subject[] = [
     labelKey: 'nav.quoteRequests.label',
     specifier: '@endora-commerce/mod-quote-requests/admin',
     section: 'sales',
-    routes: ['/quote-requests', '/quote-requests/new', '/quote-requests/:id'],
+    routes: ['/quote-requests', '/quote-requests/new', '/quote-requests/decline-report', '/quote-requests/:id'],
     navTargets: ['/quote-requests'],
     retiredSharedKeys: ['appShell.nav.quoteRequests', 'appShell.palette.sub.customerRfqs'],
     // Feature 146's price-negotiation panels (US4). Their own proof — present,
