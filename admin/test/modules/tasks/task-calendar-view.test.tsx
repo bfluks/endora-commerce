@@ -1,7 +1,10 @@
+import type { ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { SavedListView, TaskCalendar as TaskCalendarAnswer, TaskCalendarItem } from '@endora-commerce/contracts';
+import { rangeTitle } from '@endora-commerce/admin-kit/components';
 import { setMobileViewport } from '../../setup';
 import { ME_ID, core, en, renderTasks, taskSummary, workflow } from './tasks-fixtures';
 
@@ -124,6 +127,23 @@ function savedViewModes(): unknown[] {
   return patchSpy.mock.calls.filter(([path]) => path === PREFERENCES_PATH).map(([, body]) => body);
 }
 
+/** The browser's *Back*, as a button: MemoryRouter keeps the history the screen wrote. */
+function GoBack(): ReactNode {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={(): void => void navigate(-1)}>
+      browser back
+    </button>
+  );
+}
+
+/** Where a task's link leads back to. */
+function returnOf(link: HTMLElement): URLSearchParams {
+  const href = new URL(link.getAttribute('href') ?? '', 'http://admin.test');
+  const back = new URL(href.searchParams.get('returnTo') ?? '', 'http://admin.test');
+  return back.searchParams;
+}
+
 function plural(key: string, count: number): string {
   return en(`${key}.${count === 1 ? 'one' : 'other'}`, { count });
 }
@@ -188,6 +208,59 @@ describe('the calendar on Tasks', () => {
     expect(await screen.findByText('Busy task 5')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: core('calendar.view.week') })).toBeChecked();
     expect(savedViewModes()).toEqual([]);
+    // Focus is on the range title, which names the week now shown — not left on the page.
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: rangeTitle('week', '2031-05-21', 'en') }));
+  });
+
+  it('adds each move to the history, so the browser’s Back returns to the week before', async () => {
+    renderTasks(
+      <>
+        <TasksPage />
+        <GoBack />
+      </>,
+      { path: '/tasks?view=week&date=2031-05-14', pattern: '/tasks', preferences: { listViewModes: {} } },
+    );
+    await waitFor(() => expect(lastCalendarRead()?.get('from')).toBe('2031-05-12'));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.week') }));
+    await waitFor(() => expect(lastCalendarRead()?.get('from')).toBe('2031-05-19'));
+    await userEvent.click(screen.getByRole('button', { name: 'browser back' }));
+    await waitFor(() => expect(lastCalendarRead()?.get('from')).toBe('2031-05-12'));
+  });
+
+  it('leaves the calendar for the list the switch names, though the address named a week', async () => {
+    renderTasks(<TasksPage />, {
+      path: '/tasks?view=week&date=2031-05-14',
+      pattern: '/tasks',
+      preferences: { listViewModes: { tasks: 'calendar' } },
+    });
+    const week = rangeTitle('week', '2031-05-14', 'en');
+    expect(await screen.findByRole('heading', { name: week })).toBeInTheDocument();
+    await userEvent.click(viewButton('list'));
+    expect(await screen.findByText('From the list')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: week })).toBeNull();
+    expect(viewButton('list')).toHaveAttribute('aria-pressed', 'true');
+    expect(savedViewModes()).toEqual([{ listViewModes: { tasks: 'list' } }]);
+  });
+
+  it('gives a task the way back to the week and filters on screen', async () => {
+    items = BUSY_DAY.slice(0, 1);
+    renderTasks(<TasksPage />, {
+      path: '/tasks?view=week&date=2031-05-21&priority=high',
+      pattern: '/tasks',
+      preferences: { listViewModes: {} },
+    });
+    const back = returnOf(await screen.findByRole('link', { name: /Busy task 1/ }));
+    expect(back.get('view')).toBe('week');
+    expect(back.get('date')).toBe('2031-05-21');
+    expect(back.get('priority')).toBe('high');
+  });
+
+  it('gives a task the way back to the week on screen when the address named no day: the server’s today', async () => {
+    items = [{ ...BUSY_DAY[0]!, dueOn: '2031-05-16' }];
+    renderTasks(<TasksPage />, { path: '/tasks', pattern: '/tasks', preferences: { listViewModes: { tasks: 'calendar' } } });
+    const back = returnOf(await screen.findByRole('link', { name: /Busy task 1/ }));
+    expect(back.get('view')).toBe('week');
+    expect(back.get('date')).toBe('2031-05-14');
   });
 });
 

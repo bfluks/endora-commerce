@@ -15,19 +15,36 @@ export interface TaskDayListProps<T> {
   /** The level of a day's heading: one under the range title's. */
   dayHeading: 'h3' | 'h4';
   loading: boolean;
+  /**
+   * The first day whose tasks are not all known — the answer was cut at 500.
+   * Its heading says so instead of counting; a later day listed says its tasks
+   * are not shown instead of *No tasks*; a list of only the days with tasks
+   * ends with a line that the days after it are not shown.
+   */
+  incompleteFrom?: DayKey | null;
 }
 
 /**
- * The calendar under 640 px (FR-041; User Story 4 scenario 7): **a list of
+ * The calendar where its own width is too small for a grid (FR-041; User Story 4 scenario 7): **a list of
  * days**, each a section under a heading that names the day and counts its
  * tasks, holding one list in the order of time. Nothing has a width of its own,
  * so nothing scrolls sideways, and every entry is a 44 px target.
  *
  * The week lists its seven days, an empty one saying *No tasks*; the month lists
- * only the days that have tasks, as forty-two headings would bury them.
+ * only the days of that month that have tasks, as thirty headings would bury them.
  */
 export function TaskDayList<T>(props: TaskDayListProps<T>): ReactNode {
-  const { days, today, entriesOf, entryKey, renderEntry, showEmptyDays, dayHeading: DayHeading, loading } = props;
+  const {
+    days,
+    today,
+    entriesOf,
+    entryKey,
+    renderEntry,
+    showEmptyDays,
+    dayHeading: DayHeading,
+    loading,
+    incompleteFrom = null,
+  } = props;
   const t = useTranslation('tasks');
   const tCore = useTranslation('core');
   const { tPlural } = useTranslationContext();
@@ -47,7 +64,17 @@ export function TaskDayList<T>(props: TaskDayListProps<T>): ReactNode {
     );
   }
 
-  const listed = showEmptyDays ? days : days.filter((day) => entriesOf(day).length > 0);
+  const listed = showEmptyDays
+    ? days
+    : days.filter((day) => entriesOf(day).length > 0 || (incompleteFrom !== null && day === incompleteFrom));
+  // A list of only the days with tasks cannot show a later day's not being known by its heading.
+  const unknownAfter = !showEmptyDays && incompleteFrom !== null && days.some((day) => day > incompleteFrom);
+  const countOf = (day: DayKey, count: number): string => {
+    if (incompleteFrom !== null && day >= incompleteFrom) {
+      return t(day === incompleteFrom ? 'calendar.day.partial' : 'calendar.day.unknown');
+    }
+    return count > 0 ? tPlural('tasks', 'calendar.day.count', count) : t('calendar.day.none');
+  };
 
   return (
     <div className="space-y-5">
@@ -65,9 +92,7 @@ export function TaskDayList<T>(props: TaskDayListProps<T>): ReactNode {
                   {tCore('calendar.today')}
                 </span>
               ) : null}
-              <span className="text-xs font-normal text-muted-foreground">
-                {entries.length > 0 ? tPlural('tasks', 'calendar.day.count', entries.length) : t('calendar.day.none')}
-              </span>
+              <span className="text-xs font-normal text-muted-foreground">{countOf(day, entries.length)}</span>
             </DayHeading>
             {entries.length > 0 ? (
               <ul className="m-0 list-none space-y-1.5 p-0">
@@ -79,6 +104,7 @@ export function TaskDayList<T>(props: TaskDayListProps<T>): ReactNode {
           </section>
         );
       })}
+      {unknownAfter ? <p className="m-0 text-sm text-muted-foreground">{t('calendar.day.unknownAfter')}</p> : null}
     </div>
   );
 }

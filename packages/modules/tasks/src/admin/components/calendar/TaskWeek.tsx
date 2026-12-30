@@ -21,6 +21,12 @@ export interface TaskWeekProps<T> {
   renderEntry: (entry: T) => ReactNode;
   /** Draws placeholders and no entry. */
   loading: boolean;
+  /**
+   * The first day whose tasks are not all known — the answer was cut at 500.
+   * That day says so under its tasks, and each later day says its tasks are
+   * not shown instead of *No tasks*.
+   */
+  incompleteFrom?: DayKey | null;
 }
 
 /**
@@ -31,9 +37,13 @@ export interface TaskWeekProps<T> {
  * the order of the document is the order of the day.
  *
  * Today is a filled disc **and** the word, as in the month.
+ *
+ * Under a cut answer a day is never called empty when it may not be: from
+ * `incompleteFrom` on, each day says in words that its tasks are not all
+ * shown, or not shown.
  */
 export function TaskWeek<T>(props: TaskWeekProps<T>): ReactNode {
-  const { days, today, caption, entriesOf, entryKey, renderEntry, loading } = props;
+  const { days, today, caption, entriesOf, entryKey, renderEntry, loading, incompleteFrom = null } = props;
   const t = useTranslation('tasks');
   const tCore = useTranslation('core');
   const { language } = useAppLanguage();
@@ -76,20 +86,31 @@ export function TaskWeek<T>(props: TaskWeekProps<T>): ReactNode {
         <tr>
           {days.map((day, column) => {
             const entries = entriesOf(day);
+            const partial = incompleteFrom !== null && day === incompleteFrom;
+            const unknown = incompleteFrom !== null && day > incompleteFrom;
             return (
               <td key={day} className={cn('h-40 border border-border p-1 align-top', day === today && 'bg-primary/5')}>
                 {loading ? (
                   column % 3 === 1 ? (
                     <span aria-hidden="true" className="block h-14 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
                   ) : null
-                ) : entries.length > 0 ? (
-                  <ul className="m-0 list-none space-y-1 p-0">
-                    {entries.map((entry) => (
-                      <li key={entryKey(entry)}>{renderEntry(entry)}</li>
-                    ))}
-                  </ul>
                 ) : (
-                  <span className="sr-only">{t('calendar.day.none')}</span>
+                  <>
+                    {entries.length > 0 ? (
+                      <ul className="m-0 list-none space-y-1 p-0">
+                        {entries.map((entry) => (
+                          <li key={entryKey(entry)}>{renderEntry(entry)}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {partial || unknown ? (
+                      <p className="m-0 mt-1 px-1 text-xs text-muted-foreground">
+                        {t(partial ? 'calendar.day.partial' : 'calendar.day.unknown')}
+                      </p>
+                    ) : entries.length === 0 ? (
+                      <span className="sr-only">{t('calendar.day.none')}</span>
+                    ) : null}
+                  </>
                 )}
               </td>
             );

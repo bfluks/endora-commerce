@@ -595,7 +595,8 @@
   "calendar.error": "The calendar could not be loaded.",
   "calendar.forbidden": "You do not have permission to view tasks.",
   "calendar.timeZone": "Days and times are in the {zone} time zone.",
-  "calendar.truncated": "Only the first {count} tasks are shown. Narrow the filters.",
+  "calendar.truncated.one": "Only the first task is shown. From this day on, not all tasks are shown: {date}. Narrow the filters.",
+  "calendar.truncated.other": "Only the first {count} tasks are shown. From this day on, not all tasks are shown: {date}. Narrow the filters.",
   "calendar.counts.label": "Tasks not on these days",
   "calendar.counts.undated.one": "{count} task without a due date",
   "calendar.counts.undated.other": "{count} tasks without a due date",
@@ -605,5 +606,10 @@
   "calendar.more.other": "{date}: {count} more tasks — open that week",
   "calendar.day.count.one": "{count} task",
   "calendar.day.count.other": "{count} tasks",
-  "calendar.day.none": "No tasks"
+  "calendar.day.none": "No tasks",
+  "calendar.day.partial": "Not all tasks are shown",
+  "calendar.day.partialShort": "Not all shown",
+  "calendar.day.partialLabel": "{date}: not all tasks are shown — open that week",
+  "calendar.day.unknown": "Tasks not shown",
+  "calendar.day.unknownAfter": "The tasks of the days after it are not shown."
 }

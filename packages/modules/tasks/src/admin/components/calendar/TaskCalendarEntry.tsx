@@ -75,8 +75,10 @@ export function TaskCalendarEntry({ task, href, variant }: TaskCalendarEntryProp
   return (
     <Link
       to={href}
+      // The month cuts the title to a line: hovering gives it whole, as focus does and as the link's name does to a screen reader.
+      title={compact ? task.title : undefined}
       className={cn(
-        'block rounded-md border border-border bg-card text-card-foreground hover:bg-accent hover:text-accent-foreground',
+        'group block rounded-md border border-border bg-card text-card-foreground hover:bg-accent hover:text-accent-foreground',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         task.overdue && 'border-l-4 border-l-destructive',
         task.draft && 'border-dashed',
@@ -87,10 +89,13 @@ export function TaskCalendarEntry({ task, href, variant }: TaskCalendarEntryProp
         <>
           <span className="flex min-w-0 items-baseline gap-1">
             {time}
-            <span className="truncate font-medium">{task.title}</span>
+            {/* Cut to one line, and whole while the link has the keyboard's focus. */}
+            <span className="truncate font-medium group-focus-visible:whitespace-normal group-focus-visible:[overflow-wrap:anywhere]">
+              {task.title}
+            </span>
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] leading-4 text-muted-foreground">
-            <span className="tabular-nums">{task.number}</span>
+            <span className="whitespace-nowrap tabular-nums">{task.number}</span>
             {status}
             {marks}
           </span>
@@ -99,7 +104,7 @@ export function TaskCalendarEntry({ task, href, variant }: TaskCalendarEntryProp
         <>
           <span className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
             {time ? <span className="text-foreground">{time}</span> : null}
-            <span className="tabular-nums">{task.number}</span>
+            <span className="whitespace-nowrap tabular-nums">{task.number}</span>
           </span>
           <span className="block font-medium [overflow-wrap:anywhere]">{task.title}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">

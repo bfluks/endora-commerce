@@ -86,7 +86,7 @@ CRM's calendar looks and behaves exactly as before.
 | --- | --- |
 | Fetches and draws; props only | `TaskCalendar.tsx` |
 | Week: a table of seven days, no hours | `TaskWeek.tsx` |
-| List of days under 640 px | `TaskDayList.tsx` |
+| List of days when the calendar's own width is too small for its grid | `TaskDayList.tsx` |
 | One task: number, title, status, time, marks, link | `TaskCalendarEntry.tsx` |
 | Owns the address and what is remembered | `TaskCalendarView.tsx` |
 
@@ -98,17 +98,29 @@ interface TaskCalendarProps {
   people?: readonly string[];          // PR 5a
   staffGroupId?: string | null;        // PR 5b
   onNavigate(view: 'week' | 'month', date: DayKey): void;
-  taskHref(taskId: string): string;    // carries the way back
+  taskHref(taskId: string, anchor: DayKey): string;   // carries the way back to the range on screen
   countHref(kind: 'undated' | 'overdueBefore', personId?: string): string;
 }
 ```
 
 - **Address**: `view=week|month`, `date=2026-01-28`; `view=list|board` is understood too (research R10). *Back* from a
-  task returns to the same week.
+  task returns to the same week — the one on screen, which is the server's today's when the address named no day.
+  Each move to another range is a new history entry; a move to the range already shown (*Today* on today's week) is
+  none.
 - The month shows six weeks, three tasks a day, then *+2 more*, which opens that day's week.
 - The two counts are links. A zero is text, not a link.
 - A line names the zone: "Days and times are in the Europe/Warsaw time zone."
-- When cut at 500: "Only the first 500 tasks are shown. Narrow the filters." Announced as a status.
+- When cut at 500 (ordered by day), the last entry's day may have more and every later day is not known. From that
+  day on no day says *No tasks* and none shows an exact *+N more*, in the week, the month and the list of days: the
+  day of the cut says its tasks are not all shown, each later day that they are not shown. The status names the day:
+  "Only the first 500 tasks are shown. From this day on, not all tasks are shown: Wednesday, January 28. Narrow the
+  filters." A day before the cut without tasks still says *No tasks*.
+- **Width**: the grid is drawn while the calendar's own width allows it — 896 px for the week, 640 px for the month —
+  measured on its container, not the window, before the first paint, and back to the grid only 32 px past the line.
+  Below it, the list of days; the month's lists only that month's days. A task number never breaks.
+- **Focus**: after *+N more*, *Retry* and *Back to today* focus is on the range title.
+- A month entry cuts its title to a line; the whole title is its link's name, its tooltip, and shown while it has the
+  keyboard's focus.
 - Nothing can be dragged and there is no date control on an entry (FR-040).
 - The view switch shows *List*, *Board*, *Calendar* on *Tasks* and *My tasks*, and as before elsewhere.
 

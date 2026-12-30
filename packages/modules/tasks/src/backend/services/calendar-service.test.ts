@@ -16,7 +16,8 @@ describe('TaskCalendarService — the range of a read without one', () => {
       tasks: {
         dueBetween: async (read) => {
           asked = { from: read.from, to: read.to };
-          return { items: [], more: false, counts: { undated: 0, overdueBefore: 0 } };
+          const none = Object.fromEntries(Object.keys(read.counts).map((kind) => [kind, 0]));
+          return { items: [], more: false, counts: none as Record<keyof typeof read.counts, number> };
         },
       },
       timeZone: async () => timeZone,

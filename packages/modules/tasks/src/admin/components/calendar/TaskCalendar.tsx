@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   TASK_CALENDAR_ITEMS_MAX,
@@ -6,12 +6,13 @@ import {
   type TaskCalendarItem,
   type TaskCalendarView,
 } from '@endora-commerce/contracts';
-import { ApiError, useNarrowScreen } from '@endora-commerce/admin-kit/lib';
+import { ApiError, useNarrowContainer } from '@endora-commerce/admin-kit/lib';
 import { useAppLanguage, useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 import {
   CalendarFrame,
   CalendarMonthTable,
   addDays,
+  dayHeadingLabel,
   monthMatrix,
   rangeTitle,
   visibleRange,
@@ -25,6 +26,17 @@ import { TaskWeek } from './TaskWeek.js';
 
 const VIEWS: readonly TaskCalendarView[] = ['week', 'month'];
 const NO_ITEMS: readonly TaskCalendarItem[] = [];
+
+/**
+ * The narrowest the calendar draws a grid at, measured on its own width and
+ * not the window's, as a dashboard may place it in a narrow widget (FR-041):
+ * seven columns of 128 px for the week, whose entries wrap their titles, and
+ * the 640 px the month's two short lines need.
+ */
+const GRID_MIN_WIDTH: Record<TaskCalendarView, number> = { week: 896, month: 640 };
+
+/** The first day shown when `view` is anchored on `date`. */
+const firstDayOf = (view: TaskCalendarView, date: DayKey): DayKey => visibleRange(view, date).from;
 
 /** The two counts beside the calendar (FR-038). */
 export type TaskCalendarCountKind = 'undated' | 'overdueBefore';
@@ -45,11 +57,14 @@ export interface TaskCalendarProps {
   /** Whether the reader narrowed anything: an empty range then says that the filters hide its tasks. */
   filtered?: boolean;
   onNavigate: (view: TaskCalendarView, date: DayKey) => void;
-  /** A task's address, carrying the way back. */
-  taskHref: (taskId: string) => string;
+  /**
+   * A task's address, carrying the way back to `anchor` — the day the range on
+   * screen is anchored on, which is the server's today when `date` is `null`.
+   */
+  taskHref: (taskId: string, anchor: DayKey) => string;
   /** The list of exactly the tasks a count counts (`contracts/admin-api.md` §4). */
   countHref: (kind: TaskCalendarCountKind, context: TaskCalendarCountContext) => string;
-  /** The level of the range title; a day under 640 px is one under it. */
+  /** The level of the range title; a day of the list of days is one under it. */
   titleHeading?: 'h2' | 'h3';
 }
 
@@ -74,6 +89,12 @@ type Load =
  * it on, in the server's order: no time first, then by time.
  *
  * Read only (FR-040): every entry is a link, nothing is dragged.
+ *
+ * **A cut answer** (`truncated`, 500 tasks, ordered by day) knows the days up
+ * to its last entry's day; that day may have more, and every later day is not
+ * known at all. From that day on no day says *No tasks* and none counts what
+ * it does not show, in the week, the month and the list of days, and the
+ * notice names the day.
  */
 export function TaskCalendar(props: TaskCalendarProps): ReactNode {
   const { view, date, filters, filtered = false, onNavigate, taskHref, countHref } = props;
@@ -82,7 +103,8 @@ export function TaskCalendar(props: TaskCalendarProps): ReactNode {
   const t = useTranslation('tasks');
   const { tPlural } = useTranslationContext();
   const { language } = useAppLanguage();
-  const narrow = useNarrowScreen();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrowContainer(containerRef, GRID_MIN_WIDTH[view]);
 
   const filterText = filters.toString();
   const query = useMemo(() => {
@@ -136,19 +158,20 @@ export function TaskCalendar(props: TaskCalendarProps): ReactNode {
     return map;
   }, [answer]);
   const entriesOf = useCallback((day: DayKey): readonly TaskCalendarItem[] => byDay.get(day) ?? NO_ITEMS, [byDay]);
+  // Cut at 500 and ordered by day: the last entry's day may have more, and the days after it are not known.
+  const incompleteFrom: DayKey | null = answer?.truncated ? (answer.items.at(-1)?.dueOn ?? answer.from) : null;
 
-  // After *+N more* the month gives way to a week: focus goes to what is drawn instead of the body.
-  const drawnRef = useRef<HTMLDivElement>(null);
-  const focusDrawn = useRef(false);
-  useLayoutEffect(() => {
-    if (focusDrawn.current && view === 'week') {
-      focusDrawn.current = false;
-      drawnRef.current?.focus();
-    }
-  }, [view]);
+  // After *+N more* the month gives way to a week: focus goes to the range title, which names it.
+  const [focusTitle, setFocusTitle] = useState(0);
+
+  /** A move to the range already on screen is none: it would only repeat the address in the history. */
+  const navigate = (nextView: TaskCalendarView, day: DayKey): void => {
+    if (anchor !== null && nextView === view && firstDayOf(view, day) === firstDayOf(view, anchor)) return;
+    onNavigate(nextView, day);
+  };
 
   const renderEntry = (entry: TaskCalendarItem, variant: 'compact' | 'full'): ReactNode => (
-    <TaskCalendarEntry task={entry} href={taskHref(entry.id)} variant={variant} />
+    <TaskCalendarEntry task={entry} href={taskHref(entry.id, anchor ?? entry.dueOn ?? '')} variant={variant} />
   );
   const entryKey = (entry: TaskCalendarItem): string => entry.id;
   const loading = load.state === 'loading';
@@ -161,8 +184,9 @@ export function TaskCalendar(props: TaskCalendarProps): ReactNode {
       drawn =
         loading || hasEntries ? (
           <TaskDayList
-            days={view === 'week' ? weekDays(anchor) : monthMatrix(anchor).flat()}
+            days={view === 'week' ? weekDays(anchor) : monthMatrix(anchor).flat().filter((day) => day.slice(0, 7) === anchor.slice(0, 7))}
             today={today}
+            incompleteFrom={incompleteFrom}
             entriesOf={entriesOf}
             entryKey={entryKey}
             renderEntry={(entry): ReactNode => renderEntry(entry, 'full')}
@@ -181,6 +205,7 @@ export function TaskCalendar(props: TaskCalendarProps): ReactNode {
           entryKey={entryKey}
           renderEntry={(entry): ReactNode => renderEntry(entry, 'full')}
           loading={loading}
+          incompleteFrom={incompleteFrom}
         />
       );
     } else if (today !== null) {
@@ -195,9 +220,19 @@ export function TaskCalendar(props: TaskCalendarProps): ReactNode {
           renderEntry={(entry): ReactNode => renderEntry(entry, 'compact')}
           moreLabel={(count, day): string => tPlural('tasks', 'calendar.more', count, { date: day })}
           onMore={(day): void => {
-            focusDrawn.current = true;
+            setFocusTitle((previous) => previous + 1);
             onNavigate('week', day);
           }}
+          incomplete={
+            incompleteFrom === null
+              ? undefined
+              : {
+                  from: incompleteFrom,
+                  partial: t('calendar.day.partialShort'),
+                  partialLabel: (day): string => t('calendar.day.partialLabel', { date: day }),
+                  unknown: t('calendar.day.unknown'),
+                }
+          }
         />
       );
     }
@@ -227,28 +262,37 @@ export function TaskCalendar(props: TaskCalendarProps): ReactNode {
   ) : null;
 
   return (
-    <CalendarFrame<TaskCalendarView>
-      views={VIEWS}
-      view={view}
-      date={anchor}
-      today={today}
-      onNavigate={onNavigate}
-      state={load.state}
-      hasEntries={hasEntries}
-      messages={{
-        loading: t('calendar.loading'),
-        empty: filtered ? t('calendar.emptyFiltered') : t('calendar.empty'),
-        error: load.state === 'error' && load.forbidden ? t('calendar.forbidden') : t('calendar.error'),
-      }}
-      onRetry={(): void => setAttempt((previous) => previous + 1)}
-      notice={answer?.truncated ? t('calendar.truncated', { count: TASK_CALENDAR_ITEMS_MAX }) : undefined}
-      timeZoneNote={known ? t('calendar.timeZone', { zone: answer?.timeZone ?? known.timeZone }) : undefined}
-      titleHeading={TitleHeading}
-    >
-      <div ref={drawnRef} tabIndex={-1} className="space-y-3 focus-visible:outline-none">
-        {counts}
-        {drawn}
-      </div>
-    </CalendarFrame>
+    <div ref={containerRef} className="min-w-0">
+      <CalendarFrame<TaskCalendarView>
+        views={VIEWS}
+        view={view}
+        date={anchor}
+        today={today}
+        onNavigate={navigate}
+        focusTitle={focusTitle}
+        state={load.state}
+        hasEntries={hasEntries}
+        messages={{
+          loading: t('calendar.loading'),
+          empty: filtered ? t('calendar.emptyFiltered') : t('calendar.empty'),
+          error: load.state === 'error' && load.forbidden ? t('calendar.forbidden') : t('calendar.error'),
+        }}
+        onRetry={(): void => setAttempt((previous) => previous + 1)}
+        notice={
+          incompleteFrom === null
+            ? undefined
+            : tPlural('tasks', 'calendar.truncated', TASK_CALENDAR_ITEMS_MAX, {
+                date: dayHeadingLabel(incompleteFrom, language),
+              })
+        }
+        timeZoneNote={known ? t('calendar.timeZone', { zone: answer?.timeZone ?? known.timeZone }) : undefined}
+        titleHeading={TitleHeading}
+      >
+        <div className="flex flex-col gap-3">
+          {counts}
+          {drawn}
+        </div>
+      </CalendarFrame>
+    </div>
   );
 }

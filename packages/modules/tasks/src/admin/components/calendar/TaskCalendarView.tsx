@@ -75,7 +75,8 @@ export interface TaskCalendarViewProps {
  * Moving to another week or month, or to a day's week from *+N more*, writes
  * `view` and `date` as a new history entry, so the browser's *Back* returns
  * to the range before and a reloaded or shared address opens the same one —
- * without touching what is remembered. A task's link leads back here; a count
+ * without touching what is remembered. A task's link leads back to the range on
+ * screen, also when the address named no day; a count
  * opens the screen's list with exactly the tasks it counts.
  */
 export function TaskCalendarView({ view, filters, filtered, mine }: TaskCalendarViewProps): ReactNode {
@@ -97,7 +98,7 @@ export function TaskCalendarView({ view, filters, filtered, mine }: TaskCalendar
       filters={filters}
       filtered={filtered}
       onNavigate={onNavigate}
-      taskHref={(taskId): string => calendarTaskHref(taskId, { pathname, params }, calendarView, date)}
+      taskHref={(taskId, anchor): string => calendarTaskHref(taskId, { pathname, params }, calendarView, anchor)}
       countHref={(kind, context): string => calendarCountHref({ pathname, params }, kind, context.from, { mine })}
     />
   );
