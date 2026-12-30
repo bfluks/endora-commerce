@@ -2,19 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useSearchParams } from 'react-router-dom';
 import { Bell, CalendarDays, CalendarPlus, Pencil, Trash2 } from 'lucide-react';
 import type { OpportunityEvent, OpportunityEventReminder } from '@endora-commerce/contracts';
-import { cn, useAuth } from '@endora-commerce/admin-kit/lib';
+import { cn, useAuth, useNarrowScreen } from '@endora-commerce/admin-kit/lib';
 import { Alert, AlertDescription, Button } from '@endora-commerce/admin-kit/ui';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
+import {
+  ModalDialog,
+  ReferenceText,
+  dayKeyOf,
+  type CalendarView,
+  type DayKey,
+} from '@endora-commerce/admin-kit/components';
 import { crmCalendarApi } from '../../../calendar-api.js';
 import { EventCalendar } from '../../../components/calendar/EventCalendar.js';
 import { useEntryWhen } from '../../../components/calendar/EventChip.js';
 import { EventDialog } from '../../../components/EventDialog.js';
-import { ModalDialog, ReferenceText } from '@endora-commerce/admin-kit/components';
-import { dayKeyOf, type CalendarView, type DayKey } from '@endora-commerce/admin-kit/components';
 import { entryDayKey, type CalendarEntry } from '../../../lib/calendar/date-math.js';
 import { dateTimeLabel } from '../../../lib/calendar/format.js';
 import { errorMessage } from '../../../lib/labels.js';
-import { useNarrowScreen } from '../../../lib/use-narrow-screen.js';
 import { opportunityHref } from '../../../lib/opportunity-address.js';
 import type { OpportunityTabProps } from '../tabs.js';
 

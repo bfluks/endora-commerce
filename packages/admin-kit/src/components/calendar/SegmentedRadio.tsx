@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cn } from '@endora-commerce/admin-kit/lib';
+import { cn } from '../../lib/utils.js';
 
 export interface SegmentedRadioOption<T extends string> {
   value: T;
@@ -18,7 +18,9 @@ export interface SegmentedRadioProps<T extends string> {
 }
 
 /**
- * One choice of a few, drawn as a segmented control.
+ * One choice of a few, drawn as a segmented control — a calendar's view
+ * switch, CRM's *Mine / All* (moved from CRM, `specs/226-department-tasks/`
+ * research R8).
  *
  * **Native radios underneath**, not buttons with `aria-pressed`: the browser
  * then gives the group one tab stop, the arrow keys, and "radio, 2 of 4" in a

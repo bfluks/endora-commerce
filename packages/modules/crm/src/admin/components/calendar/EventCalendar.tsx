@@ -7,6 +7,7 @@ import {
   dayKeyOf,
   isDayKey,
   rangeTitle,
+  SegmentedRadio,
   shiftDate,
   visibleRange,
   weekDays,
@@ -15,8 +16,7 @@ import {
 } from '@endora-commerce/admin-kit/components';
 import { entriesByDay, entriesInRange, type CalendarEntry } from '../../lib/calendar/date-math.js';
 import { timeZoneLabel } from '../../lib/calendar/format.js';
-import { useNarrowScreen } from '../../lib/use-narrow-screen.js';
-import { SegmentedRadio } from '../SegmentedRadio.js';
+import { useNarrowScreen } from '@endora-commerce/admin-kit/lib';
 import { AgendaView } from './AgendaView.js';
 import { MonthView } from './MonthView.js';
 import { WeekView } from './WeekView.js';

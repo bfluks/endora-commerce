@@ -12,8 +12,9 @@ function readNarrow(): boolean {
 }
 
 /**
- * Whether the window is narrower than 640 px — where the calendar is the
- * agenda and nothing else (FR-150; research N-CAL10).
+ * Whether the window is narrower than 640 px — where a calendar draws a list
+ * of days instead of a grid (CRM's FR-150, research N-CAL10; moved here by
+ * `specs/226-department-tasks/` research R8).
  *
  * A hook and not a pair of `hidden sm:block` classes: the two renderings hold
  * the same links, and a view hidden with CSS is still in the tab order of some

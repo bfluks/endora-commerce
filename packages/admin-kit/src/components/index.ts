@@ -360,3 +360,5 @@ export {
   longWeekdayLabel,
   shortWeekdayLabel,
 } from './calendar/day-labels.js';
+export { SegmentedRadio } from './calendar/SegmentedRadio.js';
+export type { SegmentedRadioOption, SegmentedRadioProps } from './calendar/SegmentedRadio.js';

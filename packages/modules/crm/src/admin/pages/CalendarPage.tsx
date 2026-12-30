@@ -3,24 +3,23 @@ import { useSearchParams } from 'react-router-dom';
 import type { CalendarEventsResponse, CalendarScope } from '@endora-commerce/contracts';
 import { Card, CardContent, PageHeader } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
-import { useAuth } from '@endora-commerce/admin-kit/lib';
-import { crmCalendarApi } from '../calendar-api.js';
-import { EventCalendar, effectiveView } from '../components/calendar/EventCalendar.js';
-import { SegmentedRadio } from '../components/SegmentedRadio.js';
-import {
-  readCalendarAddress,
-  writeCalendarAddress,
-  type CalendarAddress,
-} from '../lib/calendar/calendar-address.js';
+import { useAuth, useNarrowScreen } from '@endora-commerce/admin-kit/lib';
 import {
   CALENDAR_VIEWS,
+  SegmentedRadio,
   dayKeyOf,
   rangeCovers,
   visibleRange,
   type CalendarRange,
 } from '@endora-commerce/admin-kit/components';
+import { crmCalendarApi } from '../calendar-api.js';
+import { EventCalendar, effectiveView } from '../components/calendar/EventCalendar.js';
+import {
+  readCalendarAddress,
+  writeCalendarAddress,
+  type CalendarAddress,
+} from '../lib/calendar/calendar-address.js';
 import { requestRange, type CalendarEntry } from '../lib/calendar/date-math.js';
-import { useNarrowScreen } from '../lib/use-narrow-screen.js';
 import { opportunityHref, opportunityLinkText, opportunityTitleBesideLink } from '../lib/opportunity-address.js';
 
 /** *Mine* first: it is the narrower one, and the only one a Sales Rep has. */
