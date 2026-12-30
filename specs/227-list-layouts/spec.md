@@ -2,11 +2,11 @@
 
 **Feature Branch**: `feat/227-list-layouts`
 **Created**: 2026-12-29
-**Status**: Draft. Owner answers received 2026-12-30 (§ *Clarifications*); Q-5 is open. Task: Endora Hub `TM-225`
+**Status**: Draft. Owner answers received 2026-12-30 (§ *Clarifications*); Q-16 is open and holds slice 4 only. Task: Endora Hub `TM-225`
 **Input**: A deployment uses the admin lists of organizations, quote requests, orders and projects as
 its daily sales tool. The lists lack columns and filters its people work by, and forget which columns
 a person chose. Each administrator should keep their own layout without saving anything, and somebody
-with the right to do so should set the layout a role starts with. Overriding constraint from the
+with the right to do so should set the layout a group of colleagues starts with. Overriding constraint from the
 owner: **no new column, filter or search may reveal a quote hidden from the reader.**
 
 Tags: `[platform]` is built here. `[panel config]` is what an operator sets in the Admin UI, with no
@@ -16,7 +16,9 @@ code. `[instance]` is done in a deployment's own module, never in core (Constitu
 ## Vocabulary
 
 - **Layout**: which columns a list shows, and in which order. Nothing else.
-- **Own layout** / **role default** / **built-in layout**: one administrator's; the one set for a role;
+- **Staff group**: a named set of administrators, for example a department. Not a role, and it grants
+  nothing. It is built by `specs/226-department-tasks/`, not here.
+- **Own layout** / **group default** / **built-in layout**: one administrator's; the one set for a staff group;
   the one the platform ships.
 - **Identifying column**: a column that names the record and links to it. Projects has two: number and title.
 - **Structural column**: row selection and row actions.
@@ -38,7 +40,7 @@ code. `[instance]` is done in a deployment's own module, never in core (Constitu
 - A column choice lasts until the page is reloaded. A saved view stores columns in the order they were
   clicked; every list ignores that order and draws the built-in one.
 - Administrator preferences (`specs/164-admin-user-preferences/`) follow a person across devices and
-  are not audited. An administrator has one role. There are no staff groups.
+  are not audited. There are no staff groups yet.
 - **Quotes.** A line stores the product id, variant id and a snapshot of the name, **no code**. The
   catalogue answers other modules by whole code only, optionally ignoring letter case, never by a
   fragment. An operator who approves, revises or cancels a quote becomes its assignee.
@@ -69,7 +71,7 @@ restore the default.
 1. **Given** an administrator hid, added and moved columns, **When** they open the list the next day on
    another device, **Then** it shows the same columns in the same order.
 2. **Given** an own layout, **When** they choose *Restore default*, **Then** the own layout is gone and
-   the list shows their role's default, or the built-in layout if there is none.
+   the list shows their staff group's default, or the built-in layout if there is none.
 3. **Given** a stored layout naming a column that no longer exists, **When** the list opens, **Then** it
    shows the other columns and no error.
 4. **Given** a release adds a column, **When** somebody with an own layout opens the list, **Then** the
@@ -120,24 +122,26 @@ A customer calls and knows only the number of their quote.
 4. **Given** Quote Requests is switched off, **When** the list opens, **Then** no source quote column is
    shown or offered, and the search works as if it had never been there.
 
-### User Story 4 - A role starts with the right columns (Priority: P2)
+### User Story 4 - A department starts with the right columns (Priority: P2)
 
-A sales manager arranges the order list once for everybody in the sales role.
+A sales manager arranges the order list once for everybody in the sales department.
 
-**Why this priority**: saves each person the setup, but each can do it alone after story 1.
+**Why this priority**: saves each person the setup, but each can do it alone after story 1. Waits for
+staff groups.
 
-**Independent Test**: set a default for a role; compare two administrators of it, one with an own layout.
+**Independent Test**: set a default for a staff group; compare two members, one with an own layout.
 
 **Acceptance Scenarios**:
 
-1. **Given** a permitted administrator, **When** they set the layout on their screen as a role's default,
-   **Then** everybody in that role with no own layout sees it the next time they open the list.
-2. **Given** an administrator of that role with an own layout, **When** the default changes, **Then**
-   their list does not change.
+1. **Given** a permitted administrator, **When** they set the layout on their screen as a staff group's
+   default, **Then** every member with no own layout sees it the next time they open the list.
+2. **Given** a member with an own layout, **When** the default changes, **Then** their list does not change.
 3. **Given** an administrator without the permission, **When** they open the list, **Then** no such
    action is shown, and the server refuses a direct call.
 4. **Given** a default is set, changed or removed, **When** the audit log is read, **Then** one entry
-   names who, which role, which list, and the columns before and after.
+   names who, which group, which list, and the columns before and after.
+5. **Given** a member of two groups that both have a default for the list, **When** they open it, **Then**
+   the same one of the two is used every time, by the rule of FR-063.
 
 ### User Story 5 - Organizations show who and where (Priority: P2)
 
@@ -198,8 +202,8 @@ its branches, as an administrator who reaches all of them and as one who does no
 
 **Acceptance Scenarios**:
 
-1. **Given** the project list, **When** the reader changes columns or their role has a default, **Then**
-   stories 1, 4 and 6 hold there too.
+1. **Given** the project list, **When** the reader changes columns, **Then** stories 1 and 6 hold there
+   too, and story 4 once staff groups exist.
 2. **Given** the list, **When** the reader follows a project's title, **Then** the project opens.
 3. **Given** a project value unavailable to the reader, **When** the column is shown or sorted by,
    **Then** it says *unavailable* and its position tells nothing.
@@ -207,8 +211,9 @@ its branches, as an administrator who reaches all of them and as one who does no
 ### Edge Cases
 
 - **Two devices at once**: the last change stored wins, per list; another list's layout is untouched.
-- **A role is deleted, or the administrator changes role**: the deleted role's defaults go with it; an
-  administrator without an own layout follows their current role.
+- **A staff group is deleted or archived, or somebody leaves it**: the default no longer applies to them;
+  without an own layout they get the next layer. A deleted group's defaults go with it; an archived
+  group's return when it is restored.
 - **A layout names nothing the reader can use**: the list falls to the next layer (FR-002).
 - **A column is unavailable for a while** (module off, permission missing, mark removed) and the layout
   is changed meanwhile: its entry is kept, and it returns when available.
@@ -229,12 +234,13 @@ its branches, as an administrator who reaches all of them and as one who does no
 - **FR-001** `[platform]` The organization, quote request, order and project lists MUST share one layout
   control: show, hide and reorder columns, and *Restore default*. It MUST be one Admin UI kit component
   built from existing primitives (Constitution IX), not one per module.
-- **FR-002** `[platform]` A list MUST show the administrator's own layout, else their role's default,
+- **FR-002** `[platform]` A list MUST show the administrator's own layout, else their staff group's
+  default (from slice 4 on),
   else the built-in one. The built-in layout of every list MUST stay what it is today, so an upgrade
   changes no screen.
 - **FR-003** `[platform]` A change MUST be remembered at once, without a save step, per administrator and
   list, and on every device they sign in on. (Q-1)
-- **FR-004** `[platform]` *Restore default* MUST delete the own layout. A later role default then applies.
+- **FR-004** `[platform]` *Restore default* MUST delete the own layout. A later group default then applies.
 - **FR-005** `[platform]` A stored column the list does not know, or cannot offer this reader, MUST be
   ignored on read without an error, and MUST NOT be lost when the layout is next stored.
 - **FR-006** `[platform]` A column added by a release or by configuration MUST NOT appear in a stored
@@ -242,7 +248,7 @@ its branches, as an administrator who reaches all of them and as one who does no
 - **FR-007** `[platform]` An identifying column MUST NOT be hideable, and MUST link to the record. On
   projects the title, plain text today, becomes a link as the number is.
 - **FR-008** `[platform]` **Structural columns are outside the layout.** Row selection and row actions
-  MUST NOT be listed in the picker, hidden, reordered or stored, in an own layout, a role default or a
+  MUST NOT be listed in the picker, hidden, reordered or stored, in an own layout, a group default or a
   saved view. A contextual column is outside it too: the filter that brings it decides.
 - **FR-009** `[platform]` Showing, hiding and reordering MUST work by keyboard, by touch and on a phone,
   without dragging, and MUST be announced to a screen reader. On a phone the cards MUST follow the layout's order.
@@ -270,20 +276,24 @@ its branches, as an administrator who reaches all of them and as one who does no
 - **FR-017** `[platform]` Organizations MUST get saved views under the rules of 147. They capture status,
   search, custom-field filters and columns, and need the permission that opens the list.
 
-### Role defaults
+### Group defaults (slice 4, waits for staff groups)
 
 - **FR-018** `[platform]` A permitted administrator MUST be able to set the layout on their screen as the
-  default of a chosen role for that list, and to remove it. (Q-5)
-- **FR-019** `[platform]` A role default MUST hold columns and order only. (Q-6)
+  default of a chosen staff group for that list, and to remove it. There are no defaults per role. (Q-5)
+- **FR-019** `[platform]` A group default MUST hold columns and order only. (Q-6)
 - **FR-020** `[platform]` Setting or removing a default MUST need a permission of its own, listed on
   `/admin-roles`, and the server MUST enforce it. The saved views' "platform admin" rule MUST NOT be
   reused: it covers every role but `sales_representative`. (Q-7)
 - **FR-021** `[platform]` Setting and removing MUST run through the Command Bus with one audit entry
-  naming role, list and columns before and after (Constitution XIII).
-- **FR-022** `[platform]` A changed default MUST reach only administrators of the role with no own
-  layout. The action MUST say so before it is confirmed.
-- **FR-023** `[panel config]` Which roles have a default, and what is in it, is the operator's choice.
+  naming group, list and columns before and after (Constitution XIII).
+- **FR-022** `[platform]` A changed default MUST reach only members of the group with no own layout. The
+  action MUST say so before it is confirmed.
+- **FR-023** `[panel config]` Which groups have a default, and what is in it, is the operator's choice.
   The platform MUST ship none.
+- **FR-063** `[platform]` An administrator in several groups with a default for the same list MUST get one
+  of them, chosen by a fixed rule and never by chance; layouts are not merged. (Q-16, open)
+- **FR-064** `[platform]` Staff groups and their members MUST be those of `specs/226-department-tasks/`,
+  read through its port. This feature MUST NOT add a group or a membership of its own.
 
 ### Organizations
 
@@ -358,7 +368,7 @@ its branches, as an administrator who reaches all of them and as one who does no
 ### Projects
 
 - **FR-047** `[platform]` Once the value of `specs/223-project-value-and-parties/` is on `master`, the
-  project list MUST get the shared layout, role defaults and custom-field columns. Its *Managers* column
+  project list MUST get the shared layout and custom-field columns. Its *Managers* column
   is the project coordinator; no second column is added.
 - **FR-048** `[platform]` The list MUST show and sort by the value in effect as 223 defines it for the
   reader. It MUST NOT show or sort by the raw stored amount.
@@ -384,7 +394,7 @@ its branches, as an administrator who reaches all of them and as one who does no
   the order list as an order's salesperson, and reaches the organization. This is wider than today and MUST be named in the upgrade notes. (Q-12)
 - **FR-057** `[platform]` A parent out of the reader's reach MUST NOT be named or identified, and its
   branch MUST NOT read as a root.
-- **FR-058** `[platform]` A layout, a role default or a saved view MUST NOT widen what its reader sees,
+- **FR-058** `[platform]` A layout, a group default or a saved view MUST NOT widen what its reader sees,
   and a filter in a shared view MUST NOT tell its loader a name they could not otherwise read.
 - **FR-059** `[platform]` A custom field carried from a quote to its order is the order's own value and
   is shown as such, also when the quote is hidden. The documentation of FR-028 MUST say so.
@@ -395,24 +405,24 @@ Organizations, orders, catalogue, custom fields, administrators and roles cannot
 
 | Off | Effect |
 | --- | --- |
-| `quote_requests` | Its list, views and role-default action are gone. On orders, the source quote column is not offered or shown, and the search does not ask for quotes. |
-| `projects` | Its list, views and role-default action are gone. |
+| `quote_requests` | Its list, views and group-default action are gone. On orders, the source quote column is not offered or shown, and the search does not ask for quotes. |
+| `projects` | Its list, views and group-default action are gone. |
 
-- **FR-060** `[platform]` The table MUST hold. Stored layouts and role defaults MUST survive, and work
+- **FR-060** `[platform]` The table MUST hold. Stored layouts and group defaults MUST survive, and work
   again when the module is back. Each slice touching such a module MUST ship the off-state test.
 
 ### Language, API and documentation
 
 - **FR-061** `[platform]` Every new string MUST ship in English and Polish. New list parameters and
   fields MUST be in the published contracts and additive.
-- **FR-062** `[platform]` The module pages MUST describe layouts, role defaults, the column option, and
+- **FR-062** `[platform]` The module pages MUST describe layouts, group defaults, the column option, and
   what *salesperson* and *net amount* mean on each list.
 
 ### Key Entities
 
 - **Own layout**: administrator, list, ordered column ids. One per administrator and list. Platform-wide,
   not organization data.
-- **Role default**: role, list, ordered column ids. One per role and list. Goes with the role.
+- **Group default**: staff group, list, ordered column ids. One per group and list. Goes with the group.
 - **Custom field definition**: gains the list-column option.
 - **Saved view**: gains organizations as a list, and a sign that its column order is meant.
 
@@ -454,13 +464,13 @@ Spec 223-project-value-and-parties is not on `master` yet; it is cited by the di
 | `specs/223-project-value-and-parties/`, its computed-value PR | Project list screen, contract | Slice 11 waits |
 | `specs/223-project-value-and-parties/`, its web-address PR | Custom field kinds | The link of FR-031 waits; slice 7 does not |
 | Spec 228, row selection and bulk actions (not published yet) | The same lists | Cites FR-008. Whichever merges second rebases |
-| Spec 226, staff groups (not published yet) | None | See Q-5 |
+| `specs/226-department-tasks/`, its staff-group PR | Staff groups and their read port, in `admin_users` | Slice 4 waits, and no other slice does. That PR itself waits for an answer on what a department is |
 
 ## Out of scope
 
 - Who may see which record. This feature applies the existing rules and changes none.
 - Row selection and bulk actions.
-- Staff groups. Defaults per group become possible only if spec 226 provides groups; none are added here.
+- Building staff groups, and layouts per role.
 - Writing to an external system, and any integration that fills a field or a reference.
 - Column widths, pinned columns, grouping, and a layout for any other list.
 - Sorting or filtering by a new column not named above; new columns in the CSV export; global search.
@@ -475,18 +485,18 @@ Each is one small pull request that can ship alone. *Kit* is what it changes in 
 | 1 | Shared layout and own layout, on organizations with address, city, tax ID | none | `admin-preferences.ts`, `admin_users` preference service, `OrganizationsList.tsx` | New layout control, from the reorder and dialog primitives | No migration. New preference |
 | 2 | Orders: layout, net amount with its filter, external reference | 1 | `OrdersList.tsx`, `order-list-service.ts`, `orders.ts` | none | No migration. New parameters and row fields |
 | 3 | Orders: source quote number, column and search | 2 | `order-list-service.ts`, quote read port | none | No migration. New port method that finds visible quotes by a part of the number |
-| 4 | Role defaults and their permission, on organizations and orders | 1, 2 | `admin_roles` or `admin_users` (the plan decides), layout control | Layout control: *Set as role default* | New table. New routes and permission |
+| 4 | Group defaults and their permission, on every list that has the layout by then. **Deferred** | 1, Q-16, the staff-group PR of `226-department-tasks` | `admin_users` (the plan decides), layout control | Layout control: *Set as group default* | New table. New routes and permission |
 | 5 | Account managers on organizations; salesperson column and filter on orders | 1, 2 | Organization list route, assignment service and port, both list screens | none | No migration. New port answer, parameter and row fields |
 | 6 | Saved views on organizations; kept column order there and on orders | 1, 2 | `saved-list-views.ts`, new entity and routes in `organizations`, order views | `SavedViewsControl`: clearing a view, kept order | New table; order sign on order views and in the view contract |
 | 7 | Custom fields as columns, on organizations and orders | 1, 2 | `custom_fields` definitions and form, `custom-fields.ts`, both list screens | Cell for a custom-field value | New definition column. New option, port answer and row field |
 | 8 | Organizations: head office/branch marker | 1 | Organization list route, `OrganizationsList.tsx` | none | No migration. New row fields |
-| 9 | Quotes: layout, created, salesperson, filters, sort, custom-field columns | 4, 6, 7, #3659, the filter PR of `225-quote-decline-reasons` | `RfqList.tsx`, `rfq-admin-service.ts`, `quote-requests.ts` | none | Order sign on quote views; indexes if measured. New parameters and row fields |
+| 9 | Quotes: layout, created, salesperson, filters, sort, custom-field columns | 6, 7, #3659, the filter PR of `225-quote-decline-reasons` | `RfqList.tsx`, `rfq-admin-service.ts`, `quote-requests.ts` | none | Order sign on quote views; indexes if measured. New parameters and row fields |
 | 10 | Quotes: product search | 9 | `rfq-admin-service.ts`, catalogue read port | none | Index if measured. New port method that finds products and variants by a fragment |
-| 11 | Projects: layout, title as a link, custom-field columns | 4, 6, 7, the computed-value PR of `223-project-value-and-parties` | `ProjectsList.tsx`, `projects.ts` | none | Order sign on project views. New row field |
+| 11 | Projects: layout, title as a link, custom-field columns | 6, 7, the computed-value PR of `223-project-value-and-parties` | `ProjectsList.tsx`, `projects.ts` | none | Order sign on project views. New row field |
 
-Slices 3 to 8 are independent of each other. Those that change the same list screen merge one at a time.
-The shared control is **not** piloted on the quote list, where two other changes are under way. From
-slice 9 on, a list gets role defaults with its layout. Slice 3 needs a security review of its own.
+Slices 3 and 5 to 8 are independent of each other. Those that change the same list screen merge one at a time.
+The shared control is **not** piloted on the quote list, where two other changes are under way. Slice 4
+keeps its number and is built last or whenever staff groups are on `master`: nothing waits for it. Slice 3 needs a security review of its own.
 
 ## Clarifications
 
@@ -495,8 +505,10 @@ slice 9 on, a list gets role defaults with its layout. Slice 3 needs a security 
 - Q-1 to Q-4 and Q-6 to Q-15: **as recommended** in the table below. In short: Q-1 A, Q-2 A, Q-3 A,
   Q-4 A, Q-6 A, Q-7 A, Q-8 A, Q-9 A, Q-10 A, Q-11 A, Q-12 B, Q-13 A, Q-14 *City* A and *Group* A
   (no group column now), Q-15 A.
-- The delivery slices and their order: accepted.
-- Q-5, whether a "group" is a role: **open**. FR-018 and FR-023 stand on the recommendation until answered.
+- The delivery slices and their order: accepted. Slice 4 was moved out of the way by the answer to Q-5.
+- Q-5: **B**, against the recommendation. A "group" is a department, so defaults wait for the staff groups
+  of `specs/226-department-tasks/`. No defaults per role are built.
+- Q-16 follows from Q-5 and is **open**. It holds slice 4 only.
 
 ## Clarify questions
 
@@ -509,8 +521,8 @@ Ordered by impact, kept for the reasons. The answers are in § *Clarifications*.
 | Q-3 | Who is the salesperson of a quote? Whoever approves, revises or cancels it becomes its assignee | **A** the assignee, else empty. **B** the assignee, else the creator. **C** always the creator. **D** the organization's account managers, as on orders | **A**. It is the person the platform already holds responsible. B rarely differs: an operator's new quote is assigned to its creator. If "the last person who acted" is not what sales means, choose D | FR-035, FR-036, FR-055 |
 | Q-4 | What does an order show when its source quote is hidden from the reader? | **A** nothing, as if there were none, also for a reader who may not read quotes at all. **B** "From a quote you cannot see". **C** the number, without a link. | **A**. It is what the order's own screen does. B says the quote exists and C names it; both break the owner's constraint. | FR-051 to FR-054 |
 | Q-5 | Is a "group" of administrators a role? | **A** yes. **B** wait for staff groups (spec 226). **C** both now | **A**. Everybody has exactly one role, so there is never a conflict. Group defaults can be added later | FR-018, FR-023 |
-| Q-6 | What does a role default hold? | **A** columns and order. **B** also sort. **C** also filters | **A**. A preset filter hides records from people who did not set it. A shared saved view covers B and C | FR-010, FR-019 |
-| Q-7 | Who may set role defaults? | **A** holders of a new permission, for any role. **B** the same, only for their own role. **C** whoever may manage roles | **A**. A manager gets it without the right to change permissions, and a layout grants no access | FR-020 |
+| Q-6 | What does a group default hold? | **A** columns and order. **B** also sort. **C** also filters | **A**. A preset filter hides records from people who did not set it. A shared saved view covers B and C | FR-010, FR-019 |
+| Q-7 | Who may set group defaults? | **A** holders of a new permission, for any group. **B** the same, only for their own groups. **C** whoever may manage roles | **A**. A manager gets it without the right to change permissions, and a layout grants no access | FR-020 |
 | Q-8 | Where does a quote's subject live? | **A** a custom field, shown as a column. **B** a core field on every quote | **A**. No code, and it can already be a list filter. Its filter finds a quote by a part of the subject. Limits: the main search box does not cover it, and it is not on the document by itself. If either is needed, B, in its own spec | FR-032, FR-044 |
 | Q-9 | Which net amount does an order show? | **A** goods before the discount. **B** goods after the discount. **C** B plus delivery and surcharge | **A**. Stored on the order, and what a project counts it at, so the two lists agree. B matches what the customer pays for the goods, but must be summed over the lines or stored | FR-042, FR-043 |
 | Q-10 | How does an amount range treat several currencies? | **A** the range is in one chosen currency. **B** it compares numbers whatever the currency. **C** it converts | **A**. B mixes 1000 of one currency with 1000 of another, as the gross order range does today. C needs a rate and a date nobody has defined | FR-037, FR-043 |
@@ -519,3 +531,4 @@ Ordered by impact, kept for the reasons. The answers are in § *Clarifications*.
 | Q-13 | How does a payment term from an external system get on the organization list? | **A** a read-only custom field an integration writes. **B** a core field | **A**. The term belongs to the other system, and core has no use for it. Empty until an integration runs | FR-032, FR-033 |
 | Q-14 | Are the *City* and *Group* columns wanted? The requester has not confirmed either | City: **A** its own column, **B** only in the address. Group: **A** not now, **B** the platform's customer group, which also drives prices, **C** a custom field | City **A**: already in the answer. Group **A** until confirmed; then **B** if it means the pricing group, **C** if it is a sales label. B adds a requirement here | FR-024 |
 | Q-15 | A column is changed while a saved view is applied. What happens to the change? | **A** it lasts until the view is cleared. **B** it becomes the own layout. **C** it is written to the view | **A**. The own layout is never changed by surprise, nor is a colleague's shared view | FR-014 |
+| Q-16 | Somebody is in several groups that have a default for the same list. Which one applies? | **A** the operator puts the groups' defaults in order, the first match wins. **B** the default set last. **C** the person chooses once | **A**. The manager decides and can see why. With B, a change for one group moves the lists of another. C asks everybody a question they need not have | FR-063 |
