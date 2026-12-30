@@ -1,5 +1,10 @@
 import { calendarScopeSchema, type CalendarScope } from '@endora-commerce/contracts';
-import { CALENDAR_VIEWS, isDayKey, type CalendarView, type DayKey } from './date-math.js';
+import {
+  CALENDAR_VIEWS,
+  isDayKey,
+  type CalendarView,
+  type DayKey,
+} from '@endora-commerce/admin-kit/components';
 
 /**
  * The Calendar page's address

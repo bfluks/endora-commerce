@@ -233,6 +233,12 @@ export interface DateInputProps
    * A read-only field never offers it.
    */
   calendar?: boolean | undefined;
+  /**
+   * The day it is, `YYYY-MM-DD`, for a caller that counts days otherwise than the
+   * browser — a calendar told the server's today. The arrow keys start an empty field
+   * on it and the calendar marks it. `undefined`, `''` or not a date: the browser's day.
+   */
+  today?: string | undefined;
 }
 
 /**
@@ -257,7 +263,7 @@ export interface DateInputProps
  *   pasted `2026-02-01` are one date; on blur the text is tidied to the language's form.
  * - **The arrow keys step the part under the caret** — day, month or year, the native
  *   control's keys (Jakob's Law) — and never past `min` / `max`; on an empty field they
- *   start at today.
+ *   start at today — the `today` given, or the browser's day.
  * - **A date that does not exist is refused**, never moved: `31.02.2026` gives `''`.
  *   The error appears when the operator leaves the field or presses Enter — not on the
  *   first keystroke — in the language, with an icon, in an always-mounted polite live
@@ -281,7 +287,7 @@ export interface DateInputProps
  * ```
  */
 export const DateInput = forwardRef<HTMLInputElement, DateInputProps>(function DateInput(
-  { value, onChange, min, max, calendar = true, id, className, onBlur, onKeyDown, onInvalid, ...rest },
+  { value, onChange, min, max, calendar = true, today: todayProp, id, className, onBlur, onKeyDown, onInvalid, ...rest },
   ref,
 ): ReactNode {
   const t = useTranslation('core');
@@ -307,6 +313,7 @@ export const DateInput = forwardRef<HTMLInputElement, DateInputProps>(function D
 
   const minDate = useMemo(() => (min ? calendarDateOf(min) : null), [min]);
   const maxDate = useMemo(() => (max ? calendarDateOf(max) : null), [max]);
+  const givenToday = useMemo(() => (todayProp ? calendarDateOf(todayProp) : null), [todayProp]);
   const reading = readDate(field.text, pattern);
   const problem = problemOf(reading, minDate, maxDate);
 
@@ -390,7 +397,7 @@ export const DateInput = forwardRef<HTMLInputElement, DateInputProps>(function D
     let next: CalendarDate;
     let index: number;
     if (reading.kind === 'empty') {
-      next = clamp(today(), minDate, maxDate);
+      next = clamp(givenToday ?? today(), minDate, maxDate);
       index = 0;
     } else if (reading.kind === 'date') {
       const at = partAt(field.text, event.currentTarget.selectionStart ?? 0, reading.order);
@@ -466,6 +473,7 @@ export const DateInput = forwardRef<HTMLInputElement, DateInputProps>(function D
             id={calendarId}
             language={language}
             selected={selected}
+            today={givenToday}
             min={minDate}
             max={maxDate}
             triggerRef={trigger}

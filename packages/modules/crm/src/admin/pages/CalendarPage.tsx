@@ -3,25 +3,23 @@ import { useSearchParams } from 'react-router-dom';
 import type { CalendarEventsResponse, CalendarScope } from '@endora-commerce/contracts';
 import { Card, CardContent, PageHeader } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
-import { useAuth } from '@endora-commerce/admin-kit/lib';
+import { useAuth, useNarrowScreen } from '@endora-commerce/admin-kit/lib';
+import {
+  CALENDAR_VIEWS,
+  SegmentedRadio,
+  dayKeyOf,
+  rangeCovers,
+  visibleRange,
+  type CalendarRange,
+} from '@endora-commerce/admin-kit/components';
 import { crmCalendarApi } from '../calendar-api.js';
 import { EventCalendar, effectiveView } from '../components/calendar/EventCalendar.js';
-import { SegmentedRadio } from '../components/SegmentedRadio.js';
 import {
   readCalendarAddress,
   writeCalendarAddress,
   type CalendarAddress,
 } from '../lib/calendar/calendar-address.js';
-import {
-  CALENDAR_VIEWS,
-  dayKeyOf,
-  rangeCovers,
-  requestRange,
-  visibleRange,
-  type CalendarEntry,
-  type DayRange,
-} from '../lib/calendar/date-math.js';
-import { useNarrowScreen } from '../lib/use-narrow-screen.js';
+import { requestRange, type CalendarEntry } from '../lib/calendar/date-math.js';
 import { opportunityHref, opportunityLinkText, opportunityTitleBesideLink } from '../lib/opportunity-address.js';
 
 /** *Mine* first: it is the narrower one, and the only one a Sales Rep has. */
@@ -30,7 +28,7 @@ const SCOPE_ORDER: readonly CalendarScope[] = ['mine', 'all'];
 /** One answer of the server, and what was asked to get it. */
 interface LoadedRange {
   /** The days it covers — the days drawn when it was asked, without the widening. */
-  range: DayRange;
+  range: CalendarRange;
   /** The scope the address asked for; `null` = the caller's default. */
   asked: CalendarScope | null;
   response: CalendarEventsResponse;

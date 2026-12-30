@@ -4,15 +4,14 @@ import {
   HOUR_HEIGHT,
   MIN_ENTRY_HEIGHT,
   layoutDay,
-  monthCell,
   offsetOfMinute,
   timedSpan,
 } from './layout.js';
 
 /**
  * The calendar's geometry (`specs/143-crm-sales-opportunities/`, User Story 22
- * — task T361; FR-147): a day's timed entries placed and packed, and what a
- * month cell shows.
+ * — task T361; FR-147): a day's timed entries placed and packed. The cases of
+ * a month cell moved with it to `admin/test/admin-kit/calendar-month-table.test.tsx`.
  */
 
 const ORIGINAL_TZ = process.env['TZ'];
@@ -185,25 +184,5 @@ describe('packing a day', () => {
         }
       }
     }
-  });
-});
-
-describe('a month cell', () => {
-  it('shows three and counts the rest, all-day first', () => {
-    const cell = monthCell([
-      timed('D', '15:00', '16:00'),
-      timed('B', '09:00', '10:00'),
-      allDay('Fair'),
-      timed('C', '11:00', '12:00'),
-      timed('E', '17:00', '18:00'),
-    ]);
-    expect(cell.shown.map((item) => item.name)).toEqual(['Fair', 'B', 'C']);
-    expect(cell.more).toBe(2);
-  });
-
-  it('counts nothing when everything fits', () => {
-    expect(monthCell([timed('A', '09:00', '10:00')])).toEqual({ shown: [expect.objectContaining({ name: 'A' })], more: 0 });
-    expect(monthCell([])).toEqual({ shown: [], more: 0 });
-    expect(monthCell([timed('A', '09:00', '10:00'), timed('B', '09:00', '10:00'), timed('C', '09:00', '10:00')]).more).toBe(0);
   });
 });

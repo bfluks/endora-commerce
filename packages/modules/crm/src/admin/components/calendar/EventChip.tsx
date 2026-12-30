@@ -4,7 +4,8 @@ import { Bell } from 'lucide-react';
 import { cn } from '@endora-commerce/admin-kit/lib';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
 import { entryDayKey, type CalendarEntry } from '../../lib/calendar/date-math.js';
-import { fullDayLabel, timeLabel } from '../../lib/calendar/format.js';
+import { fullDayLabel } from '@endora-commerce/admin-kit/components';
+import { timeLabel } from '../../lib/calendar/format.js';
 
 /**
  * When an entry happens, in words: its day, and its times or "all day". Shared

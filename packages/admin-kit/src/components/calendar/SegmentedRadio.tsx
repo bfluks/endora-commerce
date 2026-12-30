@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { cn } from '@endora-commerce/admin-kit/lib';
+import { cn } from '../../lib/utils.js';
 
 export interface SegmentedRadioOption<T extends string> {
   value: T;
@@ -14,11 +14,15 @@ export interface SegmentedRadioProps<T extends string> {
   value: T;
   options: readonly SegmentedRadioOption<T>[];
   onChange: (value: T) => void;
+  /** Every segment disabled — while what a choice needs is not known yet. */
+  disabled?: boolean | undefined;
   className?: string;
 }
 
 /**
- * One choice of a few, drawn as a segmented control.
+ * One choice of a few, drawn as a segmented control — a calendar's view
+ * switch, CRM's *Mine / All* (moved from CRM, `specs/226-department-tasks/`
+ * research R8).
  *
  * **Native radios underneath**, not buttons with `aria-pressed`: the browser
  * then gives the group one tab stop, the arrow keys, and "radio, 2 of 4" in a
@@ -28,7 +32,7 @@ export interface SegmentedRadioProps<T extends string> {
  * 44 px tall on a touch screen and steps down from `sm`.
  */
 export function SegmentedRadio<T extends string>(props: SegmentedRadioProps<T>): ReactNode {
-  const { label, name, value, options, onChange, className } = props;
+  const { label, name, value, options, onChange, disabled = false, className } = props;
   return (
     <div
       role="radiogroup"
@@ -39,7 +43,8 @@ export function SegmentedRadio<T extends string>(props: SegmentedRadioProps<T>):
         <label
           key={option.value}
           className={cn(
-            'inline-flex min-h-11 cursor-pointer items-center justify-center rounded px-3 text-sm text-muted-foreground sm:min-h-8',
+            'inline-flex min-h-11 items-center justify-center rounded px-3 text-sm text-muted-foreground sm:min-h-8',
+            disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
             'has-[:checked]:bg-background has-[:checked]:font-semibold has-[:checked]:text-foreground has-[:checked]:shadow-sm',
             'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-1',
           )}
@@ -50,6 +55,7 @@ export function SegmentedRadio<T extends string>(props: SegmentedRadioProps<T>):
             name={name}
             value={option.value}
             checked={option.value === value}
+            disabled={disabled}
             onChange={(): void => onChange(option.value)}
           />
           {option.label}

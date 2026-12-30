@@ -42,6 +42,7 @@ function Controlled(props: {
   min?: string;
   max?: string;
   onValue?: (value: string) => void;
+  today?: string;
   calendar?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
@@ -51,6 +52,7 @@ function Controlled(props: {
     <FormField label="Valid from">
       <DateInput
         value={value}
+        {...(props.today === undefined ? {} : { today: props.today })}
         min={props.min}
         max={props.max}
         {...(props.calendar === undefined ? {} : { calendar: props.calendar })}
@@ -141,6 +143,18 @@ describe('DateInput calendar (#1881, PR A2)', () => {
       open();
       expect(focusedCell()).toBe(day('Saturday, July 4, 2026'));
       expect(focusedCell().getAttribute('aria-current')).toBe('date');
+    });
+
+    it('opens on, and marks, the today it is given rather than the browser’s', () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 6, 4, 12));
+      inLanguage(<Controlled today="2026-07-20" />, 'en');
+      open();
+      expect(focusedCell()).toBe(day('Monday, July 20, 2026'));
+      const marked = within(grid())
+        .getAllByRole('gridcell')
+        .filter((cell) => cell.getAttribute('aria-current') === 'date');
+      expect(marked).toEqual([day('Monday, July 20, 2026')]);
     });
 
     it('closes on a press outside, and on a second press of the trigger', () => {

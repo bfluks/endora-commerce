@@ -331,3 +331,32 @@ export {
   isPlatformControlId,
 } from './controls/PlatformControl.js';
 export type { DeclaredControlProps } from './controls/PlatformControl.js';
+// `specs/226-department-tasks/` research R8 — the parts of a calendar that know no entry, moved from CRM.
+// Only what a calendar outside the kit calls is published; the rest of `date-math` and `day-labels`
+// serves the frame and the month table.
+export {
+  AGENDA_DAYS,
+  CALENDAR_VIEWS,
+  addDays,
+  dayKeyOf,
+  daysFrom,
+  isDayKey,
+  localDate,
+  rangeCovers,
+  rangeTitle,
+  visibleRange,
+  weekDays,
+} from './calendar/date-math.js';
+export type { CalendarRange, CalendarView, DayKey } from './calendar/date-math.js';
+export {
+  dayHeadingLabel,
+  dayNumberLabel,
+  fullDayLabel,
+  shortWeekdayLabel,
+} from './calendar/day-labels.js';
+export { SegmentedRadio } from './calendar/SegmentedRadio.js';
+export type { SegmentedRadioProps } from './calendar/SegmentedRadio.js';
+export { CalendarFrame } from './calendar/CalendarFrame.js';
+export type { CalendarFrameProps } from './calendar/CalendarFrame.js';
+export { CalendarMonthTable } from './calendar/CalendarMonthTable.js';
+export type { CalendarMonthTableProps } from './calendar/CalendarMonthTable.js';

@@ -1,12 +1,7 @@
 import type { ReactNode } from 'react';
 import { useAppLanguage, useTranslation } from '@endora-commerce/admin-kit/i18n';
-import {
-  AGENDA_DAYS,
-  daysFrom,
-  type CalendarEntry,
-  type DayKey,
-} from '../../lib/calendar/date-math.js';
-import { dayHeadingLabel } from '../../lib/calendar/format.js';
+import { AGENDA_DAYS, dayHeadingLabel, daysFrom, type DayKey } from '@endora-commerce/admin-kit/components';
+import { type CalendarEntry } from '../../lib/calendar/date-math.js';
 import { EventChip, EventChipSkeleton } from './EventChip.js';
 
 export interface AgendaViewProps {
@@ -27,6 +22,7 @@ export interface AgendaViewProps {
 export function AgendaView(props: AgendaViewProps): ReactNode {
   const { date, today, byDay, loading, dayHeading: DayHeading } = props;
   const t = useTranslation('crm');
+  const tCore = useTranslation('core');
   const { language } = useAppLanguage();
 
   if (loading) {
@@ -55,7 +51,7 @@ export function AgendaView(props: AgendaViewProps): ReactNode {
               <time dateTime={day}>{dayHeadingLabel(day, language)}</time>
               {day === today ? (
                 <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
-                  {t('calendar.today')}
+                  {tCore('calendar.today')}
                 </span>
               ) : null}
               <span className="text-xs font-normal text-muted-foreground">
