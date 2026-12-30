@@ -147,16 +147,6 @@ describe('§1 GET /tasks — TaskListQuery (R-12)', () => {
     rejects(tasks.TaskListQuerySchema, { limit: '101' });
   });
 
-  it('filters by a linked Organization (226 FR-006)', () => {
-    expect(tasks.TaskListQuerySchema.parse({ linkedKind: 'organization', linkedId: UUID_C })).toMatchObject({
-      linkedKind: 'organization',
-      linkedId: UUID_C,
-    });
-    accepts(tasks.TaskBoardQuerySchema, { linkedKind: 'organization', linkedId: UUID_C });
-    accepts(tasks.TaskCountQuerySchema, { linkedKind: 'organization', linkedId: UUID_C, statusCategory: 'open' });
-    accepts(tasks.MyTasksQuerySchema, { linkedKind: 'organization', linkedId: UUID_C });
-  });
-
   it('refuses a linked kind without an id, an id without a kind, and an unknown kind', () => {
     rejects(tasks.TaskListQuerySchema, { linkedKind: 'order' });
     rejects(tasks.TaskListQuerySchema, { linkedId: UUID_A });
@@ -266,8 +256,7 @@ describe('§1 POST /tasks — CreateTaskBody', () => {
     rejects(tasks.CreateTaskBodySchema, { title: 'x', dueOn: 'tomorrow' });
   });
 
-  it('takes links to Opportunities, Orders, Quote Requests and Organizations only, at most 20', () => {
-    accepts(tasks.CreateTaskBodySchema, { title: 'x', links: [{ kind: 'organization', id: UUID_A }] });
+  it('takes links to Opportunities, Orders and Quote Requests only, at most 20', () => {
     rejects(tasks.CreateTaskBodySchema, { title: 'x', links: [{ kind: 'project', id: UUID_A }] });
     rejects(tasks.CreateTaskBodySchema, { title: 'x', links: [{ kind: 'order', id: 'ORD-1' }] });
     rejects(tasks.CreateTaskBodySchema, {
@@ -333,9 +322,8 @@ describe('§2 collaboration', () => {
     rejects(tasks.CreateTaskAttachmentBodySchema, { assetId: 'logo.png' });
   });
 
-  it('a link names one of the four kinds and a uuid', () => {
+  it('a link names one of the three kinds and a uuid', () => {
     accepts(tasks.CreateTaskLinkBodySchema, { kind: 'quote_request', id: UUID_A });
-    accepts(tasks.CreateTaskLinkBodySchema, { kind: 'organization', id: UUID_A });
     rejects(tasks.CreateTaskLinkBodySchema, { kind: 'task', id: UUID_A });
   });
 
@@ -383,14 +371,7 @@ describe('§3 lookups', () => {
     rejects(tasks.TaskRecordLookupQuerySchema, { kind: 'quote_request', purpose: 'read' });
   });
 
-  it('an Organization is looked up like any other link kind (226 R13)', () => {
-    accepts(tasks.TaskRecordLookupQuerySchema, { kind: 'organization', q: 'Acme' });
-    accepts(tasks.TaskRecordLookupQuerySchema, { kind: 'organization', id: UUID_A, purpose: 'filter' });
-  });
-
-  it('a record option may mark a personal Organization and carry the Organization of a record (226 R13)', () => {
-    accepts(tasks.TaskLookupOptionSchema, { id: UUID_A, label: 'ORD-1' });
-    accepts(tasks.TaskLookupOptionSchema, { id: UUID_A, label: 'Jan Kowalski', personal: true });
+  it('the Organization a record option carries needs its uuid, label and personal mark (226 R13)', () => {
     accepts(tasks.TaskLookupOptionSchema, {
       id: UUID_A,
       label: 'ORD-1',
