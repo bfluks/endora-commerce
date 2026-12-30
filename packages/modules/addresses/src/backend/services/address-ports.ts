@@ -75,6 +75,18 @@ export class AddressReadService implements AddressReadPort {
     });
     return address ? toAddressRecord(address) : null;
   }
+
+  async listIdsForOrganization(
+    organizationId: string,
+    options?: { includeDeleted?: boolean },
+  ): Promise<string[]> {
+    const addresses = await this.emFactory().find(
+      Address,
+      { organizationId, ...(options?.includeDeleted ? {} : { deletedAt: null }) },
+      { fields: ['id'], orderBy: { createdAt: 'asc', id: 'asc' } },
+    );
+    return addresses.map((address) => address.id);
+  }
 }
 
 /**
@@ -90,11 +102,12 @@ export function createAddressServicePort(getService: () => AddressService): Addr
     async createAddress(organizationId, input) {
       return toAddressRecord(await getService().createAddress(organizationId, input));
     },
-    async updateAddress(organizationId, addressId, patch) {
-      return toAddressRecord(await getService().updateAddress(organizationId, addressId, patch));
+    async updateAddress(organizationId, addressId, patch, options) {
+      return toAddressRecord(await getService().updateAddress(organizationId, addressId, patch, options));
     },
     deleteAddress: (organizationId, addressId) =>
       getService().deleteAddress(organizationId, addressId),
+    anonymizeForOrganization: (organizationId) => getService().anonymizeForOrganization(organizationId),
   };
 }
 

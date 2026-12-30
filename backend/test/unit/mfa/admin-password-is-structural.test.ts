@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createAdminUserRequestSchema } from '@endora-commerce/contracts';
 import { SocialIdentityService } from '../../../../packages/modules/mfa/src/backend/services/social-identity-service.js';
-import type { AuditLogService } from '@endora-commerce/platform/composition';
+import type { CommandBus } from '@endora-commerce/platform/commands';
 import type { EntityManager } from '@mikro-orm/postgresql';
 
 /**
@@ -40,17 +40,19 @@ describe('the admin arm needs no passwordSetAt (issue #222)', () => {
 
   it('never auto-creates an admin from a federated sign-in', async () => {
     const em = { findOne: vi.fn(), create: vi.fn(), persist: vi.fn(), flush: vi.fn() };
-    const auditLog = { record: vi.fn() } as unknown as AuditLogService;
+    const commandBus = { run: vi.fn() };
     const resolveAdminByEmail = vi.fn(async () => null);
 
     const service = new SocialIdentityService(
       () => em as unknown as EntityManager,
       {
         resolveCustomerByEmail: async () => null,
+        resolveCustomerById: async () => null,
         autoCreateCustomer: async () => ({ id: 'never-reached' }),
         resolveAdminByEmail,
       },
-      auditLog,
+      commandBus as unknown as CommandBus,
+      { admitsNewAccount: async () => true },
     );
 
     const result = await service.signInAdmin({
@@ -66,6 +68,6 @@ describe('the admin arm needs no passwordSetAt (issue #222)', () => {
     // "auto-create an admin" seam for one to have gone through.
     expect(em.create).not.toHaveBeenCalled();
     expect(em.flush).not.toHaveBeenCalled();
-    expect(auditLog.record).not.toHaveBeenCalled();
+    expect(commandBus.run).not.toHaveBeenCalled();
   });
 });

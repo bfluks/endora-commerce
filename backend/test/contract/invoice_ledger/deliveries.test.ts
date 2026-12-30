@@ -20,6 +20,8 @@ import {
   processFixtureDelivery,
 } from '../../integration/invoice_ledger/fixture-vendor.js';
 import { seedOtherTestOrganization } from '../../helpers/seed-organizations.js';
+import { expectNoAuditValues } from '@endora-commerce/test-kit/audit';
+import { INVOICE_LEDGER_AUDIT_KEYS } from '../../../../packages/modules/invoice_ledger/src/backend/commands/audit-state.js';
 
 const LIST_URL = '/api/v1/admin/invoice-ledger/deliveries';
 
@@ -47,6 +49,7 @@ function listItems(body: unknown): unknown[] {
 }
 
 describe('invoice_ledger — deliveries list and retry [contract]', () => {
+  const OTHER_REP_ID = randomUUID();
   let h: BackendServerHandle;
   let channelId: string;
   const ledgerFixtureHttp = new ScriptedLedgerFixtureClient();
@@ -80,7 +83,7 @@ describe('invoice_ledger — deliveries list and retry [contract]', () => {
           if (!role.permissions.includes(p)) role.permissions = [...role.permissions, p];
         }
       }
-      await em.persistAndFlush(role);
+      await em.persist(role).flush();
       const rep = em.create(AdminUser, {
         email: `sales-rep-119-del-${Date.now()}@i.local`,
         passwordHash: 'x'.repeat(60),
@@ -88,19 +91,23 @@ describe('invoice_ledger — deliveries list and retry [contract]', () => {
         firstName: '119',
         lastName: 'Ledger',
       });
-      await em.persistAndFlush(rep);
-      await em.persistAndFlush(
+      await em.persist(rep).flush();
+      await em.persist([
         em.create(OrganizationSalesRepAssignment, {
           organizationId: TEST_ORGANIZATION_ID,
           adminUserId: rep.id,
         }),
-      );
+        // #305 — the foreign organization is another representative's: an
+        // unassigned organization is in every representative's reach.
+        em.create(OrganizationSalesRepAssignment, { organizationId: OTHER_TEST_ORGANIZATION_ID, adminUserId: OTHER_REP_ID }),
+      ]).flush();
       scopedCookie = `stub-sales-rep-119-del-${Date.now()}`;
       ADMIN_COOKIES[scopedCookie] = { adminUserId: rep.id };
     });
   });
 
   afterAll(async () => {
+    await h.em().getConnection().execute('delete from organization_sales_rep_assignments where admin_user_id = ?', [OTHER_REP_ID]);
     await teardownBackendServer(h);
   });
 
@@ -223,5 +230,20 @@ describe('invoice_ledger — deliveries list and retry [contract]', () => {
     });
     expect(homeRetry.statusCode, homeRetry.body).toBe(200);
     expect((homeRetry.json() as { data: { status: string } }).data.status).toBe('queued');
+
+    // #470 — the retry's audit entry names codes, never the delivery's error text, its
+    // idempotency key or the Organization the invoice belongs to.
+    const audit = (await h.em().getConnection().execute(
+      `select action, state_before, state_after from audit_log_entries
+        where action = 'invoice_ledger.delivery.retry' and object_id = ?`,
+      [home.id],
+    )) as Array<{ action: string; state_before: Record<string, unknown> | null; state_after: Record<string, unknown> | null }>;
+    expect(audit).toHaveLength(1);
+    const entries = audit.map((row) => ({ action: row.action, stateBefore: row.state_before, stateAfter: row.state_after }));
+    expectNoAuditValues(entries, [TEST_ORGANIZATION_ID, UNAVAILABLE, home.idempotencyKey]);
+    for (const key of entries.flatMap((entry) => [...Object.keys(entry.stateBefore ?? {}), ...Object.keys(entry.stateAfter ?? {})])) {
+      expect(INVOICE_LEDGER_AUDIT_KEYS.has(key), key).toBe(true);
+    }
+    expect(entries[0]?.stateAfter).toMatchObject({ status: 'queued' });
   });
 });

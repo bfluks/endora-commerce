@@ -21,6 +21,12 @@ export interface ReorderAnnouncerProps {
   /** The current sentence. Empty is fine, and is the normal resting state. */
   message: string;
   /**
+   * Changes with every sentence said. Given, the sentence goes into a new node
+   * each time, so one equal to the last — the same edge reached twice — is
+   * read again instead of leaving the region untouched.
+   */
+  revision?: number;
+  /**
    * The keyboard instructions every handle points at through
    * `aria-describedby`. Rendered once per list, visually hidden.
    */
@@ -29,11 +35,11 @@ export interface ReorderAnnouncerProps {
 }
 
 export function ReorderAnnouncer(props: ReorderAnnouncerProps): ReactNode {
-  const { message, instructions, instructionsId } = props;
+  const { message, revision, instructions, instructionsId } = props;
   return (
     <>
       <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {message}
+        {revision === undefined ? message : <span key={revision}>{message}</span>}
       </p>
       {instructions !== undefined ? (
         <p id={instructionsId} className="sr-only">

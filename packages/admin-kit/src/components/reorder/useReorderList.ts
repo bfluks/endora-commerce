@@ -61,6 +61,29 @@ export interface UseReorderListOptions<T> {
   disabled?: boolean;
   /** Id of the visually-hidden instructions paragraph, for `aria-describedby`. */
   instructionsId?: string;
+  /**
+   * Called with every sentence the hook announces, as it announces it — also
+   * when the sentence equals the previous one, which `announcement` cannot
+   * show. For a caller whose live region says more than moves.
+   */
+  onAnnounce?: (message: string) => void;
+  /**
+   * Called when `Escape` ends a keyboard grab, after the item went back to
+   * where it was picked up (`onReorder` has already been told, if it had moved;
+   * with `onPreview`, nothing was ever stored and `onPreview` got `null`).
+   */
+  onCancel?: () => void;
+  /**
+   * Makes a keyboard grab a preview (`specs/227-list-layouts/` R2). From the
+   * grab on, each move is handed here — the grab itself hands the order it
+   * starts from — and the caller draws it by passing it back as `items`;
+   * `onReorder` is told once, on the drop, and only if the order differs from
+   * the one picked up. `Escape` hands `null` and tells `onReorder` nothing.
+   * Any other move — the arrow buttons, a drag, Alt+arrow, grabbing another
+   * item — first ends the grab as a drop. Without it a grab moves through
+   * `onReorder` at every step, as it always has.
+   */
+  onPreview?: (next: T[] | null) => void;
 }
 
 export interface ReorderItemProps {
@@ -113,6 +136,14 @@ export interface UseReorderListResult<T> {
   onDrop: (overId: string) => void;
   getItemProps: (item: T, index: number) => ReorderItemProps;
   getHandleProps: (item: T, index: number) => ReorderHandleProps;
+  /**
+   * Ends a keyboard grab, if one is held, for an action the hook cannot see —
+   * nothing is announced for a drop, as that action says its own sentence.
+   * `'drop'` keeps a preview's moves (`onReorder`, if the order changed);
+   * `'cancel'` throws them away and says where the item really is now, for a
+   * caller whose preview no longer stands.
+   */
+  endGrab: (how: 'drop' | 'cancel') => void;
 }
 
 export function useReorderList<T>(
@@ -120,7 +151,15 @@ export function useReorderList<T>(
 ): UseReorderListResult<T> {
   const { items, getId, getLabel, onReorder, labels, disabled = false } = options;
 
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncementState] = useState('');
+  const onAnnounceRef = useRef(options.onAnnounce);
+  onAnnounceRef.current = options.onAnnounce;
+  const onCancelRef = useRef(options.onCancel);
+  onCancelRef.current = options.onCancel;
+  const setAnnouncement = useCallback((message: string): void => {
+    setAnnouncementState(message);
+    onAnnounceRef.current?.(message);
+  }, []);
   const [grabbedId, setGrabbedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -128,6 +167,14 @@ export function useReorderList<T>(
 
   /** Where a grabbed item started, so `Escape` can undo the whole gesture. */
   const grabOriginRef = useRef<number | null>(null);
+  const onPreviewRef = useRef(options.onPreview);
+  onPreviewRef.current = options.onPreview;
+  const previewing = options.onPreview !== undefined;
+  /**
+   * The grab a preview belongs to, read and cleared synchronously, so two
+   * actions in one event never end it twice. `origin` is the order picked up.
+   */
+  const previewGrabRef = useRef<{ id: string; origin: string[] } | null>(null);
   const handlesRef = useRef(new Map<string, HTMLElement | null>());
 
   const ids = useMemo(() => items.map(getId), [items, getId]);
@@ -145,6 +192,8 @@ export function useReorderList<T>(
       id: string,
       targetIndex: number,
       announce: (context: ReorderLabelContext) => string,
+      /** A grabbed move of a preview: handed to `onPreview`, not `onReorder`. */
+      preview = false,
     ): boolean => {
       if (disabled) return false;
       const from = indexOf(id);
@@ -165,28 +214,51 @@ export function useReorderList<T>(
       const next = [...items];
       next.splice(from, 1);
       next.splice(targetIndex, 0, items[from]!);
-      onReorder(next);
-      setAnnouncement(announce({ name, index: targetIndex + 1, total }));
+      if (preview) onPreviewRef.current?.(next);
+      else onReorder(next);
+      const message = announce({ name, index: targetIndex + 1, total });
+      if (message !== '') setAnnouncement(message);
       // The tab stop follows the item, not the slot: React keys are ids, so the
       // DOM node travels with it and focus survives without a manual `.focus()`.
       setFocusedId(id);
       return true;
     },
-    [disabled, indexOf, items, getLabel, labels, onReorder],
+    [disabled, indexOf, items, getLabel, labels, onReorder, setAnnouncement],
+  );
+
+  const endGrab = useCallback(
+    (how: 'drop' | 'cancel'): void => {
+      const grab = previewGrabRef.current;
+      if (grab === null) return;
+      previewGrabRef.current = null;
+      setGrabbedId(null);
+      grabOriginRef.current = null;
+      if (how === 'drop' && ids.join('\n') !== grab.origin.join('\n')) onReorder(items);
+      onPreviewRef.current?.(null);
+      if (how === 'cancel') {
+        const index = ids.indexOf(grab.id);
+        if (index >= 0) {
+          setAnnouncement(labels.cancelled({ name: getLabel(items[index]!), index: index + 1, total: items.length }));
+        }
+      }
+    },
+    [ids, items, onReorder, getLabel, labels, setAnnouncement],
   );
 
   const moveBy = useCallback(
     (id: string, delta: number): void => {
+      endGrab('drop');
       applyMove(id, indexOf(id) + delta, labels.moved);
     },
-    [applyMove, indexOf, labels.moved],
+    [applyMove, endGrab, indexOf, labels.moved],
   );
 
   const moveTo = useCallback(
     (id: string, targetIndex: number): void => {
+      endGrab('drop');
       applyMove(id, targetIndex, labels.moved);
     },
-    [applyMove, labels.moved],
+    [applyMove, endGrab, labels.moved],
   );
 
   const focusHandle = useCallback((id: string): void => {
@@ -217,10 +289,16 @@ export function useReorderList<T>(
         case 'Enter': {
           event.preventDefault();
           if (grabbed) {
+            if (previewing) endGrab('drop');
             setGrabbedId(null);
             grabOriginRef.current = null;
             setAnnouncement(labels.dropped({ name, index: index + 1, total }));
           } else {
+            if (previewing) {
+              endGrab('drop');
+              previewGrabRef.current = { id, origin: ids };
+              onPreviewRef.current?.(items);
+            }
             setGrabbedId(id);
             grabOriginRef.current = index;
             setFocusedId(id);
@@ -233,7 +311,7 @@ export function useReorderList<T>(
           event.preventDefault();
           const delta = event.key === 'ArrowUp' ? -1 : 1;
           if (grabbed) {
-            applyMove(id, index + delta, labels.moving);
+            applyMove(id, index + delta, labels.moving, previewing);
             return;
           }
           const neighbour = ids[index + delta];
@@ -246,7 +324,7 @@ export function useReorderList<T>(
           const target = event.key === 'Home' ? ids[0] : ids[ids.length - 1];
           if (!target) return;
           if (grabbed) {
-            applyMove(id, event.key === 'Home' ? 0 : total - 1, labels.moving);
+            applyMove(id, event.key === 'Home' ? 0 : total - 1, labels.moving, previewing);
             return;
           }
           focusHandle(target);
@@ -255,12 +333,26 @@ export function useReorderList<T>(
         case 'Escape': {
           if (!grabbed) return;
           event.preventDefault();
+          if (previewing) {
+            // Nothing was stored: dropping the preview puts the item back.
+            const back = previewGrabRef.current?.origin.indexOf(id) ?? -1;
+            previewGrabRef.current = null;
+            setGrabbedId(null);
+            grabOriginRef.current = null;
+            onPreviewRef.current?.(null);
+            const at = back >= 0 ? back : index;
+            setAnnouncement(labels.cancelled({ name, index: at + 1, total }));
+            onCancelRef.current?.();
+            return;
+          }
           const origin = grabOriginRef.current;
           setGrabbedId(null);
           grabOriginRef.current = null;
-          if (origin === null || origin === index) return;
-          applyMove(id, origin, () => '');
-          setAnnouncement(labels.cancelled({ name, index: origin + 1, total }));
+          // Unmoved or not, the cancel is said: otherwise *picked up* stays the last word.
+          const back = origin === null ? index : origin;
+          if (back !== index) applyMove(id, back, () => '');
+          setAnnouncement(labels.cancelled({ name, index: back + 1, total }));
+          onCancelRef.current?.();
           return;
         }
         default:
@@ -277,6 +369,9 @@ export function useReorderList<T>(
       moveBy,
       applyMove,
       focusHandle,
+      setAnnouncement,
+      previewing,
+      endGrab,
     ],
   );
 
@@ -295,9 +390,10 @@ export function useReorderList<T>(
       setDraggingId(null);
       setDropTargetId(null);
       if (!sourceId || sourceId === overId) return;
+      endGrab('drop');
       applyMove(sourceId, indexOf(overId), labels.moved);
     },
-    [disabled, draggingId, applyMove, indexOf, labels.moved],
+    [disabled, draggingId, applyMove, endGrab, indexOf, labels.moved],
   );
 
   const getItemProps = useCallback(
@@ -376,6 +472,7 @@ export function useReorderList<T>(
     onDrop,
     getItemProps,
     getHandleProps,
+    endGrab,
   };
 }
 

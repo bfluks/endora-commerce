@@ -1,16 +1,24 @@
-import { apiClient } from '@endora-commerce/admin-kit/lib';
+import { apiBaseUrl, apiClient } from '@endora-commerce/admin-kit/lib';
 import { scopeNoticeOf, type ScopeNoticeCode } from '@endora-commerce/contracts';
 import type {
   AutomationDetail,
   AutomationSummary,
+  CampaignAudienceEstimate,
   CampaignDetail,
+  CampaignGroupResponse,
   CampaignStats,
   CampaignSummary,
   CreateAutomationRequest,
   CreateCampaignRequest,
+  EstimateCampaignAudienceRequest,
   CreateNewsletterCustomFieldRequest,
   CreateNewsletterEmailBlockRequest,
   CreateNewsletterTagRequest,
+  CreateNewsletterConsentDefinitionRequest,
+  CustomerNewsletterSubscriptions,
+  MoveNewsletterConsentDefinitionRequest,
+  NewsletterConsentDefinition,
+  NewsletterConsentDefinitionListResponse,
   NewsletterCustomField,
   NewsletterEmailBlockDetail,
   NewsletterEmailBlockSummary,
@@ -27,6 +35,7 @@ import type {
   UpdateCampaignRequest,
   UpdateNewsletterCustomFieldRequest,
   UpdateNewsletterTagRequest,
+  UpdateNewsletterConsentDefinitionRequest,
 } from '@endora-commerce/contracts';
 
 type Wrap<T> = { data: T };
@@ -59,6 +68,9 @@ export const newsletterClient = {
     apiClient
       .get<Wrap<SubscriberListResponse>>(`${BASE}/subscribers${qs(q as Record<string, string | number | undefined>)}`)
       .then((r) => ({ ...r.data, scopeNotice: scopeNoticeOf(r) })),
+  /** What still receives the newsletter for one customer account. */
+  accountSubscriptions: (customerAccountId: string): Promise<CustomerNewsletterSubscriptions> =>
+    unwrap(apiClient.get<Wrap<CustomerNewsletterSubscriptions>>(`${BASE}/accounts/${customerAccountId}/subscriptions`)),
   getSubscriber: (id: string): Promise<SubscriberDetail> =>
     unwrap(apiClient.get<Wrap<SubscriberDetail>>(`${BASE}/subscribers/${id}`)),
   unsubscribe: (id: string, expectedVersion: number, reason?: string): Promise<SubscriberDetail> =>
@@ -66,8 +78,9 @@ export const newsletterClient = {
   deactivate: (id: string, expectedVersion: number): Promise<SubscriberDetail> =>
     unwrap(apiClient.post<Wrap<SubscriberDetail>>(`${BASE}/subscribers/${id}/deactivate`, { expectedVersion })),
   deleteSubscriber: (id: string): Promise<void> => apiClient.delete(`${BASE}/subscribers/${id}`).then(() => undefined),
+  /** A download link, so it names the API's address itself: the admin may be served from another one. */
   subscribersExportUrl: (q: Partial<SubscriberListQuery>): string =>
-    `${BASE}/subscribers/export${qs(q as Record<string, string | number | undefined>)}`,
+    `${apiBaseUrl}${BASE}/subscribers/export${qs(q as Record<string, string | number | undefined>)}`,
 
   // Tags
   listTags: (): Promise<{ items: NewsletterTag[] }> => unwrap(apiClient.get<Wrap<{ items: NewsletterTag[] }>>(`${BASE}/tags`)),
@@ -95,6 +108,10 @@ export const newsletterClient = {
     unwrap(apiClient.post<Wrap<CampaignDetail>>(`${BASE}/campaigns`, body)),
   updateCampaign: (id: string, body: UpdateCampaignRequest): Promise<CampaignDetail> =>
     unwrap(apiClient.put<Wrap<CampaignDetail>>(`${BASE}/campaigns/${id}`, body)),
+  estimateCampaignAudience: (body: EstimateCampaignAudienceRequest): Promise<CampaignAudienceEstimate> =>
+    unwrap(apiClient.post<Wrap<CampaignAudienceEstimate>>(`${BASE}/campaigns/audience-estimate`, body)),
+  getCampaignGroup: (id: string): Promise<CampaignGroupResponse> =>
+    unwrap(apiClient.get<Wrap<CampaignGroupResponse>>(`${BASE}/campaigns/${id}/group`)),
   setCampaignGroup: (id: string, subscriberIds: string[]): Promise<CampaignDetail> =>
     unwrap(apiClient.put<Wrap<CampaignDetail>>(`${BASE}/campaigns/${id}/group`, { subscriberIds })),
   previewCampaign: (id: string, subscriberId?: string): Promise<RenderedEmail> =>
@@ -130,6 +147,19 @@ export const newsletterClient = {
   updateBlock: (id: string, body: UpdateNewsletterEmailBlockRequest): Promise<NewsletterEmailBlockDetail> =>
     unwrap(apiClient.put<Wrap<NewsletterEmailBlockDetail>>(`${BASE}/blocks/${id}`, body)),
   deleteBlock: (id: string): Promise<void> => apiClient.delete(`${BASE}/blocks/${id}`).then(() => undefined),
+
+  // Consent definitions (feature 196)
+  listConsents: (): Promise<NewsletterConsentDefinitionListResponse> =>
+    unwrap(apiClient.get<Wrap<NewsletterConsentDefinitionListResponse>>(`${BASE}/consents`)),
+  getConsent: (id: string): Promise<NewsletterConsentDefinition> =>
+    unwrap(apiClient.get<Wrap<NewsletterConsentDefinition>>(`${BASE}/consents/${id}`)),
+  createConsent: (body: CreateNewsletterConsentDefinitionRequest): Promise<NewsletterConsentDefinition> =>
+    unwrap(apiClient.post<Wrap<NewsletterConsentDefinition>>(`${BASE}/consents`, body)),
+  updateConsent: (id: string, body: UpdateNewsletterConsentDefinitionRequest): Promise<NewsletterConsentDefinition> =>
+    unwrap(apiClient.patch<Wrap<NewsletterConsentDefinition>>(`${BASE}/consents/${id}`, body)),
+  moveConsent: (id: string, body: MoveNewsletterConsentDefinitionRequest): Promise<NewsletterConsentDefinitionListResponse> =>
+    unwrap(apiClient.post<Wrap<NewsletterConsentDefinitionListResponse>>(`${BASE}/consents/${id}/move`, body)),
+  deleteConsent: (id: string): Promise<void> => apiClient.delete(`${BASE}/consents/${id}`).then(() => undefined),
 
   // Provider
   getProvider: (): Promise<ProviderConfig> => unwrap(apiClient.get<Wrap<ProviderConfig>>(`${BASE}/provider`)),

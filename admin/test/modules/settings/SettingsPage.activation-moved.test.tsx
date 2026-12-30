@@ -36,6 +36,12 @@ const activationSetting: SettingDto = {
   activationControl: true,
 } as SettingDto;
 
+// The tab strip between the module's screens needs a router and a session this
+// file does not mount; it is covered by `settings-section-tabs.test.tsx` (#1550).
+vi.mock('../../../../packages/modules/settings/src/admin/components/SettingsSectionTabs', () => ({
+  SettingsSectionTabs: () => null,
+}));
+
 vi.mock('../../../../packages/modules/settings/src/admin/api/settings-client', () => ({
   settingsClient: {
     list: vi.fn(async () => ({
@@ -72,10 +78,10 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 const { SettingsPage } = await import(
   '../../../../packages/modules/settings/src/admin/pages/SettingsPage'
 );
+const { adminSession, withSession } = await import('../../helpers/render-with-session');
 
 const bundle = passthroughBundle('settings', [
   'page.title',
-  'page.description',
   'search.placeholder',
   'search.shortcut',
   'search.noResults',
@@ -92,9 +98,13 @@ const bundle = passthroughBundle('settings', [
 describe('SettingsPage — activation moved to /platform/modules', () => {
   it('renders the activation row as a pointer, not as a control', async () => {
     renderWithI18n(
-      <MemoryRouter>
-        <SettingsPage />
-      </MemoryRouter>,
+      // The screen reads the session for `settings:write` (issue #3238).
+      withSession(
+        <MemoryRouter>
+          <SettingsPage />
+        </MemoryRouter>,
+        { session: adminSession({ permissions: ['*'] }) },
+      ),
       bundle,
     );
     await waitFor(() => expect(screen.getByText('Blog enabled')).toBeInTheDocument());

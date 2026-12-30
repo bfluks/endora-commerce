@@ -38,7 +38,33 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
 vi.mock(
   '../../../../packages/modules/transactional_emails/src/admin/components/EmailEditorPane',
   () => ({
-    EmailEditorPane: (): ReactElement => <div data-testid="canvas-stub">canvas</div>,
+    // Issue #1461 — the stub can emit a canvas edit.
+    // Issue #3034 — or report what it completed by itself while loading, as the real one does.
+    EmailEditorPane: ({
+      onChange,
+      onLoadNormalized = onChange,
+    }: {
+      onChange?: (data: unknown) => void;
+      onLoadNormalized?: (data: unknown) => void;
+    }): ReactElement => (
+      <div data-testid="canvas-stub">
+        canvas
+        <button type="button" onClick={() => onChange?.({ root: { props: {} }, content: [{ type: 'Text', props: { id: 't1' } }] })}>
+          edit-canvas
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onLoadNormalized?.({
+              root: { props: {} },
+              content: [{ type: 'transactional_emails.EmailLogo', props: { id: 'l1', src: '{{var branding.logoUrl}}' } }],
+            })
+          }
+        >
+          complete-on-load
+        </button>
+      </div>
+    ),
   }),
 );
 
@@ -58,6 +84,13 @@ function bundleOf(pkg: string, language: 'en' | 'pl'): Record<string, string> {
 const en = bundleOf('transactional_emails', 'en');
 const pl = bundleOf('transactional_emails', 'pl');
 const core = bundleOf('_i18n', 'en');
+
+/** The shipped `core` copy of the unsaved-changes guard (issue #1461). */
+function ux(key: string): string {
+  const value = core[`form.unsavedChanges.${key}`];
+  if (!value) throw new Error(`_i18n/i18n/en.json carries no "form.unsavedChanges.${key}"`);
+  return value;
+}
 
 function copy(key: string): string {
   const value = en[key];
@@ -82,9 +115,11 @@ const detail = {
   description: null,
   active: true,
   languages: ['en-US', 'pl-PL'],
+  editableLanguages: ['en-US', 'pl-PL', 'de-DE', 'de-AT'],
   variables: [],
   scope: { salesChannelId: null, language: 'en-US' },
-  effective: { subject: 'Your order {{var order.businessId}}', content, source: 'default' },
+  contentLanguages: ['en-US', 'pl-PL'],
+  effective: { subject: 'Your order {{var order.businessId}}', content, source: 'default', language: 'en-US' },
   default: { subject: 'Your order', content },
   hasGlobalOverride: false,
   hasChannelOverride: false,
@@ -105,7 +140,7 @@ function precedes(a: Element, b: Element): boolean {
   return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
-function renderAt(path: string, routePath: string, element: ReactElement): void {
+function renderAt(path: string, routePath: string, element: ReactElement, language: 'en' | 'pl' = 'en'): void {
   renderWithI18n(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -113,6 +148,7 @@ function renderAt(path: string, routePath: string, element: ReactElement): void 
       </Routes>
     </MemoryRouter>,
     { transactional_emails: en, core },
+    { language },
   );
 }
 
@@ -125,7 +161,7 @@ beforeEach(() => {
   vi.spyOn(apiClient, 'get').mockImplementation((path: string) => {
     if (path.startsWith('/api/v1/admin/sales-channels')) {
       return Promise.resolve({
-        items: [{ id: 'channel-1', code: 'web' }],
+        items: [{ id: 'channel-1', code: 'web', name: { 'en-US': 'Web shop', 'pl-PL': 'Sklep internetowy' } }],
         page: 1,
         pageSize: 100,
         total: 1,
@@ -197,7 +233,37 @@ describe('EmailEditor in the shared editor shell', () => {
     const scope = screen.getByLabelText(copy('editor.scope')) as HTMLSelectElement;
     await waitFor(() => expect(scope.options.length).toBe(2));
     expect(scope.options[0]?.textContent).toBe(copy('scope.global'));
-    expect(scope.options[1]?.textContent).toBe('web');
+    // By the channel's name, not its code (#1536, CONTENT-19).
+    expect(scope.options[1]?.textContent).toBe('Web shop');
+  });
+
+  it('offers every language the e-mail may be edited in, by name (issue #2457)', async () => {
+    await open();
+
+    const language = screen.getByLabelText(copy('editor.language')) as HTMLSelectElement;
+    expect(Array.from(language.options).map((option) => option.value)).toEqual(['en-US', 'pl-PL', 'de-DE', 'de-AT']);
+    const names = new Intl.DisplayNames(['en'], { type: 'language', languageDisplay: 'standard' });
+    expect(Array.from(language.options).map((option) => option.textContent)).toEqual(
+      ['en-US', 'pl-PL', 'de-DE', 'de-AT'].map((code) => names.of(code)),
+    );
+    expect(language.options[3]?.textContent).not.toBe('de-AT');
+  });
+
+  it('says where the content comes from in words, not as the API code (#1536)', async () => {
+    await open();
+    expect(screen.getByText(copy('source.default'))).toBeInTheDocument();
+    expect(screen.queryByText('default')).toBeNull();
+  });
+
+  it('says the save is running while it runs (#1536)', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    put.mockReturnValue(new Promise((resolve) => { finish = resolve; }) as never);
+    await open();
+
+    fireEvent.click(screen.getByRole('button', { name: copy('editor.save') }));
+    expect(await screen.findByRole('button', { name: copy('editor.saving') })).toBeInTheDocument();
+    finish({ data: { ...detail.effective } });
+    await waitFor(() => expect(screen.getByRole('button', { name: copy('editor.save') })).toBeInTheDocument());
   });
 
   it('saves the subject and the canvas in the request it always sent', async () => {
@@ -294,7 +360,10 @@ describe('the e-mail editor copy ships in both languages', () => {
     'editor.reset',
     'editor.resetConfirm',
     'editor.resetDone',
-    'editor.source',
+    'editor.saving',
+    'source.default',
+    'source.global',
+    'source.channel',
     'editor.noPermission',
     'editor.blockContent',
     'editor.templateContent',
@@ -308,5 +377,98 @@ describe('the e-mail editor copy ships in both languages', () => {
     for (const key of ['editor.scope', 'editor.language', 'editor.saved', 'editor.resetConfirm']) {
       expect(pl[key]).not.toBe(en[key]);
     }
+  });
+});
+
+/**
+ * Issue #1461 (UX audit CONTENT-02) — an e-mail editor compares its subject and
+ * canvas with what was loaded. A switch of channel or language reloads the
+ * canvas, so it asks Save / Discard / Stay first, as a link out of the editor does.
+ */
+describe('EmailEditor — unsaved changes', () => {
+  async function open(): Promise<void> {
+    renderAt('/transactional-emails/order_confirmation', '/transactional-emails/:code', <EmailEditor />);
+    await screen.findByRole('heading', { level: 1, name: 'Order confirmation' });
+    await waitFor(() => {
+      expect((screen.getByLabelText(copy('editor.subject')) as HTMLInputElement).value).toBe(
+        'Your order {{var order.businessId}}',
+      );
+    });
+  }
+
+  it('is clean as loaded and says so once the subject is edited', async () => {
+    await open();
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe('');
+    fireEvent.change(screen.getByLabelText(copy('editor.subject')), { target: { value: 'Thanks' } });
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe(ux('hint'));
+  });
+
+  it('what the canvas completes while it loads is not unsaved, and a canvas edit after it is (#3034)', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'complete-on-load' }));
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'edit-canvas' }));
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe(ux('hint'));
+  });
+
+  it('asks before a language switch would reload over the edit; Stay keeps both', async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText(copy('editor.subject')), { target: { value: 'Thanks' } });
+    fireEvent.change(screen.getByLabelText(copy('editor.language')), { target: { value: 'pl-PL' } });
+    const dialog = screen.getByRole('dialog', { name: ux('title') });
+    fireEvent.click(within(dialog).getByRole('button', { name: ux('stay') }));
+    expect((screen.getByLabelText(copy('editor.subject')) as HTMLInputElement).value).toBe('Thanks');
+    expect((screen.getByLabelText(copy('editor.language')) as HTMLSelectElement).value).toBe('en-US');
+  });
+
+  it('Save and continue saves, then switches', async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText(copy('editor.subject')), { target: { value: 'Thanks' } });
+    fireEvent.change(screen.getByLabelText(copy('editor.language')), { target: { value: 'pl-PL' } });
+    fireEvent.click(screen.getByRole('button', { name: ux('save') }));
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    expect((put.mock.calls[0] as [string, Record<string, unknown>])[1]).toMatchObject({ subject: 'Thanks' });
+  });
+});
+
+describe('EmailFragmentEditor — the language it opens in (#3241)', () => {
+  async function openedLanguage(kind: 'block' | 'template', written: string[]): Promise<string> {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      data: { ...fragment, content: Object.fromEntries(written.map((code) => [code, content])) },
+    } as never);
+    renderAt(`/transactional-emails/${kind}s/fragment-1`, `/transactional-emails/${kind}s/:id`, <EmailFragmentEditor kind={kind} />, 'pl');
+    await screen.findByRole('heading', { level: 1, name: 'Shop footer' });
+    return (screen.getByLabelText(copy('editor.language')) as HTMLSelectElement).value;
+  }
+
+  it.each(['block', 'template'] as const)('is the operator’s own where the %s has content in it', async (kind) => {
+    expect(await openedLanguage(kind, ['en-US', 'pl-PL'])).toBe('pl-PL');
+  });
+
+  it('is the first language where the operator’s own has no content', async () => {
+    expect(await openedLanguage('block', ['en-US'])).toBe('en-US');
+  });
+});
+
+describe('EmailFragmentEditor — unsaved changes', () => {
+  it('what the canvas completes while it loads is not unsaved, and a canvas edit after it is (#3034)', async () => {
+    renderAt('/transactional-emails/blocks/fragment-1', '/transactional-emails/blocks/:id', <EmailFragmentEditor kind="block" />);
+    await screen.findByRole('heading', { level: 1, name: 'Shop footer' });
+    fireEvent.click(screen.getByRole('button', { name: 'complete-on-load' }));
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'edit-canvas' }));
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe(ux('hint'));
+  });
+
+  it('a canvas edit is unsaved; a language switch asks and Discard switches', async () => {
+    renderAt('/transactional-emails/blocks/fragment-1', '/transactional-emails/blocks/:id', <EmailFragmentEditor kind="block" />);
+    await screen.findByRole('heading', { level: 1, name: 'Shop footer' });
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'edit-canvas' }));
+    expect(screen.getByTestId('unsaved-changes-hint').textContent).toBe(ux('hint'));
+    fireEvent.change(screen.getByLabelText(copy('editor.language')), { target: { value: 'pl-PL' } });
+    fireEvent.click(screen.getByRole('button', { name: ux('discard') }));
+    expect((screen.getByLabelText(copy('editor.language')) as HTMLSelectElement).value).toBe('pl-PL');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

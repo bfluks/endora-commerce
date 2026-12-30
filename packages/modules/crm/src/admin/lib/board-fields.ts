@@ -6,9 +6,12 @@ import {
   type OpportunityBoardFieldKind,
   type OpportunityFieldFilter,
   type OpportunityFieldFilters,
+  uuidSchema,
 } from '@endora-commerce/contracts';
 import {
+  BOARD_PRIMARY_FILTERS,
   NO_SHARED_FILTERS,
+  hiddenSharedFilterCount,
   type AssigneeFilter,
   type SharedOpportunityFilters,
 } from '../components/OpportunityFilterFields.js';
@@ -84,7 +87,8 @@ export function boardFieldOptionLabel(
 
 // --- The board's filters in its address --------------------------------------
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+/** An RFC 9562 uuid — version and variant bits included, as the board's address has always read one. */
+const isRfcUuid = (value: string): boolean => uuidSchema.safeParse(value).success;
 /** As many fields as one request may name (§12c). */
 const MAX_FILTERED_FIELDS = 20;
 const ASSIGNEE_TOKENS: ReadonlySet<string> = new Set(['me', 'unassigned', 'person']);
@@ -122,19 +126,21 @@ const calendarDate = (value: string | null): string => (value ? (accepted('from'
  */
 export function readBoardFilters(params: URLSearchParams): BoardFilters {
   const assignee = params.get('assignee') ?? '';
-  const person = UUID.test(assignee);
+  const person = isRfcUuid(assignee);
   const date = (name: string): string => calendarDate(params.get(name));
-  const uuid = (name: string): string | null => (UUID.test(params.get(name) ?? '') ? params.get(name) : null);
+  const uuid = (name: string): string | null => (isRfcUuid(params.get(name) ?? '') ? params.get(name) : null);
   const shared: SharedOpportunityFilters = {
     q: (params.get('q') ?? '').slice(0, 200),
     organizationId: uuid('organizationId'),
     // `person` alone: "a person" was chosen and nobody yet — the picker is open, nothing is filtered.
     assignee: person ? 'person' : ASSIGNEE_TOKENS.has(assignee) ? (assignee as AssigneeFilter) : '',
     assigneeId: person ? assignee : null,
-    tagIds: params.getAll('tagId').filter((id) => UUID.test(id)),
+    tagIds: params.getAll('tagId').filter((id) => isRfcUuid(id)),
     salesChannelId: uuid('salesChannelId'),
     createdFrom: date('createdFrom'),
     createdTo: date('createdTo'),
+    stalled: params.get('stalled') === 'true',
+    overdue: params.get('overdue') === 'true',
   };
 
   const fields: Record<string, OpportunityFieldFilter> = {};
@@ -173,6 +179,8 @@ export function writeBoardFilters(filters: BoardFilters): URLSearchParams {
   if (shared.salesChannelId) params.set('salesChannelId', shared.salesChannelId);
   if (shared.createdFrom) params.set('createdFrom', shared.createdFrom);
   if (shared.createdTo) params.set('createdTo', shared.createdTo);
+  if (shared.stalled) params.set('stalled', 'true');
+  if (shared.overdue) params.set('overdue', 'true');
   for (const [ref, filter] of Object.entries(filters.fields)) {
     for (const [operator, value] of Object.entries(filter)) {
       if (value === undefined || value === '') continue;
@@ -219,4 +227,20 @@ export function activeFieldFilters(
     if (Object.keys(kept).length > 0) active[field.ref] = kept;
   }
   return active;
+}
+
+/**
+ * How many filters the board folds behind *More filters* are in use: the
+ * shared ones it does not show, and each card-field filter of a field the
+ * cards show — a filter of a field no longer shown is not sent, so not counted.
+ */
+export function hiddenBoardFilterCount(
+  filters: SharedOpportunityFilters,
+  fieldFilters: OpportunityFieldFilters,
+  shownFields: readonly OpportunityBoardCardField[],
+): number {
+  return (
+    hiddenSharedFilterCount(filters, BOARD_PRIMARY_FILTERS) +
+    Object.keys(activeFieldFilters(fieldFilters, shownFields)).length
+  );
 }

@@ -21,6 +21,15 @@ Produkt nadrzędny z nazwanymi miejscami (slotami), z których każde ma zakres 
 jeden lub więcej produktów do wyboru. Przykład: konfigurowalna stacja robocza, w której kupujący
 wybiera procesor (slot, min=1, max=1) i dodatki (slot, min=0, max=3).
 
+### Składniki sprzedawane w wariantach {#members-sold-in-variants}
+
+Produkt podrzędny grupy i opcja slotu mogą być typu `configurable`. Kupujący wybiera ich wariant na
+stronie zestawu, a dopóki któregoś brakuje, nic nie trafia do koszyka. Gdy taki składnik nie ma już
+żadnego wariantu, a jest produktem podrzędnym grupy albo jedyną opcją wymaganego slotu, zestaw nie
+jest na sprzedaż, a strona podaje powód; każda inna taka opcja nie jest proponowana. W odpowiedzi dla
+sklepu taki składnik ma `variants`, a gdy jego warianty mają własne ceny, także
+`priceVariesByVariant`.
+
 ### Virtual (cyfrowy)
 
 Produkt cyfrowy z `downloadAssetId` (plik przechowywany na serwerze) **albo** `downloadUrl` (link
@@ -70,7 +79,9 @@ Odmowy na poziomie HTTP (400 `PRODUCT_TYPE_MISMATCH`, gdy produkt nie jest zesta
 
 | Kod | Status | Kiedy |
 | --- | --- | --- |
-| `PRODUCT_TYPE_MISMATCH` | 400 | Wywołanie endpointów grouped/bundle dla produktu nadrzędnego innego typu |
+| `PRODUCT_TYPE_MISMATCH` | 400 | Wywołanie endpointów grouped/bundle dla produktu nadrzędnego innego typu; dodanie wariantu do produktu, który nie jest konfigurowalny (token `variants_need_configurable`, `details.productId`, `productType`) |
+| `SELF_LINK_NOT_ALLOWED` | 400 | Produkt grupowy wskazuje sam siebie jako element (token `grouped`, `details.productId`) |
+| `GROUPED_ITEM_ALREADY_EXISTS` | 409 | Ten produkt jest już w grupie (`details.parentProductId`, `childProductId`, `childSku`) |
 | `NESTED_COMPOSITE_NOT_ALLOWED` | 400 | Produkt podrzędny albo opcja sam jest typu grouped lub bundle |
 | `INVALID_QUANTITY_RANGE` | 400 | W slocie `minQuantity > maxQuantity` |
 | `OPTION_ALREADY_EXISTS` | 409 | Ten sam produkt użyty ponownie jako opcja w slocie |

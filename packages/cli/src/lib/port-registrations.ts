@@ -29,6 +29,7 @@ import {
   NO_HOST_RESIDENT_MODULES,
   type HostResidentModules,
 } from './module-population.js';
+import { parseSource } from './parsed-source.js';
 
 /**
  * Stand-in recorded when a `lazyPort` name is not a string literal. It is owned
@@ -144,7 +145,7 @@ export function calleeTail(node: ts.CallExpression): string {
 
 /** Every registration name a module claims: `di.register` keys plus `di.providePort`. */
 export function registeredNames(source: string, file: string): string[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
   const names: string[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -204,7 +205,7 @@ export interface ProvidedPort {
  * rule mutated.
  */
 export function providedPorts(source: string, file: string): ProvidedPort[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
   const ports: ProvidedPort[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && calleeTail(node) === 'di.providePort') {
@@ -409,9 +410,73 @@ export function resolvedNames(
 ): PortResolution[] {
   const moduleId = moduleOf(file, hostResident);
   if (moduleId === null) return [];
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  return resolutionsIn(source, file, moduleId);
+}
+
+/**
+ * The local names that call `lazyPort` in a source: `lazyPort` itself, every
+ * import alias of it (`import { lazyPort as lp }`), and every local binding of
+ * one of those (`const port = lazyPort`), to a fixed point. A namespace call
+ * (`kernel.lazyPort(…)`) needs no entry: {@link isLazyPortCall} reads the
+ * property name.
+ */
+export function lazyPortCallees(sf: ts.SourceFile): ReadonlySet<string> {
+  const callees = new Set<string>(['lazyPort']);
+  for (const statement of sf.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    const bound = statement.importClause?.namedBindings;
+    if (bound === undefined || !ts.isNamedImports(bound)) continue;
+    for (const element of bound.elements) {
+      if ((element.propertyName ?? element.name).text === 'lazyPort') callees.add(element.name.text);
+    }
+  }
+  const bindings: Array<{ readonly name: string; readonly from: string }> = [];
+  const collect = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      ts.isIdentifier(node.initializer)
+    ) {
+      bindings.push({ name: node.name.text, from: node.initializer.text });
+    }
+    node.forEachChild(collect);
+  };
+  sf.forEachChild(collect);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const binding of bindings) {
+      if (callees.has(binding.from) && !callees.has(binding.name)) {
+        callees.add(binding.name);
+        grew = true;
+      }
+    }
+  }
+  return callees;
+}
+
+/**
+ * Whether `node` calls `lazyPort`: a name {@link lazyPortCallees} bound to it, or
+ * a property access named `lazyPort` (`kernel.lazyPort(…)`, a namespace import).
+ * The one predicate `check:port-dependencies` and the divergence derivation share.
+ */
+export function isLazyPortCall(node: ts.CallExpression, callees: ReadonlySet<string>): boolean {
+  const callee = node.expression;
+  if (ts.isIdentifier(callee)) return callees.has(callee.text);
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'lazyPort';
+}
+
+/**
+ * {@link resolvedNames} over a source already attributed to `moduleId` — the
+ * entry for a host whose paths `moduleOf` does not read, as an instance's
+ * `apps/<deployment>/modules/<id>/` tree (the divergence derivation, issue #1952).
+ */
+export function resolutionsIn(source: string, file: string, moduleId: string): PortResolution[] {
+  const sf = parseSource(file, source);
   const found: PortResolution[] = [];
   const cradleAliases = collectCradleAliases(sf);
+  const lazyCallees = lazyPortCallees(sf);
 
   const record = (
     name: string,
@@ -583,8 +648,7 @@ export function resolvedNames(
       // in a boot hook is different in kind: the whole hook body is pre-request,
       // so the method call it defers to happens at boot too, usually on the next
       // line. All seven `emailDefaultsPort` contributors were exactly that.
-      const calleeName = ts.isIdentifier(node.expression) ? node.expression.text : tail;
-      if (calleeName === 'lazyPort') {
+      if (isLazyPortCall(node, lazyCallees)) {
         const [, nameArgument] = node.arguments;
         const lazySite: ResolutionSite = siteAt(node) === 'boot' ? 'boot' : 'call';
         if (nameArgument !== undefined) {
@@ -642,7 +706,7 @@ export function resolvedNames(
  * name this analysis can reason about.
  */
 export function rootRegisteredNames(source: string, file: string): string[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const sf = parseSource(file, source);
   const names: string[] = [];
   const collect = (literal: ts.ObjectLiteralExpression): void => {
     for (const property of literal.properties) {
