@@ -38,6 +38,7 @@ An operator switches this module on and off on **/platform/modules**. The choice
 | `catalog` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `custom_fields` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `orders` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
+| `organizations` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `settings` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `transactional_emails` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
 | `admin_notifications` | no | degrades-without `adminNotificationRecordPort` — Assignees are not notified of new Tasks. |

@@ -12,7 +12,8 @@ import { isSystemActor } from './task-visibility.js';
  * An Order is named only to a caller who also holds `orders:read`, a Product
  * to one holding `catalog:read`, a Quote Request to one holding `rfqs:read` or
  * `rfqs:handle` (either opens that module's reads, issue #3238), an Opportunity to one
- * holding `crm:read` and a Project to one holding `projects:read`. Anybody else
+ * holding `crm:read`, a Project to one holding `projects:read` and an
+ * Organization to one holding `customers:read` or `customers:manage`. Anybody else
  * sees that a record is referenced, and no more. The system actor — a worker —
  * is nobody's session and is not narrowed; any other caller without an
  * administrator behind it is answered no.
@@ -31,6 +32,13 @@ export const QUOTE_REQUESTS_READ_PERMISSIONS = ['rfqs:read', 'rfqs:handle'] as c
 export const QUOTE_REQUESTS_HANDLE_PERMISSION = 'rfqs:handle';
 export const CRM_READ_PERMISSION = 'crm:read';
 export const PROJECTS_READ_PERMISSION = 'projects:read';
+/**
+ * The codes the Organization's own screen opens with, either one enough
+ * (`specs/226-department-tasks/` R13): an Organization is linked, offered and
+ * named only to their holders, and only within their reach. Asked by
+ * `organization-link-reader.ts` alone, so it is not one of {@link OwnerReadChecks}.
+ */
+export const ORGANIZATIONS_READ_PERMISSIONS = ['customers:read', 'customers:manage'] as const;
 /**
  * This module's own read code. `TaskVisibility` leaves it to the routes, so a
  * question asked behind another module's gate — which Tasks the asset library

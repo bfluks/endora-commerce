@@ -600,6 +600,67 @@ describe('tasks schema (163 init + 165 task management)', () => {
     });
   });
 
+  describe('links to an Organization (226 data-model §1)', () => {
+    /** The organization_links migration — the one whose class name ends with the slug. */
+    function organizationLinksMigration(): MigrationClass {
+      const found = migrations.find((migration) => /TasksOrganizationLinks$/.test(migration.name));
+      if (!found) throw new Error('tasks: the organization_links migration is not exported from ./migrations.');
+      return found;
+    }
+
+    async function runOne(Migration: MigrationClass, direction: 'up' | 'down'): Promise<void> {
+      const migration = new Migration(orm.em.getDriver(), orm.config);
+      await migration[direction]();
+      for (const query of migration.getQueries()) await orm.em.getConnection().execute(query as string);
+      migration.reset();
+    }
+
+    const insertLink = (task: string, kind: string, record: string) =>
+      rows(
+        `insert into "task_record_links" ("id", "task_id", "record_kind", "record_id", "linked_by_admin_user_id", "created_at") values (gen_random_uuid(), ?, ?, ?, ?, now())`,
+        [task, kind, record, TEST_ADMIN_ID],
+      );
+
+    it('stores a link of kind `organization` and still refuses an unknown kind', async () => {
+      const task = await insertTask();
+      const organization = randomUUID();
+      await insertLink(task, 'organization', organization);
+      expect(
+        await rows(`select 1 from "task_record_links" where "task_id" = ? and "record_kind" = 'organization' and "record_id" = ?`, [
+          task,
+          organization,
+        ]),
+      ).toHaveLength(1);
+      await expect(insertLink(task, 'customer', randomUUID())).rejects.toThrow(/task_record_links_record_kind_check/);
+    });
+
+    it('down drops the Organization links and refuses the kind; up takes it again', async () => {
+      const target = organizationLinksMigration();
+      const later = migrations.slice(migrations.indexOf(target) + 1);
+      const task = await insertTask();
+      const order = randomUUID();
+      await insertLink(task, 'order', order);
+      await insertLink(task, 'organization', randomUUID());
+
+      for (const Migration of [...later].reverse()) await runOne(Migration, 'down');
+      await runOne(target, 'down');
+      const kept = await rows<{ record_kind: string; record_id: string }>(
+        `select "record_kind", "record_id" from "task_record_links" where "task_id" = ?`,
+        [task],
+      );
+      expect(kept).toEqual([{ record_kind: 'order', record_id: order }]);
+      await expect(insertLink(task, 'organization', randomUUID())).rejects.toThrow(/task_record_links_record_kind_check/);
+
+      await runOne(target, 'up');
+      for (const Migration of later) await runOne(Migration, 'up');
+      await insertLink(task, 'organization', randomUUID());
+      const constraint = await rows<{ convalidated: boolean }>(
+        `select "convalidated" from pg_constraint where conname = 'task_record_links_record_kind_check'`,
+      );
+      expect(constraint).toEqual([{ convalidated: true }]);
+    });
+  });
+
   it('is registered and executed: the migrator records the task_management migration', async () => {
     const executed = await orm.migrator.getExecuted();
     expect(executed.map((migration) => migration.name)).toContain(taskManagementMigration().name);

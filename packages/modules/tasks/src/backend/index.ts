@@ -18,6 +18,7 @@ import {
   type OpportunityReadPort,
   type OrderListPort,
   type OrderReadPort,
+  type OrganizationDetailsPort,
   type PermissionReadPort,
   type ProjectReadPort,
   type QuoteRequestReadPort,
@@ -79,9 +80,11 @@ import { createTaskAudience, TaskMentionService, type TaskAudience } from './ser
 import {
   createOwnerReadCheck,
   createOwnerReadChecks,
+  ORGANIZATIONS_READ_PERMISSIONS,
   TASKS_READ_PERMISSION,
   type OwnerReadChecks,
 } from './services/owner-read-permissions.js';
+import { OrganizationLinkReader } from './services/organization-link-reader.js';
 import { TaskPriorityService } from './services/priority-service.js';
 import { TaskPersonLookupService } from './services/person-lookup-service.js';
 import { TaskRecordLinkService } from './services/record-link-service.js';
@@ -157,6 +160,7 @@ interface TasksCradle {
   readonly tasksCommentService: TaskCommentService;
   readonly tasksHierarchyService: TaskHierarchyService;
   readonly tasksRelationService: TaskRelationService;
+  readonly tasksOrganizationLinkReader: OrganizationLinkReader;
   readonly tasksRecordLinkService: TaskRecordLinkService;
   readonly tasksTransitionService: TaskTransitionService;
   readonly tasksWorkflowConfigService: TaskWorkflowConfigService;
@@ -678,9 +682,31 @@ export function registerModule(ctx: ModuleContext): void {
   // registered with the other collaboration routes; the link and Project/Stage
   // pickers with the Tasks lookups.
   ctx.di.register({
+    // `specs/226-department-tasks/` R13 — the one reader of Organizations: the
+    // read code first, then the caller's reach, then the port.
+    tasksOrganizationLinkReader: ctx
+      .asFunction(
+        () =>
+          new OrganizationLinkReader({
+            organizations: lazyPort<OrganizationDetailsPort>(ctx, 'organizationDetailsPort'),
+            mayRead: createOwnerReadCheck(
+              lazyPort<PermissionReadPort>(ctx, 'permissionService'),
+              ORGANIZATIONS_READ_PERMISSIONS,
+            ),
+          }),
+      )
+      .singleton(),
     tasksRecordLinkService: ctx
       .asFunction(
-        ({ emFactory, commandBus, tasksAccess, tasksReferenceService, tasksRecordOwners, tasksOwnerReadChecks }: TasksCradle) =>
+        ({
+          emFactory,
+          commandBus,
+          tasksAccess,
+          tasksReferenceService,
+          tasksRecordOwners,
+          tasksOwnerReadChecks,
+          tasksOrganizationLinkReader,
+        }: TasksCradle) =>
           new TaskRecordLinkService({
             emFactory,
             commandBus,
@@ -690,6 +716,7 @@ export function registerModule(ctx: ModuleContext): void {
             orderList: lazyPort<OrderListPort>(ctx, 'orderListPort'),
             owners: tasksRecordOwners,
             mayRead: tasksOwnerReadChecks,
+            organizations: tasksOrganizationLinkReader,
           }),
       )
       .singleton(),

@@ -11,6 +11,7 @@ import {
 } from '@endora-commerce/contracts';
 import { withCallerOptions, type CallerOptions, type CommandBus } from '@endora-commerce/platform/commands';
 import { HttpError } from '@endora-commerce/platform/http';
+import type { OrganizationLinkReader } from './organization-link-reader.js';
 import type { OwnerReadChecks } from './owner-read-permissions.js';
 import type { OwnedRecordLabel, SwitchableRecordKind, TaskRecordOwners } from './record-owners.js';
 import type { TaskReferenceService } from './reference-service.js';
@@ -23,6 +24,12 @@ export const RECORD_LOOKUP_LIMIT = 20;
 type SwitchableCheck = 'linkQuoteRequests' | 'quoteRequests' | 'opportunities';
 
 /**
+ * The kinds whose owner an operator may switch off. An Order's and an
+ * Organization's owner cannot be, so neither is here (226 plan, Wiring notes).
+ */
+type OwnedLinkKind = Exclude<TaskLinkKind, 'order' | 'organization'>;
+
+/**
  * The check a record of each switchable kind asks, by purpose. `link` — linking one, and the link
  * picker offering one: a Quote Request's is `rfqs:handle`, since `rfqs:read` reads one and does
  * not link it (issue #3238). `filter` — the list's filter offering and naming one, which is
@@ -30,7 +37,7 @@ type SwitchableCheck = 'linkQuoteRequests' | 'quoteRequests' | 'opportunities';
  * either code.
  */
 const SWITCHABLE_CHECK: Readonly<
-  Record<TaskRecordLookupPurpose, Readonly<Record<Exclude<TaskLinkKind, 'order'>, SwitchableCheck>>>
+  Record<TaskRecordLookupPurpose, Readonly<Record<OwnedLinkKind, SwitchableCheck>>>
 > = {
   link: { opportunity: 'opportunities', quote_request: 'linkQuoteRequests' },
   filter: { opportunity: 'opportunities', quote_request: 'quoteRequests' },
@@ -48,6 +55,8 @@ export interface TaskRecordLinkServiceDeps {
   /** The one door to Opportunities and Quote Requests — asked `isPresent` first. */
   owners: Pick<TaskRecordOwners, 'isPresent' | 'labels' | 'search'>;
   mayRead: Pick<OwnerReadChecks, 'orders' | 'linkQuoteRequests' | 'quoteRequests' | 'opportunities'>;
+  /** The one reader of Organizations: read code, reach, live (`specs/226-department-tasks/` R13). */
+  organizations: Pick<OrganizationLinkReader, 'readable' | 'search'>;
 }
 
 function lookupOption(record: OwnedRecordLabel): TaskLookupOption {
@@ -133,11 +142,13 @@ export class TaskRecordLinkService {
       [taskId],
     )) as LinkRow[];
     if (rows.length === 0) return [];
+    const referenced = rows.filter((row) => row.record_kind !== 'organization');
     const resolved = await this.deps.references.resolveTargets(
-      rows.map((row) => ({ type: row.record_kind, id: row.record_id })),
+      referenced.map((row) => ({ type: row.record_kind as Exclude<TaskLinkKind, 'organization'>, id: row.record_id })),
     );
-    return rows.map((row, index) => {
-      const reference = resolved[index];
+    return rows.map((row) => {
+      const index = referenced.indexOf(row);
+      const reference = index === -1 ? undefined : resolved[index];
       return {
         id: row.id,
         kind: row.record_kind,
@@ -236,6 +247,7 @@ export class TaskRecordLinkService {
       if (!(await this.deps.mayRead.orders())) return [];
       return (await this.deps.orders.findByIds([id])).map((order) => ({ id: order.id, label: order.businessId }));
     }
+    if (kind === 'organization') return [];
     if (!(await this.#mayReadSwitchable(kind, purpose))) return [];
     return [...(await this.deps.owners.labels(kind, [id])).values()].map(lookupOption);
   }
@@ -261,6 +273,7 @@ export class TaskRecordLinkService {
       });
       return page.rows.map((row) => ({ id: row.id, label: row.businessId }));
     }
+    if (kind === 'organization') return [];
     if (!(await this.#mayReadSwitchable(kind, purpose))) return [];
     const found = await this.deps.owners.search(kind, typed, RECORD_LOOKUP_LIMIT);
     return found.map(lookupOption);
@@ -272,12 +285,13 @@ export class TaskRecordLinkService {
       if (!(await this.deps.mayRead.orders())) return new Set();
       return new Set((await this.deps.orders.findByIds([...ids])).map((order) => order.id));
     }
+    if (kind === 'organization') return new Set();
     if (!(await this.#mayReadSwitchable(kind, 'link'))) return new Set();
     return new Set((await this.deps.owners.labels(kind, ids)).keys());
   }
 
   /** Presence first, then the reader's code for `purpose` — never the port of an absent owner. */
-  async #mayReadSwitchable(kind: SwitchableRecordKind & TaskLinkKind, purpose: TaskRecordLookupPurpose): Promise<boolean> {
+  async #mayReadSwitchable(kind: SwitchableRecordKind & OwnedLinkKind, purpose: TaskRecordLookupPurpose): Promise<boolean> {
     if (!this.deps.owners.isPresent(kind)) return false;
     return this.deps.mayRead[SWITCHABLE_CHECK[purpose][kind]]();
   }

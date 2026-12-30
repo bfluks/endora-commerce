@@ -254,8 +254,12 @@ export type TaskContextDetail = z.infer<typeof TaskContextDetailSchema>;
 // Record links (R-16)
 // ---------------------------------------------------------------------------
 
-/** The records a Task may be linked to besides its context (FR-031). */
-export const TASK_LINK_KINDS = ['opportunity', 'order', 'quote_request'] as const;
+/**
+ * The records a Task may be linked to besides its context (FR-031), and an
+ * Organization (`specs/226-department-tasks/` FR-001). Code with a full
+ * `switch` or `Record` over {@link TaskLinkKind} needs a case for each.
+ */
+export const TASK_LINK_KINDS = ['opportunity', 'order', 'quote_request', 'organization'] as const;
 export const taskLinkKindSchema = z.enum(TASK_LINK_KINDS);
 export type TaskLinkKind = z.infer<typeof taskLinkKindSchema>;
 
@@ -1001,11 +1005,28 @@ export const TaskAttachmentSchema = z.object({
 });
 export type TaskAttachment = z.infer<typeof TaskAttachmentSchema>;
 
+/**
+ * The Organization of a looked-up Order, Quote Request or Opportunity, which a
+ * new Task is prefilled with (`specs/226-department-tasks/` FR-005). Present
+ * only when the caller may read it.
+ */
+export const TaskLookupOrganizationSchema = z.object({
+  id: uuid,
+  label: z.string(),
+  /** A private customer's personal Organization (FR-060). */
+  personal: z.boolean(),
+});
+export type TaskLookupOrganization = z.infer<typeof TaskLookupOrganizationSchema>;
+
 /** A link target or a context the picker offers. */
 export const TaskLookupOptionSchema = z.object({
   id: uuid,
   label: z.string(),
   sublabel: z.string().optional(),
+  /** An Organization option only: `true` for a private customer's personal Organization (226 FR-060). */
+  personal: z.boolean().optional(),
+  /** One Order, Quote Request or Opportunity looked up by id: its Organization, when the caller may read it (226 FR-005). */
+  organization: TaskLookupOrganizationSchema.optional(),
 });
 export type TaskLookupOption = z.infer<typeof TaskLookupOptionSchema>;
 

@@ -119,6 +119,9 @@ export const manifest = defineModuleManifest({
   // `admin_roles` owns `permissionService`, which answers whether the caller
   // holds `tasks:see_private` (R-3) and whether somebody about to be told of a
   // Task may read Tasks at all (F-14); it cannot be switched off either.
+  // `organizations` owns `organizationDetailsPort`, through which a linked
+  // Organization is named and offered within the reader's reach
+  // (`specs/226-department-tasks/` R13); it cannot be switched off either.
   dependencies: [
     '_i18n',
     'admin_roles',
@@ -129,6 +132,7 @@ export const manifest = defineModuleManifest({
     'catalog',
     'custom_fields',
     'orders',
+    'organizations',
     'settings',
     'transactional_emails',
   ],

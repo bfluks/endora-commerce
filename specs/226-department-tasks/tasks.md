@@ -50,17 +50,17 @@ Q1 ──> 6
 
 ### Phase 1.1 — Contract, schema, reading an Organization
 
-- [ ] T001 [P] [US1] Failing cases in `CON/tasks.test.ts`: a link target of kind `organization` parses in create, link, list,
+- [x] T001 [P] [US1] Failing cases in `CON/tasks.test.ts`: a link target of kind `organization` parses in create, link, list,
   count and board queries; a lookup option parses with and without `personal` and `organization`.
-- [ ] T002 [US1] Extend `CON/tasks.ts` per `contracts/admin-api.md` §1; `pnpm run build:packages`.
-- [ ] T003 [US1] Failing case in `BT/integration/tasks/migration.test.ts`: after migrating, a link of kind `organization` is
+- [x] T002 [US1] Extend `CON/tasks.ts` per `contracts/admin-api.md` §1; `pnpm run build:packages`.
+- [x] T003 [US1] Failing case in `BT/integration/tasks/migration.test.ts`: after migrating, a link of kind `organization` is
   stored and one of an unknown kind is refused; `down()` then `up()` works with an Organization link present.
-- [ ] T004 [US1] Migration `--module tasks --name organization_links` per `data-model.md` §1; `composer:generate`; commit the
+- [x] T004 [US1] Migration `--module tasks --name organization_links` per `data-model.md` §1; `composer:generate`; commit the
   registry.
-- [ ] T005 [US1] Failing `TK/backend/services/organization-link-reader.test.ts`: the reach table (all, excluded, allowed
+- [x] T005 [US1] Failing `TK/backend/services/organization-link-reader.test.ts`: the reach table (all, excluded, allowed
   set, none) decides which of three Organizations is answered; a search widens its window until the page is full; without
   either read code nothing is asked of the port; a deleted and a merged-away one are not linkable; a personal one is marked.
-- [ ] T006 [US1] Implement `TK/backend/services/organization-link-reader.ts` over `organizationDetailsPort`, `orgConstraintFor()`
+- [x] T006 [US1] Implement `TK/backend/services/organization-link-reader.ts` over `organizationDetailsPort`, `orgConstraintFor()`
   and `orgInScope()`; add the check `customers:read` or `customers:manage` to `owner-read-permissions.ts`; add
   `organizations` to `dependencies` in `TK/manifest.ts`; wire it in `TK/backend/index.ts`.
 

@@ -6,9 +6,14 @@ import { useAuth, useModulePresence } from '@endora-commerce/admin-kit/lib';
  * `link` — linking one of its records; `filter` — reading one, to filter the list by it. The same
  * code but for a Quote Request: linking one stays on `rfqs:handle`, reading one also accepts
  * `rfqs:read` (issue #3238). Any one code of a list is enough.
+ *
+ * An Organization (`specs/226-department-tasks/` User Story 1) is not offered on these screens yet:
+ * its picker, filter and wording come with the screens of that story.
  */
+type OfferedKind = Exclude<TaskLinkKind, 'organization'>;
+
 const OWNER: Readonly<
-  Record<TaskLinkKind, { module: string; permissions: Readonly<Record<TaskRecordLookupPurpose, readonly string[]>> }>
+  Record<OfferedKind, { module: string; permissions: Readonly<Record<TaskRecordLookupPurpose, readonly string[]>> }>
 > = {
   opportunity: { module: 'crm', permissions: { link: ['crm:read'], filter: ['crm:read'] } },
   order: { module: 'orders', permissions: { link: ['orders:read'], filter: ['orders:read'] } },
@@ -22,7 +27,9 @@ function useKinds(purpose: TaskRecordLookupPurpose): TaskLinkKind[] {
   const { isPresent } = useModulePresence();
   const { hasPermission } = useAuth();
   return TASK_LINK_KINDS.filter(
-    (kind) => isPresent(OWNER[kind].module) && OWNER[kind].permissions[purpose].some((code) => hasPermission(code)),
+    (kind): kind is OfferedKind =>
+      kind !== 'organization' &&
+      isPresent(OWNER[kind].module) && OWNER[kind].permissions[purpose].some((code) => hasPermission(code)),
   );
 }
 
