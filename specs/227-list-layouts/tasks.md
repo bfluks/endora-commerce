@@ -246,7 +246,7 @@ The reviewer reads `research.md` R4 and R9 before Phase 3.1 starts.
 - [ ] T511 Failing `BT/integration/orders/admin-list-salesperson.test.ts`: by a manager, by two, by *nobody*, by both kinds; rows, total, both counts and CSV agree; an inherited manager finds the
   branch's order. With 2b already in: also together with a net range; with 3 already in: T307's case with a salesperson. FR-041, FR-043, FR-046
 - [ ] T512 Same file: a representative asks for a colleague who manages only organizations out of reach: no row; `GET …/orders/salespeople` does not name that colleague and names one who shares an organization. Somebody assigned only to a deleted
-  organization is not offered, and that organization's orders are found neither by them nor by *nobody*; a deactivated manager is offered. FR-055, FR-058
+  organization is not offered, and that organization's orders are found by *nobody* and not by them; a deactivated manager is offered. FR-055, FR-058
 - [ ] T513 [P] Failing cases in `CON/orders.test.ts`: a `salespersonId` that is no uuid and a 51st value are refused; 50 pass. FR-043
 - [ ] T514 Failing case in `BT/contract/orders/list-and-views.test.ts`: the options answer needs `orders:read` and nothing more; `403` without. FR-055, FR-056
 - [ ] T515 `salespersonId` (uuid, at most 50), `salespersonUnassigned` and the row field `salespeople` in `CON/orders.ts`; the condition in `base`; cells only with `adminColumns`, and T202's order and control extended; the options route before `/:id` in `ORD/src/backend/routes.ts`; *OpenAPI*. FR-041, FR-043, FR-055
