@@ -46,8 +46,10 @@ hide, move, cancel and restore, a sentence equal to the last one included. Targe
 
 **Keyboard grab.** A column held by the keyboard is a preview: its moves are drawn at once in the dialog and in the list
 behind it, and nothing is stored. The drop stores the order once; a drop that leaves the order as it was picked up stores
-nothing. Escape drops the preview and stores nothing. If the stored layout changes during the grab (a load, a refetch),
-the preview is void: the stored layout is drawn and the grab ends as cancelled, saying where the column really is. Any
+nothing. Escape drops the preview and stores nothing. If the stored layout or the offered column ids change during the
+grab (a load, a refetch, a column offered late), the preview is void: the stored layout is drawn and the grab ends as
+cancelled, saying where the column really is — or, when the column is no longer shown, that it is hidden, with focus on
+its checkbox, or on the shown group's tab stop if it left the dialog. A new array of the same column ids keeps it. Any
 other action in the dialog — a checkbox, an arrow pair or a drag of any column, grabbing another column, *Restore
 default*, closing it by any way — first ends the grab as a drop and then acts on that order. Focus stays on the control
 that acted.

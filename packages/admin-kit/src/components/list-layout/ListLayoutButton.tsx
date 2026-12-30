@@ -42,8 +42,10 @@ export interface ListLayoutButtonProps {
  * drop; Escape drops the preview and stores nothing. Any other action — a
  * checkbox, an arrow, a drag, grabbing another column, *Restore default*,
  * closing — first ends the grab as a drop and then acts on that order. When the
- * stored layout changes under a preview, the grab ends as cancelled and the
- * stored layout is drawn.
+ * stored layout or the offered columns change under a preview, the grab ends as
+ * cancelled and the stored layout is drawn; if that no longer shows the held
+ * column, the dialog says it is hidden and focus goes to its checkbox, or to
+ * the shown group's tab stop when the column left the dialog.
  *
  * A control that cannot act now (*Restore default* with no own layout, an
  * arrow at an edge) is `aria-disabled`, not `disabled`: it is often the very
@@ -78,6 +80,7 @@ function ListLayoutDialog({
     [],
   );
   const checkboxes = useRef(new Map<string, HTMLInputElement | null>());
+  const handles = useRef(new Map<string, HTMLElement | null>());
   const [focusAfter, setFocusAfter] = useState<string | null>(null);
 
   const shown = useMemo(() => layout.entries.filter((e) => e.shown), [layout.entries]);
@@ -115,11 +118,23 @@ function ListLayoutDialog({
     onPreview: (next): void => layout.preview(next === null ? null : next.map((entry) => entry.id)),
   });
 
+  // The held column's label as last drawn, for a sentence after it left the dialog.
+  const heldLabel = useRef('');
+  const held = layout.entries.find((entry) => entry.id === reorder.grabbedId);
+  if (held) heldLabel.current = held.label;
+
   // The stored layout changed under the held column: its preview is void, so the grab ends.
-  const { endGrab } = reorder;
+  const { endGrab, grabbedId, activeId } = reorder;
   useLayoutEffect(() => {
-    if (reorder.grabbedId !== null && !layout.previewing) endGrab('cancel');
-  }, [reorder.grabbedId, layout.previewing, endGrab]);
+    if (grabbedId === null || layout.previewing) return;
+    // Says where the column is, when it is still shown.
+    endGrab('cancel');
+    if (shown.some((entry) => entry.id === grabbedId)) return;
+    // Not shown now: no position is true, and its handle is gone with focus on it.
+    say(t('listLayout.announce.hidden', { label: heldLabel.current }));
+    if (layout.entries.some((entry) => entry.id === grabbedId)) setFocusAfter(grabbedId);
+    else if (activeId !== null) handles.current.get(activeId)?.focus();
+  }, [grabbedId, layout.previewing, layout.entries, shown, activeId, endGrab, say, t]);
 
   const close = useCallback((): void => {
     endGrab('drop');
@@ -227,7 +242,10 @@ function ListLayoutDialog({
                   )}
                 >
                   <button
-                    ref={handleRef}
+                    ref={(element): void => {
+                      handleRef(element);
+                      handles.current.set(entry.id, element);
+                    }}
                     {...handleProps}
                     className="inline-flex min-h-11 min-w-11 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9 sm:min-w-9"
                   >
