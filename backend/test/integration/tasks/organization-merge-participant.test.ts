@@ -93,6 +93,22 @@ describe('Organization merge — the tasks participant', () => {
         .map((taskId) => ({ task_id: taskId!, record_id: outcome.survivorId }))
         .sort((a, b) => a.task_id.localeCompare(b.task_id)),
     );
+    // The audit entries name the loser and the consumed links by id, never an Organization by name.
+    const audit = await mergeSql<Array<{ state: { loserId: string; ids: string[] } }>>(
+      h,
+      `select "state_after" as "state" from "audit_log_entries" where "action" = 'task.merge_reassign' and "object_id" = ?`,
+      [outcome.survivorId],
+    );
+    expect(audit.length).toBeGreaterThan(0);
+    expect(audit.flatMap((row) => row.state.ids)).toHaveLength(3);
+    const names = await mergeSql<Array<{ name: string }>>(h, `select "name" from "organizations" where "id" = any(?::uuid[])`, [
+      `{${outcome.survivorId},${outcome.loserId}}`,
+    ]);
+    expect(names).toHaveLength(2);
+    for (const { state } of audit) {
+      expect(state.loserId).toBe(outcome.loserId);
+      for (const { name } of names) expect(JSON.stringify(state)).not.toContain(name);
+    }
     await mergeSql(h, `delete from "tasks" where "id" = any(?::uuid[])`, [`{${Object.values(tasks).join(',')}}`]);
   });
 
