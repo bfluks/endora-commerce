@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { AdminNotificationMessage } from '@endora-commerce/contracts';
 import { projectLinkPath, projectNotificationText, type ProjectNotificationText } from './project-notifier.js';
 import { PROJECT_MERGE_NOTIFICATION_KEYS } from '../merge/project-merge-notifier.js';
+import { recipientText, replacedText } from './project-bulk-service.js';
 
 /**
  * A bell entry of this module is translatable and says no more than the
@@ -34,6 +35,28 @@ const SENTENCES: Record<string, ProjectNotificationText> = {
   'stage deadline': projectNotificationText.stageDeadline('PRJ-000042', 'Design', '2026-10-30', 3),
 };
 
+/** The entries of a bulk change of members (`project-bulk-service.ts`): a title and a body each. */
+const BULK = [recipientText(3), replacedText(3, 'Ada Author')];
+
+describe('the bell entries of a bulk change of members', () => {
+  for (const text of BULK) {
+    it(`${text.titleMessage.key}: keys of both bundles whose English templates, filled, are the sentences`, () => {
+      for (const [message, sentence] of [
+        [text.titleMessage, text.title],
+        [text.bodyMessage, text.body],
+      ] as const) {
+        expect(message.scope).toBe('projects');
+        for (const language of ['en', 'pl'] as const) {
+          const template = bundle(language)[message.key];
+          expect(template, `${language}: ${message.key}`).toBeTypeOf('string');
+          expect(placeholders(template!)).toEqual(Object.keys(message.params ?? {}).sort());
+        }
+        expect(fill(bundle('en')[message.key]!, message)).toBe(sentence);
+      }
+    });
+  }
+});
+
 describe('projectNotificationText', () => {
   it('names the Project by its number and the author by name, nothing else', () => {
     expect(SENTENCES.message!.title).toBe('New message on project PRJ-000042');
@@ -64,6 +87,8 @@ describe('projectNotificationText', () => {
       ...Object.values(SENTENCES).map((text) => text.titleMessage.key),
       // `specs/192-organization-merge/` US6 — the Project merge's two, recorded by `merge/project-merge-notifier.ts`.
       ...PROJECT_MERGE_NOTIFICATION_KEYS,
+      // `specs/228-bulk-owner-reassignment/` — the two entries of a bulk change of members.
+      ...BULK.flatMap((text) => [text.titleMessage.key, text.bodyMessage.key]),
     ]);
     for (const language of ['en', 'pl'] as const) {
       const shipped = Object.keys(bundle(language)).filter((key) => key.startsWith('notifications.'));

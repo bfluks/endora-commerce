@@ -28,7 +28,7 @@ const person = (id: string, lastName: string): AdminUserRecord =>
 
 function harness(replaceMembers: (id: string) => Promise<unknown>) {
   const log = { warn: vi.fn() };
-  const record = vi.fn(async () => undefined);
+  const record = vi.fn(async (_entry: { targetAdminUserId: string }) => undefined);
   const deps = {
     emFactory: () => ({ execute: vi.fn() }) as never,
     projects: { replaceMembers: vi.fn(async (id: string) => replaceMembers(id)) },
@@ -77,7 +77,7 @@ describe('ProjectBulkService', () => {
       { id: P3, outcome: 'skipped', reason: 'could_not_change' },
     ]);
     expect(log.warn).toHaveBeenCalledWith(expect.objectContaining({ err: off, projectId: P2, notTried: 2 }), expect.any(String));
-    expect(record.mock.calls.map(([entry]) => (entry as { targetAdminUserId: string }).targetAdminUserId)).toEqual([B, A]);
+    expect(record.mock.calls.map(([entry]) => entry.targetAdminUserId)).toEqual([B, A]);
   });
 
   it('fails the request as a single change would when the module is off before anything moved', async () => {

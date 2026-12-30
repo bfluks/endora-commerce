@@ -272,25 +272,25 @@ FR-010, FR-024, FR-029.
 
 **Needs**: 2a. **Conflicts**: `feat/223-pr4-computed-value` changes `PRJ/src/backend/index.ts`.
 
-- [ ] T070 [US4] Failing `BT/integration/projects/replace-members.test.ts`: B gets B's and A's roles, an archived one
+- [x] T070 [US4] Failing `BT/integration/projects/replace-members.test.ts`: B gets B's and A's roles, an archived one
   included; an inactive C stays and does not block; the ids of members who stay are kept; a project without members
   gets B without a role; one already as asked writes nothing; the project is locked against a role being deleted
   meanwhile.
-- [ ] T071 [US4] `replaceMembers` in `PRJ/src/backend/services/project-service.ts` (R-11), and in
+- [x] T071 [US4] `replaceMembers` in `PRJ/src/backend/services/project-service.ts` (R-11), and in
   `project-writer-completeness.test.ts`.
-- [ ] T072 [US4] **(Q-12)** Failing cases in the same file: a B without `projects:read`, or limited and without reach of
+- [x] T072 [US4] **(Q-12)** Failing cases in the same file: a B without `projects:read`, or limited and without reach of
   one of the organisations, or of a project that has none, is `recipient_no_record_access`; saving members by hand is as
   before.
-- [ ] T073 [US4] **(Q-12)** The check "B can open the project", composed from
+- [x] T073 [US4] **(Q-12)** The check "B can open the project", composed from
   `PRJ/src/backend/domain/visibility-rule.ts`, asked with B as a member.
-- [ ] T074 [US4] Failing `BT/contract/projects/projects-bulk.contract.test.ts`: permissions, equal answers for hidden,
+- [x] T074 [US4] Failing `BT/contract/projects/projects-bulk.contract.test.ts`: permissions, equal answers for hidden,
   deleted and unknown, holders' counts.
-- [ ] T075 [US4] `PRJ/src/backend/services/project-bulk-service.ts`, the two routes, `PROJECT_ACCESS_READERS`.
-- [ ] T076 [US5] Failing case first in `replace-members.test.ts`: one entry per person. Then the digest entries, linking
+- [x] T075 [US4] `PRJ/src/backend/services/project-bulk-service.ts`, the two routes, `PROJECT_ACCESS_READERS`.
+- [x] T076 [US5] Failing case first in `replace-members.test.ts`: one entry per person. Then the digest entries, linking
   to `/projects?memberId=me`.
-- [ ] T077 [P] Failing cases first: the bulk mark in the history, the sentinel, the off-state. Then `ProjectHistory.tsx`
+- [x] T077 [P] Failing cases first: the bulk mark in the history, the sentinel, the off-state. Then `ProjectHistory.tsx`
   and the audit keys.
-- [ ] T078 Close (contracts, projects).
+- [x] T078 Close (contracts, projects).
 
 **Verification**: roles, B's check and locks, integration layer; answers, contract layer. FR-003, FR-008, FR-009,
 FR-025, FR-029.

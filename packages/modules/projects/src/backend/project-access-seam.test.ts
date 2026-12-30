@@ -101,10 +101,15 @@ const RULE_SCOPED_READ_LEDGER: Readonly<Record<string, number>> = {
   'services/project-access.ts': 18,
   'services/project-asset-references.ts': 5,
   'services/project-audit-references.ts': 1,
+  // `specs/228-bulk-owner-reassignment/` §1.3: the holders of a selection, keyed by the ids `visibleIds` handed back.
+  'services/project-bulk-service.ts': 2,
   'services/project-read-service.ts': 29,
   // 18 since `specs/223-project-value-and-parties/` FR-028: `organization_role_set` reads and writes
   // the role of one pair of the Project the parent Command loaded through `ProjectAccess` and locked.
-  'services/project-service.ts': 18,
+  // 22 since `specs/228-bulk-owner-reassignment/` (R-11): `replaceMembers` reads the Members with their
+  // Roles and the Organizations of the Project it loaded through `ProjectAccess` and locked, and deletes
+  // and adds Members of that Project only.
+  'services/project-service.ts': 22,
   'services/record-project-service.ts': 1,
   'services/role-service.ts': 3,
   // 13 since issue #462: `interruptedClaims` (the probe's row source) and `expire` (its update) read

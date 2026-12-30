@@ -7524,6 +7524,24 @@
         }
       }
     },
+    "/api/v1/admin/projects/bulk/members/holders": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/projects/bulk/members/replace": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/admin/projects/custom-field-filters": {
       "get": {
         "responses": {
