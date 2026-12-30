@@ -52,13 +52,80 @@ export interface PlacementStockSnapshot {
 }
 
 /**
+ * What one candidate warehouse holds for one product (and variant) of a
+ * basket, under the write lock
+ * {@link InventoryReservationApplyPort.lockStockForPlacement} took — the same
+ * published record as {@link PlacementStockSnapshot}, keyed by the line it
+ * answers, and never the managed `stock_levels` row (D-77's first narrowing).
+ *
+ * `available` is `onHand - reserved` as the locking read returned it, and `0`
+ * for a warehouse that holds no row for the line: an absent row and a row at
+ * zero are the same answer to *"how many can I promise"*.
+ */
+export interface PlacementLineStockSnapshot {
+  readonly productId: string;
+  readonly variantId: string | null;
+  /**
+   * The variant of the stock row the line draws on (issue #3558): the line's own, or `null` while
+   * the product's variants share its stock. **Two lines with the same product and the same
+   * `stockVariantId` draw on the same pieces**, so a caller that plans line by line counts them
+   * together under this key, not under `variantId`. Absent from an implementation made before it:
+   * the row is then the line's own.
+   */
+  readonly stockVariantId?: string | null;
+  readonly warehouseId: string;
+  readonly available: number;
+}
+
+/**
+ * One order whose allocations {@link InventoryReservationApplyPort.consumeForOrderItems} takes off
+ * the stock (issue #3841): its lines, as `orders` holds them, and the source systems that hold a
+ * `synced` external reference of it.
+ */
+export interface StockConsumeOrder {
+  readonly orderId: string;
+  readonly items: ReadonlyArray<{ orderItemId: string; productId: string; variantId: string | null }>;
+  /** The systems with a `synced` external reference on the order; empty when there is none. */
+  readonly syncedSystems: readonly string[];
+}
+
+/** What consuming one order did. */
+export interface StockConsumeOrderResult {
+  readonly orderId: string;
+  /** Allocations taken off the stock. */
+  readonly consumed: number;
+  /** Pieces those allocations held. */
+  readonly units: number;
+  /** Allocations left to a stock synchronisation's next run, untouched. */
+  readonly leftToStockRun: number;
+  /** Pieces taken off per order line, for the lines that had any. */
+  readonly lines: ReadonlyArray<{ orderItemId: string; units: number }>;
+}
+
+/**
+ * One product's on-hand change made by a consumption, announced after the caller's commit through
+ * {@link InventoryReservationApplyPort.announceConsumed}. A published record of the change, which
+ * the caller passes back unread.
+ */
+export interface ConsumedStockChange {
+  readonly productId: string;
+  readonly warehouseId: string;
+  readonly variantId: string | null;
+  /** What counted for the product over every warehouse before, and after. */
+  readonly before: number;
+  readonly after: number;
+  readonly cumulativeBefore: number;
+}
+
+/**
  * Container name: `inventoryReservationApplyPort`. Owner: `inventory`.
  *
  * The stock reservation order placement performs, run on the **caller's**
- * `EntityManager` (D-169). `orders` is the one consumer, and the four methods
- * are the four steps of one protocol: lock the candidates, apply the plan,
- * record the allocations once the order items exist, and release them if the
- * order is later cancelled.
+ * `EntityManager` (D-169). `orders` is the one consumer, and the methods are
+ * the four steps of one protocol: lock the candidates of the whole basket
+ * ({@link InventoryReservationApplyPort.lockStockForPlacement}), apply each
+ * line's plan, record the allocations once the order items exist, and release
+ * them if the order is later cancelled.
  *
  * **The seam is not a defect in the design, it *is* the design.**
  * `stock_allocations_order_item_fk` (`stock_allocations.order_item_id` ->
@@ -105,11 +172,48 @@ export interface PlacementStockSnapshot {
  */
 export interface InventoryReservationApplyPort {
   /**
+   * Lock the row of every basket line in every candidate warehouse under
+   * `PESSIMISTIC_WRITE`, with **one** ordered read, and answer what each holds
+   * (issue #2898).
+   *
+   * The rows are locked ascending by (product, variant with no variant first,
+   * warehouse) — the order a stock synchronisation's completion and
+   * {@link InventoryReservationApplyPort.releaseForOrderItems} take
+   * `stock_levels` rows in, so none of the three waits for a row another holds
+   * while holding one that other needs. Every candidate row of every line is
+   * locked, whether or not the plan ends up touching it: the lock order has to
+   * be fixed before the plan exists. The values are the ones read under the
+   * lock, never an earlier read the identity map still holds.
+   *
+   * One entry per distinct `(productId, variantId)` of `lines` and warehouse of
+   * `warehouseIds`, in that lock order; a warehouse with no row for the line
+   * answers `available: 0`, and no row is created here. A line listed twice is
+   * answered once: what the first of two lines of the same product reserves is
+   * the caller's to take off before it plans the second, as the figure is read
+   * once. `em` is required and must be inside the caller's open transaction
+   * (D-169): the lock is held until the order commits, and
+   * {@link InventoryReservationApplyPort.reserveForPlacement} on the same `em`
+   * writes to the rows read here without reading them again. Called again on an
+   * `em` that has reserved since, it flushes that `em` first, so the answer
+   * includes the reservation.
+   *
+   * A very large basket is read in several statements of at most 1000 lines,
+   * issued in the same order, so the bind parameters stay far below
+   * PostgreSQL's limit and the lock order holds across them.
+   */
+  lockStockForPlacement(
+    em: EntityManager,
+    input: {
+      lines: ReadonlyArray<{ productId: string; variantId: string | null }>;
+      warehouseIds: readonly string[];
+    },
+  ): Promise<PlacementLineStockSnapshot[]>;
+  /**
    * Lock the line's row in each candidate warehouse under
    * `PESSIMISTIC_WRITE` and answer what each holds.
    *
-   * `em` is **required** (D-169). Its one caller is `placeOrder`, which always
-   * passes the `EntityManager` its own transaction runs on; an optional
+   * `em` is **required** (D-169). Its one caller was `placeOrder`, which always
+   * passed the `EntityManager` its own transaction runs on; an optional
    * parameter is what lets the same method double as a standalone read, and
    * that is a lie about a lock whose whole content is that it is held until the
    * order commits. The standalone read is a different method on a different
@@ -117,6 +221,13 @@ export interface InventoryReservationApplyPort {
    *
    * One entry per requested warehouse, in the order requested, so the caller
    * can zip it against the channel binding it already holds.
+   *
+   * Placement no longer calls it: locked one line at a time, a basket's rows
+   * are not taken in one order. It stays for the deprecation release a stable
+   * port method is removed after (`specs/conventions/contract-surface.md`), and
+   * answers through the same ordered read as `lockStockForPlacement`.
+   *
+   * @deprecated since 0.117.0; use {@link InventoryReservationApplyPort.lockStockForPlacement} instead.
    */
   lockAvailabilityForPlacement(
     em: EntityManager,
@@ -131,9 +242,11 @@ export interface InventoryReservationApplyPort {
    * named warehouse, opening a row at `onHand = 0` where the line has none.
    *
    * Runs on the same `em` as the lock above, and is the write that lock exists
-   * to protect. It is not flushed here: the caller's transaction flushes it
-   * beside the order items whose foreign key holds the allocation rows, which
-   * is the statement order the reservation has always had.
+   * to protect: a row that lock read is written without being read again, and
+   * a row it found absent is opened here. It is not flushed here: the caller's
+   * transaction flushes it beside the order items whose foreign key holds the
+   * allocation rows, which is the statement order the reservation has always
+   * had.
    */
   reserveForPlacement(
     em: EntityManager,
@@ -151,6 +264,11 @@ export interface InventoryReservationApplyPort {
    * Called **after** the order items are flushed and required to be:
    * `stock_allocations_order_item_fk` is `on delete restrict`, so the row
    * cannot exist before its order item does.
+   *
+   * `productId` and `variantId` are the order line's (issue #3558): with them
+   * the row records which stock row holds the reservation, so its release finds
+   * that row even after the product began to count stock per variant. Without
+   * them the release falls back to the line's own (product, variant, warehouse).
    */
   recordAllocationsForOrderItems(
     em: EntityManager,
@@ -160,6 +278,8 @@ export interface InventoryReservationApplyPort {
         warehouseId: string;
         quantity: number;
         isBackorder: boolean;
+        productId?: string;
+        variantId?: string | null;
       }>;
     },
   ): Promise<void>;
@@ -173,10 +293,26 @@ export interface InventoryReservationApplyPort {
    * transaction from placement's, and required for the same reason: the
    * counter decrement and the `released_at` stamp are one operation.
    *
+   * **`em` must be inside an open transaction** (`em.transactional(…)`), since
+   * `specs/219-erp-stock-sync/`: the allocations and the stock rows are read
+   * `for update`, and MikroORM refuses a pessimistic lock outside a
+   * transaction. The allocations are locked ascending by id and the stock rows
+   * ascending by (product, variant, warehouse) — the order a stock
+   * synchronisation's completion and an order placement take them in.
+   *
+   * Each allocation is given back to the row it was reserved on, whatever the
+   * product's stock is shared by today (issue #3558).
+   *
    * The caller passes the line's product and variant because `stock_allocations`
    * records the warehouse and the order item and not the product; resolving it
    * here would mean this module reading `order_items`, which belongs to
    * `orders`.
+   *
+   * **`syncedSystems`** (issue #3841) — passed for a sent order only: the systems with a `synced`
+   * external reference on it. An allocation {@link InventoryReservationApplyPort.consumeForOrderItems}
+   * leaves to a stock run is then not released either, and counted in `leftToStockRun`: that
+   * system's figure already lacks the pieces, and its next completed run releases the allocation.
+   * Absent, every allocation still held is released, as before.
    */
   releaseForOrderItems(
     em: EntityManager,
@@ -186,6 +322,54 @@ export interface InventoryReservationApplyPort {
         productId: string;
         variantId: string | null;
       }>;
+      syncedSystems?: readonly string[];
     },
-  ): Promise<{ released: number }>;
+  ): Promise<{ released: number; leftToStockRun?: number }>;
+  /**
+   * Take the pieces of every un-released allocation of the named orders off the stock, because
+   * they left the warehouse with the order (issue #3841): `onHand` and `reserved` both go down by
+   * the allocation's quantity, each clamped at 0 as the release clamps, and the allocation is
+   * stamped `consumed_at` and `released_at` with one instant. What can be ordered,
+   * `max(0, onHand − reserved)`, therefore never rises.
+   *
+   * Once per allocation: an allocation already released — by a cancellation or a stock
+   * synchronisation — or already consumed is not touched, and a second run takes nothing.
+   *
+   * **Left to the stock run.** An allocation is not consumed when its order has a `synced`
+   * external reference from a system that has completed a stock synchronisation of the
+   * allocation's warehouse: that system's figure already accounts for the order, and its next run
+   * releases the allocation.
+   *
+   * `reserved` comes off the row the allocation was reserved on, and `onHand` off the row the
+   * product's stock mode counts — the product's own row while its variants share it — so an order
+   * reserved on a variant's row before the upgrade is taken off the stock that counts.
+   *
+   * **`em` must be inside an open transaction.** The products' stock mode is held shared first, as
+   * a placement holds it, then the allocations are locked ascending by id, then the stock rows
+   * ascending by (product, variant, warehouse) — the order a placement and a synchronisation's
+   * completion take them in. Several orders may be passed at once; the locks are still taken in one
+   * statement each.
+   *
+   * `changes` holds one entry per product whose on-hand changed; pass it to
+   * {@link InventoryReservationApplyPort.announceConsumed} once the transaction has committed.
+   */
+  consumeForOrderItems(
+    em: EntityManager,
+    input: { orders: readonly StockConsumeOrder[] },
+  ): Promise<{ orders: StockConsumeOrderResult[]; changes: ConsumedStockChange[] }>;
+  /**
+   * Announce what a committed {@link InventoryReservationApplyPort.consumeForOrderItems} changed:
+   * one `inventory.adjusted.v1` per product, with what counted before, so a product's low-stock
+   * alert fires once for a sending however many allocations it had. Back in stock cannot fire on
+   * a decrease.
+   */
+  announceConsumed(input: { changes: readonly ConsumedStockChange[] }): Promise<void>;
+  /**
+   * Tells whoever waits for one of these products that an order can take it again (issue #377).
+   *
+   * Call it **after** the transaction of {@link InventoryReservationApplyPort.releaseForOrderItems}
+   * has committed: the messages go out from a queue, which reads the stock itself. It never throws;
+   * a message that cannot be sent is in the log.
+   */
+  announceRelease(input: { productIds: readonly string[] }): Promise<void>;
 }

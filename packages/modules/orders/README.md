@@ -33,18 +33,18 @@ Everything below is a **peer** dependency, so the application resolves exactly o
 - `@endora-commerce/mod-carts`
 - `@endora-commerce/mod-credit-limits`
 - `@endora-commerce/mod-inventory`
-- `@endora-commerce/mod-invoices`
 - `@endora-commerce/mod-promotions`
 - `@endora-commerce/platform`
 
 **Third-party**
 
-- `@mikro-orm/core` ^6
-- `@mikro-orm/migrations` ^6
-- `@mikro-orm/postgresql` ^6
-- `bullmq` ^5
+- `@mikro-orm/core` ^7.2.11
+- `@mikro-orm/decorators` ^7.2.11
+- `@mikro-orm/migrations` ^7.2.11
+- `@mikro-orm/postgresql` ^7.2.11
+- `bullmq` ^6
 - `fastify` ^5.11.0
-- `ioredis` ^5
+- `ioredis` ^6
 - `lucide-react` ^1 — *optional*
 - `react` ^19 — *optional*
 - `react-router-dom` ^7 — *optional*

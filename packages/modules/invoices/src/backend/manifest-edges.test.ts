@@ -12,9 +12,26 @@ import { manifest } from '../manifest.js';
  * would put the dependency back the wrong way round.
  */
 describe('invoices manifest', () => {
-  it('names only the invoice ledger among its non-binding edges', () => {
+  it('names the invoice ledger, payments and returns among its non-binding edges', () => {
+    // `payments` (issue #417): an invoice records as paid what was captured.
+    // `returns` (issue #428): and deducts what a settled return refunded outside it;
+    // (issue #2754) and issues the corrections a complaint waits for after a VAT invoice;
+    // (issue #2903) and a VAT invoice waits for a return being settled.
     expect((manifest.nonBindingDependencies ?? []).map((edge) => edge.moduleId)).toEqual([
       'invoice_ledger',
+      'payments',
+      'returns',
+      'returns',
+      'returns',
+      // Issue #3387 — and sends its e-mail also to the payer's people.
+      'related_payers',
+    ]);
+    expect(
+      (manifest.nonBindingDependencies ?? []).filter((edge) => edge.moduleId === 'returns').map((edge) => [edge.name, edge.kind]),
+    ).toEqual([
+      ['returnRefundReadPort', 'degrades-without'],
+      ['returnCaseCommandPort', 'degrades-without'],
+      ['unfinishedSettlementReadPort', 'degrades-without'],
     ]);
   });
 });

@@ -5,6 +5,12 @@ import {
   duplicateFeedTemplateRequestSchema,
   feedTemplatePreviewRequestSchema,
   updateFeedTemplateRequestSchema,
+  type FeedTemplate,
+  type FeedTemplateField,
+  type FeedTemplateListResponse,
+  type FeedTemplateResponse,
+  type FeedTemplateUpdateResponse,
+  type ImportFeedTemplateResponse,
 } from '@endora-commerce/contracts';
 import { PRODUCT_FEEDS_READ_PERMISSION, PRODUCT_FEEDS_WRITE_PERMISSION } from '../manifest.js';
 import { parseOrThrow } from './routes.admin.js';
@@ -19,6 +25,7 @@ import {
 } from './services/field-source-catalogue.js';
 import type { TemplatePreviewService } from './services/template-preview.service.js';
 import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
+import type { ProductFeedViewer } from './product-visibility-refusal.js';
 
 /**
  * Feed template admin surface — feature 067 (contracts/admin-templates.md §1).
@@ -48,6 +55,12 @@ import type { RequireAdminFactory } from '@endora-commerce/platform/kernel';
 
 export interface ProductFeedsTemplateRoutesDeps {
   requireAdmin: RequireAdminFactory;
+  /**
+   * Spec 202 FR-106 (D29, TM-22) — the acting administrator's narrower for the template preview: a
+   * product or variant they cannot see answers as one that does not exist. Asked first in the
+   * handler; a failure is not caught.
+   */
+  viewer: Pick<ProductFeedViewer, 'narrowerFor'>;
   templates: FeedTemplateService;
   /** Export/import of the portability document (FR-012 – FR-018). */
   io: FeedTemplateIoService;
@@ -67,7 +80,12 @@ export interface ProductFeedsTemplateRoutesDeps {
  */
 const IMPORT_BODY_LIMIT_BYTES = 512 * 1024;
 
-const idParamsSchema = z.object({ id: z.string().uuid() });
+/**
+ * Ids are not checked for shape here: a malformed id names no record, so the
+ * service answers it exactly as it answers an unknown one — a `404`, before any
+ * read (issue #781) — where a params schema would answer `400`.
+ */
+const idParamsSchema = z.object({ id: z.string() });
 
 /** `W/"<id>:<version>"`, and tolerant of a bare `"<version>"` (Postel). */
 export function parseTemplateIfMatch(request: FastifyRequest): number | null {
@@ -79,7 +97,8 @@ export function parseTemplateIfMatch(request: FastifyRequest): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function toFieldDto(field: TemplateView['fields'][number]): Record<string, unknown> {
+/** The published `feedTemplateFieldSchema` (issue #599). */
+function toFieldDto(field: TemplateView['fields'][number]): FeedTemplateField {
   return {
     id: field.id,
     outputName: field.outputName,
@@ -96,10 +115,16 @@ function toFieldDto(field: TemplateView['fields'][number]): Record<string, unkno
   };
 }
 
+/** The published `feedTemplateSchema`; without `fields`, the list row (issue #599). */
+export function toTemplateDto(view: TemplateView, options: { includeFields: true }): FeedTemplate;
+export function toTemplateDto(
+  view: TemplateView,
+  options: { includeFields: false },
+): Omit<FeedTemplate, 'fields'>;
 export function toTemplateDto(
   view: TemplateView,
   options: { includeFields: boolean },
-): Record<string, unknown> {
+): FeedTemplate | Omit<FeedTemplate, 'fields'> {
   const { template } = view;
   return {
     id: template.id,
@@ -129,7 +154,7 @@ export async function registerProductFeedsTemplateRoutes(
   const read = { preHandler: deps.requireAdmin(PRODUCT_FEEDS_READ_PERMISSION) };
   const write = { preHandler: deps.requireAdmin(PRODUCT_FEEDS_WRITE_PERMISSION) };
 
-  app.get('/api/v1/admin/feed-templates', read, async (_request, reply) => {
+  app.get<{ Reply: FeedTemplateListResponse }>('/api/v1/admin/feed-templates', read, async (_request, reply) => {
     const views = await deps.templates.list();
     return reply.send({ data: views.map((view) => toTemplateDto(view, { includeFields: false })) });
   });
@@ -144,7 +169,7 @@ export async function registerProductFeedsTemplateRoutes(
   // Portability (FR-012 – FR-018, contracts/template-portability.md)
   // ---------------------------------------------------------------------------
 
-  app.post(
+  app.post<{ Reply: ImportFeedTemplateResponse }>(
     '/api/v1/admin/feed-templates/import',
     { ...write, bodyLimit: IMPORT_BODY_LIMIT_BYTES },
     async (request, reply) => {
@@ -174,7 +199,7 @@ export async function registerProductFeedsTemplateRoutes(
       .send(serialized);
   });
 
-  app.get('/api/v1/admin/feed-templates/:id', read, async (request, reply) => {
+  app.get<{ Reply: FeedTemplateResponse }>('/api/v1/admin/feed-templates/:id', read, async (request, reply) => {
     const { id } = parseOrThrow(idParamsSchema, request.params);
     const view = await deps.templates.view(id);
     return reply
@@ -182,13 +207,13 @@ export async function registerProductFeedsTemplateRoutes(
       .send({ data: toTemplateDto(view, { includeFields: true }) });
   });
 
-  app.post('/api/v1/admin/feed-templates', write, async (request, reply) => {
+  app.post<{ Reply: FeedTemplateResponse }>('/api/v1/admin/feed-templates', write, async (request, reply) => {
     const body = parseOrThrow(createFeedTemplateRequestSchema, request.body ?? {});
     const view = await deps.templates.create(body);
     return reply.status(201).send({ data: toTemplateDto(view, { includeFields: true }) });
   });
 
-  app.put('/api/v1/admin/feed-templates/:id', write, async (request, reply) => {
+  app.put<{ Reply: FeedTemplateUpdateResponse }>('/api/v1/admin/feed-templates/:id', write, async (request, reply) => {
     const { id } = parseOrThrow(idParamsSchema, request.params);
     const body = parseOrThrow(updateFeedTemplateRequestSchema, request.body ?? {});
     const query = (request.query ?? {}) as Record<string, unknown>;
@@ -202,12 +227,16 @@ export async function registerProductFeedsTemplateRoutes(
       .send({ data: toTemplateDto(view, { includeFields: true }), warnings });
   });
 
-  app.post('/api/v1/admin/feed-templates/:id/duplicate', write, async (request, reply) => {
-    const { id } = parseOrThrow(idParamsSchema, request.params);
-    const body = parseOrThrow(duplicateFeedTemplateRequestSchema, request.body ?? {});
-    const view = await deps.templates.duplicate(id, body.name);
-    return reply.status(201).send({ data: toTemplateDto(view, { includeFields: true }) });
-  });
+  app.post<{ Reply: FeedTemplateResponse }>(
+    '/api/v1/admin/feed-templates/:id/duplicate',
+    write,
+    async (request, reply) => {
+      const { id } = parseOrThrow(idParamsSchema, request.params);
+      const body = parseOrThrow(duplicateFeedTemplateRequestSchema, request.body ?? {});
+      const view = await deps.templates.duplicate(id, body.name);
+      return reply.status(201).send({ data: toTemplateDto(view, { includeFields: true }) });
+    },
+  );
 
   app.delete('/api/v1/admin/feed-templates/:id', write, async (request, reply) => {
     const { id } = parseOrThrow(idParamsSchema, request.params);
@@ -233,8 +262,10 @@ export async function registerProductFeedsTemplateRoutes(
       ],
     },
     async (request, reply) => {
+      // Spec 202 FR-106 — first, before the body and any read: a failure is a 5xx (TM-22).
+      const narrower = await deps.viewer.narrowerFor(request);
       const body = parseOrThrow(feedTemplatePreviewRequestSchema, request.body ?? {});
-      const result = await deps.preview.preview(body);
+      const result = await deps.preview.preview(body, narrower);
       return reply.header('Cache-Control', 'private, no-store').send({ data: result });
     },
   );

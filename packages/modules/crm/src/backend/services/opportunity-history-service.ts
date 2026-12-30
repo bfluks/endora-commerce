@@ -1,13 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
-import {
-  ERROR_CODES,
-  type AdminUserReadPort,
-  type OpportunityHistoryQuery,
-  type OpportunityHistoryResponse,
-  type OpportunityReference,
-} from '@endora-commerce/contracts';
-import { HttpError } from '@endora-commerce/platform/http';
-import type { AuditPort } from '@endora-commerce/platform/kernel';
+import type { AdminUserReadPort, OpportunityHistoryQuery, OpportunityHistoryResponse } from '@endora-commerce/contracts';
+import { readRecordHistory, withoutCustomFields, type AuditPort } from '@endora-commerce/platform/kernel';
+import { CrmOpportunityValueChange } from '../entities/crm-opportunity-value-change.entity.js';
 import { loadOpportunity } from './opportunity-access.js';
 import type { ReferenceService } from './reference-service.js';
 
@@ -19,6 +13,12 @@ export interface OpportunityHistoryServiceDeps {
   adminUsers: AdminUserReadPort;
   /** What the tokens of an audited text name, for the reader. */
   references: Pick<ReferenceService, 'resolveMany'>;
+  /**
+   * Feature 162 (owner ruling P2 = a) — whether the caller may read custom
+   * fields (`custom_fields:read`). Without it, no entry serves the
+   * Opportunity's custom-field values.
+   */
+  mayReadCustomFields: () => Promise<boolean>;
 }
 
 /** The audited keys that hold a text which may carry reference tokens. */
@@ -34,34 +34,6 @@ function textsOf(state: unknown): string[] {
 
 /** The object type every Command about an Opportunity, or anything hanging on it, is recorded under. */
 export const OPPORTUNITY_AUDIT_OBJECT_TYPE = 'crm_opportunity';
-
-/** The most the audit port answers in one read (`AuditPort.query`), whatever is asked. */
-const AUDIT_QUERY_CAP = 500;
-
-/**
- * How far back a history reaches. The audit port answers the newest entries of
- * an object, capped, and takes no offset, so the pages are cut from one capped
- * read — and the history serves **one entry fewer than the cap**: a read that
- * comes back full then proves there is an earlier entry, and the last page
- * says so (`truncated`) instead of ending as if it were the whole of it.
- */
-export const HISTORY_REACH = AUDIT_QUERY_CAP - 1;
-
-function encodeCursor(offset: number): string {
-  return Buffer.from(JSON.stringify({ o: offset }), 'utf8').toString('base64url');
-}
-
-function decodeCursor(cursor: string | undefined): number {
-  if (!cursor) return 0;
-  try {
-    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as { o?: unknown };
-    if (typeof parsed.o === 'number' && Number.isInteger(parsed.o) && parsed.o >= 0) return parsed.o;
-  } catch {
-    // Falls through to the refusal below: a cursor is opaque, and one this
-    // service did not issue is a malformed request rather than "page one".
-  }
-  throw new HttpError(400, ERROR_CODES.VALIDATION_FAILED, 'The cursor is not one this history issued.');
-}
 
 /**
  * The change history of an Opportunity
@@ -82,14 +54,28 @@ function decodeCursor(cursor: string | undefined): number {
  * Served to `crm:read`, not `audit_log:read`: a Sales Rep reads what happened
  * to their Opportunity without being given the platform's whole audit log.
  *
+ * **The values come from the Opportunity's own store** (issue #470, D-288).
+ * Since #470 an entry names what a write changed (`changedFields`,
+ * `changedCustomFields`) and points at a `crm_opportunity_value_changes` row
+ * by `valueChangeId`; the row is read by this Opportunity's id, after the
+ * Opportunity was loaded through the scoped EntityManager, and its values are
+ * served in place of the names. Entries written before #470 still carry their
+ * values in the audit row and are served as they are: nothing rewrites them.
+ *
  * **A text is returned as it was audited, tokens and all**, with what its
  * tokens name beside it — resolved now, for this reader, under the rule every
  * other text of the module is read by (User Story 18; research N-M6). The
  * audit entry itself is never rewritten.
  *
- * **A history that is cut says that it is.** Past `HISTORY_REACH` entries there
+ * **A history that is cut says that it is.** Past the reach of every record
+ * history (`readRecordHistory`) there
  * is no next page; the last page then carries `truncated: true`. `hasMore`
  * keeps its one meaning — a next page exists and `cursor` asks for it.
+ *
+ * **Custom-field values need `custom_fields:read`** (feature 162, owner ruling
+ * P2 = a). `crm:read`'s `requires` is advisory, so a reader may hold it alone;
+ * for that reader every entry's `before` and `after` are served without
+ * `customFieldValues`, decided here, server-side, once per page.
  *
  * The `action` of an entry is the Command's (`crm.opportunity.transition`); the
  * Admin UI labels it with `auditLog.<action>` from this module's bundle.
@@ -101,58 +87,65 @@ export class OpportunityHistoryService {
     opportunityId: string,
     query: OpportunityHistoryQuery,
   ): Promise<OpportunityHistoryResponse> {
-    const offset = decodeCursor(query.cursor);
-    const opportunity = await loadOpportunity(this.deps.emFactory(), opportunityId);
-
-    // Newest first, from the port. One row more than the page tells whether
-    // there is another page; nothing is asked beyond the port's own cap.
-    const wanted = Math.min(offset + query.limit + 1, AUDIT_QUERY_CAP);
-    const read = await this.deps.auditLog.query({
+    const em = this.deps.emFactory();
+    const opportunity = await loadOpportunity(em, opportunityId);
+    const page = await readRecordHistory(this.deps, {
       objectType: OPPORTUNITY_AUDIT_OBJECT_TYPE,
       objectId: opportunity.id,
-      limit: wanted,
-    });
-    const entries = read.slice(0, HISTORY_REACH);
-    const page = entries.slice(offset, offset + query.limit);
-    const hasMore = entries.length > offset + query.limit;
-    // The row past the reach is never served; that it exists is what is said.
-    const truncated = !hasMore && read.length > HISTORY_REACH;
-
-    const actorIds = [...new Set(page.map((entry) => entry.actorAdminUserId).filter((id): id is string => Boolean(id)))];
-    const actors = actorIds.length > 0 ? await this.deps.adminUsers.findByIds(actorIds) : [];
-    const actorNames = new Map(
-      actors.map((admin) => [admin.id, `${admin.firstName} ${admin.lastName}`.trim() || admin.email]),
-    );
-
-    // One resolution for the whole page, as a page of comments has.
-    const texts = page.map((entry) => [...textsOf(entry.stateBefore), ...textsOf(entry.stateAfter)]);
-    const resolved = await this.deps.references.resolveMany(texts.map((list) => list.join('\n')));
-    const referencesOf = (index: number): OpportunityReference[] => resolved[index] ?? [];
-
-    return {
-      data: page.map((entry, index) => {
-        const actorId = entry.actorAdminUserId ?? null;
-        return {
-          id: entry.id,
-          actedAt: entry.actedAt.toISOString(),
-          action: entry.action,
-          // No administrator behind an entry means the system wrote it: a
-          // subscriber following an Order, or an automatic creation.
-          actor:
-            actorId === null
-              ? { kind: 'system', id: null, name: null }
-              : { kind: 'admin', id: actorId, name: actorNames.get(actorId) ?? null },
-          before: entry.stateBefore ?? null,
-          after: entry.stateAfter ?? null,
-          references: referencesOf(index),
-        };
-      }),
-      pagination: {
-        cursor: hasMore ? encodeCursor(offset + query.limit) : null,
-        hasMore,
-        limit: query.limit,
+      query,
+      // By this Opportunity's id, so a pointer to another one's row reads nothing. A row holds a
+      // value for every name its entry carries, `value` as an amount and a currency.
+      valueChanges: async (ids) => {
+        const rows = await em.find(CrmOpportunityValueChange, { opportunityId: opportunity.id, id: { $in: [...ids] } });
+        return new Map(
+          rows.map((row) => [row.id, { before: row.before ?? null, after: row.after ?? null, holdsEveryName: true }]),
+        );
       },
-      truncated,
+      serve: async (entries) => {
+        // One resolution for the whole page, as a page of comments has.
+        const references = await this.deps.references.resolveMany(
+          entries.map((entry) => [...textsOf(entry.before), ...textsOf(entry.after)].join('\n')),
+        );
+        // `customFieldCarry` names keys and reasons, never a value, and stays.
+        const visible = (await this.deps.mayReadCustomFields()) ? (state: unknown) => state : withoutCustomFields;
+        return entries.map((entry, index) => ({
+          before: visible(entry.before),
+          after: visible(entry.after),
+          references: references[index] ?? [],
+        }));
+      },
+    });
+    return this.#withPeople(page);
+  }
+
+  /**
+   * `specs/228-bulk-owner-reassignment/` (FR-029, research R-12) — who held the Opportunity and who
+   * holds it now, by name, for every entry that names an assignee: one lookup for the page, so a
+   * person the screen shows nowhere else is named too, and a bulk entry reads as a single one does.
+   */
+  async #withPeople<T extends { data: Array<{ before: unknown; after: unknown }> }>(page: T): Promise<T> {
+    const named = page.data.map((entry) => assigneesOf(entry.before, entry.after));
+    const ids = [...new Set(named.flat())];
+    if (ids.length === 0) return page;
+    const admins = await this.deps.adminUsers.findByIds(ids);
+    const names = new Map(admins.map((admin) => [admin.id, `${admin.firstName} ${admin.lastName}`.trim() || null]));
+    return {
+      ...page,
+      data: page.data.map((entry, index) => {
+        const people = named[index] ?? [];
+        return people.length === 0 ? entry : { ...entry, people: people.map((id) => ({ adminUserId: id, name: names.get(id) ?? null })) };
+      }),
     };
   }
+}
+
+/** The assignees an entry's states name, as they were and as they are, each once. */
+function assigneesOf(before: unknown, after: unknown): string[] {
+  const ids: string[] = [];
+  for (const state of [before, after]) {
+    if (state === null || typeof state !== 'object' || Array.isArray(state)) continue;
+    const id = (state as Record<string, unknown>)['assignedAdminUserId'];
+    if (typeof id === 'string' && id !== '' && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }

@@ -1,6 +1,9 @@
 import {
   defineModuleManifest,
   defineModuleSettingsManifest,
+  ORDER_HOOKABLE_ACTIONS,
+  toHookableActionDeclaration,
+  type CustomFieldWriteDeclaration,
   type ModuleCliCommand,
 } from '@endora-commerce/contracts';
 import type { ModuleContext } from '@endora-commerce/platform/kernel';
@@ -24,6 +27,10 @@ export const ORDERS_SETTING_CODES = {
   REORDER_ENABLED: 'orders.reorder_enabled',
   /** Feature 038 — extra emails CC'd on every order confirmation in scope. */
   CONFIRMATION_RECIPIENTS: 'orders.confirmation_recipients',
+  /** Issue #3841 — the order status in which the goods have left the warehouse; `completed` always counts. */
+  STOCK_SENT_STATUS: 'orders.stock.sent_status',
+  /** Issue #3841 — whether a sent order's sold pieces are taken off the stock. */
+  STOCK_CONSUME_ON_SENT: 'orders.stock.consume_on_sent',
 } as const;
 
 const settings = defineModuleSettingsManifest({
@@ -75,8 +82,54 @@ const settings = defineModuleSettingsManifest({
       valueType: 'string_list',
       defaultValue: [],
     },
+    // Issue #3841 — the sold pieces of an order leave the stock when the order is sent.
+    // Platform-wide: whether goods left the warehouse is no channel's to decide.
+    {
+      code: ORDERS_SETTING_CODES.STOCK_SENT_STATUS,
+      name: 'Order status in which the goods are sent',
+      description:
+        "Reaching this status takes an order's pieces off the stock. Completed always counts, also when this status is gone.",
+      groupCode: 'orders',
+      valueType: 'string',
+      // Chosen from the configured statuses, as the review request's trigger is (issue #3133).
+      referenceSource: 'orders.status',
+      defaultValue: 'shipment_sent',
+    },
+    {
+      code: ORDERS_SETTING_CODES.STOCK_CONSUME_ON_SENT,
+      name: 'Take sent pieces off the stock',
+      description:
+        "A sent order's pieces leave on hand and reserved; a cancellation gives nothing back. No effect while Inventory is off.",
+      groupCode: 'orders',
+      valueType: 'boolean',
+      defaultValue: true,
+    },
   ],
 });
+
+/**
+ * Feature 175 (`specs/175-buyer-input-custom-fields/` research R-11) — the
+ * admin writes of this module's custom-field host, for
+ * `check:custom-field-writes`: the order create, and the values patch (an order
+ * has no general update). Read as a literal by the check: keep every entry a
+ * literal object.
+ */
+export const customFieldWrites = [
+  {
+    entityType: 'order',
+    kind: 'create',
+    method: 'POST',
+    path: '/api/v1/admin/orders',
+    body: 'adminCreateOrderRequestSchema',
+  },
+  {
+    entityType: 'order',
+    kind: 'values',
+    method: 'PATCH',
+    path: '/api/v1/admin/orders/:id/custom-fields',
+    body: 'customFieldValuesSchema',
+  },
+] satisfies CustomFieldWriteDeclaration[];
 
 export const manifest = defineModuleManifest({
   id: 'orders',
@@ -121,6 +174,11 @@ export const manifest = defineModuleManifest({
   // non-deactivatable, so the declaration buys install and migration order
   // rather than a flip-time refusal.
   dependencies: [
+    // `_i18n` owns `adminI18nService`, from which the in-code order
+    // confirmation takes its sentences in the order's language (issue #95).
+    // It declares `activation.nonDeactivatable`, so the edge costs no operator
+    // an activation control.
+    '_i18n',
     'addresses',
     // `specs/117-instance-bring-up/` Phase 6 — `ordersAdminScopeResolver` is
     // this module's own since FR-033, and it reads the acting admin's role
@@ -212,6 +270,21 @@ export const manifest = defineModuleManifest({
   // sentence the operator's confirmation dialog renders.
   nonBindingDependencies: [
     {
+      moduleId: 'related_payers',
+      name: 'relatedPayerPolicyPort',
+      kind: 'refuses-without',
+      whenAbsent:
+        'an order naming a related payer cannot be placed or previewed, and an order from a quote naming ' +
+        'another payer than the buyer is stopped; every other order is unaffected',
+      reason:
+        '`specs/182-related-payers/` (research R-6) — placement and the total preview ask the ' +
+        'policy port whether the named payer is usable, for its billing address and through it ' +
+        'for the payer`s method allow-list and credit. A `lazyPort` forward on a `di.providePort` ' +
+        'name with no fallback, reached only when a request names a payer. Not `dependencies`: ' +
+        '`related_payers` ships off, and binding on it would make its activation control a dead ' +
+        'switch in every shop that takes orders.',
+    },
+    {
       moduleId: 'credit_limits',
       name: 'creditLimitService',
       kind: 'refuses-without',
@@ -245,6 +318,20 @@ export const manifest = defineModuleManifest({
         '`effectiveState.isPresent`: with the owner absent the command reports credit ' +
         'holdings as not examined and still repairs stock. `dependencies` was never ' +
         'available, for the reason given on `creditLimitService` above.',
+    },
+    {
+      moduleId: 'credit_limits',
+      name: 'creditAvailabilityReadPort',
+      kind: 'refuses-without',
+      whenAbsent:
+        'no order can be placed against a credit limit; an order that drew one can still be ' +
+        'cancelled or marked paid, and its reservation is released once the module is back on',
+      reason:
+        'Issue #3575 — an order with a total of 0 on the credit-limit method draws nothing, so ' +
+        'placement asks this read whether the organization has a limit instead of reserving. A ' +
+        '`lazyPort` forward with no fallback: with the owner off the placement is refused, as it ' +
+        'is by `creditLimitService` above, whose sentence this repeats. `dependencies` was never ' +
+        'available, for the reason given there.',
     },
     {
       moduleId: 'promotions',
@@ -305,8 +392,8 @@ export const manifest = defineModuleManifest({
       name: 'quoteRequestReadPort',
       kind: 'degrades-without',
       whenAbsent:
-        'an order placed from a basket that an accepted quote filled no longer records that ' +
-        'quote, so the quote is not completed by it; the order itself is placed exactly as before',
+        'a basket still priced at a quote`s agreed prices is refused, since nothing can confirm ' +
+        'the quote is still valid; any other basket is placed as before and names no quote',
       reason:
         'Placement copies the accepted quote a basket was seeded from onto the order ' +
         '(`orders.source_quote_request_id`) and reads that quote back first: the basket ' +
@@ -314,8 +401,9 @@ export const manifest = defineModuleManifest({
         'own Organization that is still approved and still has an agreed line on the basket ' +
         '(`specs/143-crm-sales-opportunities/`, FR-100 to FR-103). A read on a ' +
         '`di.providePort` name behind `effectiveState.isPresent`: with the owner absent ' +
-        'nothing can vouch for the claim, so the order is placed without a source rather ' +
-        'than refused. Not `dependencies`, for the reason given on `rfqService` above.',
+        'nothing can vouch for the claim, so the order names no source. Issue #167: placement ' +
+        're-checks every quote a line is priced at; absent, that fails closed (`410 ' +
+        'QUOTE_VALIDITY_ENDED`, `unavailable`). Not `dependencies` (see `rfqService`).',
     },
     {
       moduleId: 'inventory',
@@ -455,6 +543,28 @@ export const manifest = defineModuleManifest({
         '`effectiveState.isPresent` per send and falls back to this module’s own baseline.',
     },
     {
+      moduleId: 'payments',
+      name: 'paymentReadPort',
+      kind: 'degrades-without',
+      whenAbsent:
+        'the figures shown before an order is marked refunded count no payment records, and a ' +
+        'refunded mark can be withdrawn without asking them',
+      reason:
+        'Issue #2904 — the figures behind the *refunded* mark, and whether a payment record says ' +
+        'the money went back, which an operator may then not undo. `effectiveState.isPresent` is ' +
+        'asked per call. Not `dependencies`: `payments` declares this module.',
+    },
+    {
+      moduleId: 'returns',
+      name: 'returnRefundReadPort',
+      kind: 'degrades-without',
+      whenAbsent: 'the figures shown before an order is marked refunded count no returns',
+      reason:
+        'Issue #2904 — what the settled returns of an order refunded, withheld and took back, for ' +
+        'the same figures. `effectiveState.isPresent` is asked per call. Not `dependencies`: ' +
+        '`returns` declares this module.',
+    },
+    {
       moduleId: 'shipments',
       name: 'shippingEmailRendererPort',
       kind: 'degrades-without',
@@ -510,19 +620,26 @@ export const manifest = defineModuleManifest({
     },
     {
       moduleId: 'invoices',
-      name: 'invoicePlacementApplyPort',
+      name: 'orderTransferDetailsPort',
       kind: 'degrades-without',
-      whenAbsent: 'an order is placed without a proforma document; nothing else about the order changes',
+      whenAbsent:
+        'the confirmation e-mail of an order paid by bank transfer says that the shop sends the ' +
+        'transfer details, instead of naming the proforma or the account',
       reason:
-        'The proforma row placement opens, on the placement `EntityManager` because ' +
-        '`invoices_order_fk` (`on delete restrict`) means it cannot exist before its order ' +
-        'does (feature 080, T048; D-169). Same ground as the two entries above: `invoices` ' +
-        'declares this module, so `dependencies` would close a cycle, and an acknowledged ' +
-        'edge would keep the bind and make `invoices.enabled` unusable, because this module ' +
-        'is non-deactivatable. `order-service.ts` asks `effectiveState.isPresent` before the ' +
-        'call and skips it whole. The degrade is the repair, not its cost: until T048 this ' +
-        'module wrote the row itself, so an operator who had switched invoicing off went on ' +
-        'having a document opened in every placement.',
+        'The proforma and the seller’s account are `invoices` data (issue #3302). Same ground as ' +
+        'the entries above: `invoices` declares this module, so `dependencies` would close a ' +
+        'cycle, and an acknowledged edge would make `invoices.enabled` unusable. The send asks ' +
+        '`effectiveState.isPresent` first, and an order is confirmed either way.',
+    },
+    {
+      moduleId: 'returns',
+      name: 'withdrawalFunctionReadPort',
+      kind: 'degrades-without',
+      whenAbsent: 'the confirmation e-mail of a consumer’s order holds no link to withdraw from the contract',
+      reason:
+        'The withdrawal form, and who may use it, are `returns`’ (issue #905). That module declares ' +
+        'this one, so `dependencies` would close a cycle. The send asks `effectiveState.isPresent` ' +
+        'first, and an order is confirmed either way.',
     },
     {
       moduleId: 'invoices',
@@ -544,6 +661,18 @@ export const manifest = defineModuleManifest({
         'dispatch. `delivery_methods` serves the catalogue a buyer picks from, so its own ' +
         'seam closes the choice while the rest of order taking keeps working. Declaring it ' +
         'would kill `delivery_methods.enabled` for every deployment that takes orders.',
+    },
+    {
+      moduleId: 'product_visibility_rules',
+      name: 'adminProductVisibilityPort',
+      kind: 'degrades-without',
+      whenAbsent: 'order lines are not checked against a visibility category',
+      reason:
+        'Spec 202 (T081, FR-037, FR-039; research R-23 decision 3). Admin create, preview, reorder ' +
+        'and clone-to-quote ask the port whether the administrator may order each line, and the port ' +
+        'raises the refusal. `product_visibility_rules` is deactivatable and off by default: presence ' +
+        'is probed in front of the port (`index.ts`), absent reads as the system scope, and a call ' +
+        'made while present is never caught.',
     },
   ],
   /**
@@ -656,7 +785,54 @@ export const manifest = defineModuleManifest({
     { code: 'IDEMPOTENCY_KEY_REUSED' },
     { code: 'ORDER_NOT_CANCELLABLE' },
     { code: 'ORDER_NOT_FOUND' },
+    // Issue #3292 — a Polish billing tax id typed at checkout whose last digit does not match.
+    { code: 'ORDER_BILLING_TAX_ID_INVALID' },
+    // Feature 154 — placement refuses a basket of another sales channel.
+    { code: 'ORDER_SALES_CHANNEL_MISMATCH' },
+    // Issue #515 — an operator's order on a customer's behalf names a channel
+    // that is not one of the customer's Organization's active channels.
+    { code: 'ORDER_SALES_CHANNEL_NOT_ALLOWED' },
+    // Issue #648 — placement refuses a basket that awaits its Organization's
+    // approval, with a token per approval state.
+    {
+      code: 'ORDER_CART_APPROVAL_REQUIRED',
+      tokens: ['cart_approval_not_submitted', 'cart_approval_pending', 'cart_approval_rejected', 'cart_approval_coupon_dropped'],
+    },
+    // Issue #3638 — the coupon on the buyer's basket no longer counts, and is off it.
+    { code: 'ORDER_COUPON_REMOVED', tokens: [] },
+    { code: 'ORDER_TOTAL_INCREASED', tokens: [] },
     { code: 'ORDER_SAVED_VIEW_NAME_TAKEN' },
+    // Issue #86 — order-path refusals that were `VALIDATION_FAILED` with an
+    // English sentence. The method pair keeps the `details.code` tokens its
+    // two gates already published, and each token has its own sentence.
+    {
+      code: 'ORDER_DELIVERY_METHOD_UNAVAILABLE',
+      tokens: ['delivery_method_not_allowed_for_organization', 'delivery_method_not_in_sales_channel'],
+    },
+    {
+      code: 'ORDER_PAYMENT_METHOD_UNAVAILABLE',
+      tokens: ['payment_method_not_allowed_for_organization', 'payment_method_not_in_sales_channel'],
+    },
+    { code: 'ORDER_BELOW_MINIMUM_VALUE' },
+    { code: 'ORDER_COMMENTS_CLOSED' },
+    { code: 'ORDER_CLONE_NO_LINES' },
+    // `specs/199-quote-request-parties/` (FR-024) — a basket made from a quote whose
+    // line currency is not the order's. Minted by this feature; owner and reason in
+    // `MINTED_ERROR_CODES`.
+    { code: 'ORDER_CURRENCY_MISMATCH', tokens: ['payment_surcharge_currency_mismatch'] },
+    // Issue #627 (#86) — the order-status configuration and the external API
+    // intake. The status code is `details.statusCode`; the tokens pick the
+    // sentence for the two raise sites a code has.
+    { code: 'ORDER_STATUS_CODE_TAKEN' },
+    { code: 'ORDER_STATUS_TERMINAL_HAS_TRANSITIONS', tokens: ['mark_terminal', 'add_transition'] },
+    { code: 'ORDER_STATUS_NOT_DELETABLE', tokens: ['initial', 'system'] },
+    // Issue #1574 — the money axis's transition graph refuses the move.
+    { code: 'ORDER_PAYMENT_STATUS_TRANSITION_NOT_ALLOWED', tokens: ['payment_refunded', 'payment_not_paid', 'payment_not_refunded', 'payment_refund_recorded'] },
+    // Issue #3765 — a returned overpayment is not recorded.
+    { code: 'ORDER_OVERPAYMENT_RETURN_REFUSED', tokens: ['nothing_owed', 'more_than_owed', 'future_date'] },
+    { code: 'ORDER_STATUS_IN_USE' },
+    { code: 'ORDER_INTAKE_LINES_REFUSED' },
+    { code: 'ORDER_INTAKE_BUSY' },
   ],
   settings,
   // Feature 074 (Constitution XVII), test C2 — functional base. This module had
@@ -668,8 +844,44 @@ export const manifest = defineModuleManifest({
     nonDeactivatable: true,
     reason: 'The order is the transaction this platform exists to record.',
   },
+  /**
+   * `specs/170-organization-roles/` (FR-049, owner ruling OR-5) — the buyer-side
+   * permission that widens the order scope from the orders a member placed to
+   * every order of their Organization, and every action reading one as its
+   * source: reorder, clone to a quote request, its documents. Enforced in
+   * `services/order-access-service.ts`. Not member-default: *Member* keeps its
+   * own orders only, as a regular user did; *Administrator* holds it
+   * implicitly. Labels in `i18n/{en,pl}.json`.
+   */
+  organizationPermissions: [
+    {
+      code: 'orders.view_organization',
+      label: "View the organization's orders",
+      description:
+        "See every order placed in the organization and act on a colleague's order: reorder it, quote it, start a return or complaint from it and download its documents.",
+      memberDefault: false,
+    },
+  ],
   i18n: { bundlesDir: 'i18n' },
   docs: { dir: 'docs' },
+  /**
+   * Both codes are core `PERMISSION_CATALOGUE` rows, which carry their labels
+   * and name this module as their owner. Re-declaring them adds no owner and no
+   * label — it adds what only this module can state (D-175): the shared pickers
+   * its screens embed list through other modules' codes (issue #177). The
+   * orders list filters by organization (`customers:read`); creating an order —
+   * here and in `quick_order`'s order-on-behalf screen, which this code gates
+   * too — picks a customer, an organization and products (`customers:read`,
+   * `catalog:read`). Advisory: nothing refuses a role without them.
+   */
+  permissions: [
+    { code: 'orders:read', label: 'View orders', requires: ['customers:read'] },
+    {
+      code: 'orders:write',
+      label: 'Edit orders / change status',
+      requires: ['customers:read', 'catalog:read'],
+    },
+  ],
   // Feature 047 — transactional emails owned by this module. Default subject +
   // content are registered at runtime via the EmailDefaultsRegistry.
   transactionalEmails: [
@@ -680,6 +892,21 @@ export const manifest = defineModuleManifest({
       variables: [
         { key: 'order.businessId', label: 'Order number', sampleValue: 'ORD-1042' },
         { key: 'customer.firstName', label: 'Customer first name', sampleValue: 'Anna' },
+        {
+          key: 'order.withdrawalUrl',
+          label: 'Link to withdraw from the contract (a consumer’s order only, empty otherwise)',
+          sampleValue: 'https://shop.example.com/orders/…/withdraw',
+        },
+        {
+          key: 'order.withdrawalUrlBelowItems',
+          label: 'The same link, for a button at the end (empty on an order of more than 100 lines)',
+          sampleValue: 'https://shop.example.com/orders/…/withdraw',
+        },
+        {
+          key: 'order.withdrawalUrlAboveItems',
+          label: 'The same link, for a button above the products (only on an order of more than 100 lines)',
+          sampleValue: ' ',
+        },
         { key: 'order.shippingLine', label: 'Delivery method line', sampleValue: 'Courier — 15.00 PLN' },
         { key: 'order.paymentLine', label: 'Payment method line', sampleValue: 'Card (+5.00 PLN)' },
         { key: 'order.discountsText', label: 'Applied discounts', sampleValue: '  none' },
@@ -687,11 +914,23 @@ export const manifest = defineModuleManifest({
           key: 'order.summaryText',
           label: 'Order summary',
           sampleValue:
-            '  Subtotal: 99.99 PLN\n  Tax: 23.00 PLN\n  Delivery: 15.00 PLN\n  Total: 137.99 PLN',
+            '  Subtotal net: 100.00 PLN\n  Delivery net: 13.00 PLN\n  Payment surcharge net: 2.03 PLN\n  Tax 23%: 26.46 PLN\n  Total gross: 141.49 PLN',
         },
-        { key: 'order.shippingAddressText', label: 'Shipping address', sampleValue: '  Anna Nowak\n  ul. Główna 1' },
+        {
+          key: 'order.shippingAddressText',
+          label: 'Shipping address',
+          sampleValue: '  Anna Nowak\n  1 Main Street',
+          sampleValueKey: 'emails.orderConfirmation.sample.shippingAddressText',
+        },
         { key: 'order.billingAddressText', label: 'Billing address', sampleValue: '  Acme Sp. z o.o.' },
-        { key: 'order.items', label: 'Order line items (list)', sampleValue: '[{"name":"Widget A","sku":"W-A","quantity":2,"price":"120,00 PLN"},{"name":"Widget B","sku":"W-B","quantity":1,"price":"990,00 PLN"}]' },
+        { key: 'order.items', label: 'Order line items (list)', sampleValue: '[{"name":"Widget A — Colour: Red","sku":"W-A-RED","productName":"Widget A","productSku":"W-A","variantLabel":"Colour: Red","quantity":2,"price":"120,00 PLN"},{"name":"Widget B","sku":"W-B","quantity":1,"price":"990,00 PLN"}]' },
+        // Issue #3670 — set only on a long order, which the two sample lines are not, so the samples
+        // read as empty; an absent sample would show as `{order.moreItemsText}`.
+        { key: 'order.firstItems', label: 'The lines a long order shows (list, empty for a shorter one)', sampleValue: '[]' },
+        { key: 'order.moreItemsCount', label: 'How many more lines a long order has', sampleValue: '0' },
+        { key: 'order.moreItemsText', label: 'Sentence that says how many more lines there are', sampleValue: ' ' },
+        { key: 'order.moreItemsLinkText', label: 'Text of the link to a long order', sampleValue: ' ' },
+        { key: 'order.moreItemsUrl', label: 'Link to a long order', sampleValue: ' ' },
       ],
     },
     {
@@ -717,6 +956,11 @@ export const manifest = defineModuleManifest({
       group: 'orders',
       variables: [
         { key: 'order.businessId', label: 'Order number', sampleValue: 'ORD-1042' },
+        {
+          key: 'order.url',
+          label: 'Link to the order’s page (empty when its address cannot be read)',
+          sampleValue: 'https://shop.example.com/orders/…',
+        },
       ],
     },
   ],
@@ -729,8 +973,23 @@ export const manifest = defineModuleManifest({
       icon: 'ShoppingCart',
       targetRoute: '/orders',
       requiredPermission: 'orders:read',
-      keywords: ['orders', 'sales', 'zamówienia', 'sprzedaż'],
+      keywords: ['orders', 'sales'],
+      keywordsKey: 'actions.openOrders.keywords',
       weight: 220,
+    },
+    // Issue #516 (Principle XVI): the create form is a sidebar entry of its
+    // own, so the palette offers it too. `orders:write`, the code its route
+    // and the create `POST` enforce.
+    {
+      id: 'new-order',
+      labelKey: 'actions.newOrder.label',
+      descriptionKey: 'actions.newOrder.description',
+      icon: 'Plus',
+      targetRoute: '/orders/new',
+      requiredPermission: 'orders:write',
+      keywords: ['order', 'new', 'create', 'on behalf'],
+      keywordsKey: 'actions.newOrder.keywords',
+      weight: 221,
     },
     {
       id: 'order-statuses',
@@ -745,7 +1004,8 @@ export const manifest = defineModuleManifest({
       // instead (issue #232). If the editor reading is the right one, it is the
       // route that has to change, and that is a behaviour change of its own.
       requiredPermission: 'orders:read',
-      keywords: ['order status', 'lifecycle', 'statusy', 'cykl życia'],
+      keywords: ['order status', 'lifecycle'],
+      keywordsKey: 'actions.orderStatusConfig.keywords',
       weight: 225,
     },
   ],
@@ -840,6 +1100,40 @@ export const manifest = defineModuleManifest({
   blockCategories: [
     { key: 'order', titleKey: 'blocks.category.order', contexts: ['email'], weight: 20 },
   ],
+  /**
+   * Issue #1887 — the placement, the one write a command hook may take part in.
+   * One hookable action, `order.place`, behind the three audit actions the
+   * placement records under (`order.place`, `order.place_on_behalf`,
+   * `order.place_via_api_key`); the hook data's `origin` says which. The ref is
+   * `ORDER_HOOKABLE_ACTIONS` in `@endora-commerce/contracts`, and the Command's
+   * tests hold it to its ref with `expectHookableCommand`.
+   */
+  hookableActions: Object.values(ORDER_HOOKABLE_ACTIONS).map(toHookableActionDeclaration),
+  /**
+   * `specs/192-organization-merge/` T058 (`contracts/participant-dispositions.md`
+   * §A) — what this module's rows naming an Organization do when it is merged
+   * away: every one follows the survivor, in the `records` phase, through
+   * `order.merge_reassign`. An unsettled placement intent or a pending gateway
+   * payment refuses the start instead (`RECORD_MERGE_BUSY`, R-20).
+   */
+  merge: {
+    participates: [
+      {
+        host: 'organization',
+        key: 'organization-records',
+        // FR-047: a reference is also set in SQL, each site asking the freeze first.
+        freeze: 'guarded',
+        phase: 'records',
+        references: [
+          { entity: 'Order', property: 'organizationId', disposition: 're_point' },
+          { entity: 'Order', property: 'payerOrganizationId', disposition: 're_point' },
+          { entity: 'OrderExternalReference', property: 'organizationId', disposition: 're_point' },
+          { entity: 'OrderTransitionEffect', property: 'organizationId', disposition: 're_point' },
+          { entity: 'OrderPlacementIntent', property: 'organizationId', disposition: 're_point' },
+        ],
+      },
+    ],
+  },
 });
 
 /**

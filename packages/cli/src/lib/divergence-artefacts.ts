@@ -94,10 +94,19 @@ import {
 export const RUNG_COSTS: Readonly<Record<number, string>> = {
   0: 'rung 0 — configuration. Costs nothing and survives every upgrade, because it is data.',
   1: 'rung 1 — subscribe to what the owner already emits. Costs nothing at the seam; you observe, you do not change what the owner did.',
-  2: 'rung 2 — run before or after what the owner already serves. Costs a coupling to an endpoint identity, which is versioned public API.',
+  2: 'rung 2 — run before or after what the owner already serves, or inside a write it declared hookable. Costs a coupling to an endpoint identity or a hookable action, both versioned public API.',
   3: 'rung 3 — a strategy port the owner published. Costs a dependency edge in your manifest; the owner keeps the seam and keeps fixing it behind you.',
   4: 'rung 4 — change what the container hands out. Costs a contract-version coupling to a shape nothing checks for you: `ctx.di.decorate<T>` asserts `T` at the call site and compares it to nothing.',
   5: 'rung 5 — fork. Costs everything, permanently.',
+};
+
+/**
+ * The data ladder's cost sentence for the one rung a report records
+ * (`specs/190-overlay-full-modules/` FR-047) — the same page's *The data
+ * ladder* table, D2's row, in one line.
+ */
+export const DATA_RUNG_COSTS: Readonly<Record<'D2', string>> = {
+  D2: 'data ladder D2 — declared extension columns on a table another module owns. Costs a dependency on the host’s module; the platform generates the DDL, records it in a ledger and verifies it, and the host keeps its table and every column it did not let you declare.',
 };
 
 /** The heading each kind gets in the human rendering. */
@@ -108,9 +117,16 @@ const KIND_HEADINGS: Readonly<Record<DivergenceKind, string>> = {
   'port-consumed': 'Ports this deployment consumes',
   subscription: 'Events this deployment subscribes to',
   interceptor: 'Endpoints this deployment intercepts',
+  'command-hook': 'Writes this deployment takes part in',
+  'command-middleware': 'Command middleware this deployment runs on the Command Bus',
   decoration: 'Registrations this deployment wraps',
   'root-plugin': 'Plugins this deployment mounts at the server root',
   worker: 'Queues this deployment consumes',
+  'column-extension': "Columns this deployment adds to another module's table",
+  'form-override': 'Fields this deployment overrides on another module’s forms',
+  'form-override-grant': 'Field sets this deployment lets an installed package override',
+  'policy-participant': 'Decisions this deployment takes part in',
+  'policy-participant-grant': 'Decisions this deployment lets an installed package take part in',
 };
 
 /** Stable order for the human rendering — most invasive last is not the point;
@@ -119,12 +135,21 @@ const KIND_ORDER: readonly DivergenceKind[] = [
   'omission',
   'subscription',
   'interceptor',
+  'command-hook',
+  'command-middleware',
+  'form-override',
+  'form-override-grant',
+  // Rung 3 (`specs/188-policy-points/` FR-016), beside the ports the rung also holds.
+  'policy-participant',
+  'policy-participant-grant',
   'port-provided',
   'port-consumed',
   'decoration',
   'root-plugin',
   'registration',
   'worker',
+  // The data ladder after the behaviour ladder: new data, not changed behaviour.
+  'column-extension',
 ];
 
 /**
@@ -181,12 +206,38 @@ function escapeCell(text: string): string {
 
 function ownerCell(entry: DivergenceEntry): string {
   if (entry.kind === 'omission') return '—';
+  // 189 — the subject of a middleware is the bus, which no module owns.
+  if (entry.kind === 'command-middleware') return 'the Command Bus (no module owns it)';
   return entry.owner === null ? 'a composition root (no module owns it)' : `\`${entry.owner}\``;
+}
+
+/** A slot hook's unprojected writers and their reasons (D-300.80), after the entry's own reason. */
+function unprojectedCell(entry: DivergenceEntry): string {
+  if (entry.detail.kind !== 'command-hook' || entry.detail.unprojected === undefined) return '';
+  const writers = entry.detail.unprojected.map(({ action, reason }) => `\`${action}\`: ${reason}`);
+  return ` **Writers its projection does not hold:** ${writers.join(' ')}`;
 }
 
 function subjectCell(entry: DivergenceEntry): string {
   if (entry.kind === 'interceptor' && entry.detail.kind === 'interceptor') {
     return `\`${entry.subject}\` (${entry.detail.phase})`;
+  }
+  if (entry.kind === 'command-hook' && entry.detail.kind === 'command-hook') {
+    return `\`${entry.subject}\` (${entry.detail.phase}, \`${entry.detail.id}\`)`;
+  }
+  if (entry.kind === 'command-middleware' && entry.detail.kind === 'command-middleware') {
+    const filter =
+      entry.detail.actions === '*' ? 'every Command' : entry.detail.actions.map((action) => `\`${action}\``).join(', ');
+    return `\`${entry.subject}\` (${entry.detail.phase}, ${filter})`;
+  }
+  if (entry.kind === 'form-override' && entry.detail.kind === 'form-override') {
+    return `\`${entry.subject}\` (${entry.detail.kinds.join(', ')})`;
+  }
+  if (entry.kind === 'form-override-grant' && entry.detail.kind === 'form-override-grant') {
+    return `\`${entry.subject}\` (to \`${entry.detail.packageName}\`)`;
+  }
+  if (entry.kind === 'column-extension' && entry.detail.kind === 'column-extension') {
+    return `\`${entry.subject}\` (${entry.detail.columns.map((column) => `\`${column}\``).join(', ')})`;
   }
   return `\`${entry.subject}\``;
 }
@@ -248,7 +299,8 @@ export function renderDivergenceMarkdown(
   if (report.entries.length === 0) {
     lines.push(
       'Nothing. This deployment changes no registration, intercepts no endpoint, subscribes to no',
-      'event, publishes and consumes no port, mounts no root plugin and omits no module.',
+      'event, publishes and consumes no port, mounts no root plugin, declares no column on another',
+      'module’s table and omits no module.',
       '',
       'That is a statement rather than an absence: the derivation ran over this deployment’s own',
       'tree and found no divergence of any recorded kind.',
@@ -267,13 +319,14 @@ export function renderDivergenceMarkdown(
         const cost = RUNG_COSTS[rung];
         if (cost !== undefined) lines.push(`${cost}`, '');
       }
+      if (kind === 'column-extension') lines.push(DATA_RUNG_COSTS.D2, '');
       lines.push('| What | Changed by | Owned by | Why |');
       lines.push('| --- | --- | --- | --- |');
       for (const entry of entries) {
         const changedBy = entry.kind === 'omission' ? '—' : `\`${entry.module}\``;
         lines.push(
           `| ${escapeCell(subjectCell(entry))} | ${changedBy} | ${escapeCell(ownerCell(entry))} | ` +
-            `${escapeCell(entry.reason.length === 0 ? '**not declared**' : entry.reason)} |`,
+            `${escapeCell(`${entry.reason.length === 0 ? '**not declared**' : entry.reason}${unprojectedCell(entry)}`)} |`,
         );
       }
       lines.push('');
@@ -488,6 +541,7 @@ export function overlayTreeSpellsASeamCall(sources: readonly OverlaySource[]): b
     'di.decorate(',
     '.subscribe(',
     '.interceptors(',
+    '.commandHooks(',
     '.rootPlugin(',
     '.worker(',
     'lazyPort(',
@@ -805,11 +859,95 @@ export function unreadableCompositionReason(scan: InstanceCompositionScan): stri
 // The declaration, read as source text
 // ---------------------------------------------------------------------------
 
-/** The three fields a deployment declares (`deployment-declaration.md` §2). */
+/** The three fields a deployment declares (`deployment-declaration.md` §2), and the `admit` tie-break (189). */
 export interface DeclarationLiterals {
   readonly omittedModules: ReadonlyArray<{ readonly moduleId: string; readonly reason: string }>;
   readonly decorationOrder: Readonly<Record<string, readonly string[]>>;
   readonly reasons: Readonly<Record<string, string>>;
+  /** `specs/189-command-middleware/` FR-031 — absent when the file does not write it. */
+  readonly commandMiddlewareOrder?: readonly string[];
+  /**
+   * `specs/193-admin-form-extensions/` FR-051 — field-set id → the installed
+   * packages granted to override it; absent when the file does not write it.
+   * Read since WP-D (issue #2020): until then this reader dropped the field,
+   * and a grant was in no report.
+   */
+  readonly formOverrideGrants?: GrantTable;
+  /**
+   * `specs/188-policy-points/` FR-016 (D-295 item 5) — policy point id → the
+   * installed packages granted to take part in it; absent when the file does
+   * not write it. Read since issue #2549: until then this reader dropped the
+   * field, so an instance's report recorded no grant and could never say one
+   * named a core module.
+   */
+  readonly policyParticipantGrants?: GrantTable;
+}
+
+/** A deployment's grants to installed packages, keyed by the subject granted — a field set or a policy point. */
+export type GrantTable = Readonly<
+  Record<string, ReadonlyArray<{ readonly moduleId: string; readonly packageName: string; readonly reason: string }>>
+>;
+
+/**
+ * One grant table of the declaration — `formOverrideGrants` or
+ * `policyParticipantGrants`, which share a shape: subject → a literal array of
+ * `{ moduleId, packageName, reason }`. `undefined` when the file does not write
+ * the field or grants nothing readable; every part it cannot read as literals
+ * is named in `unresolved`, never read as no grant.
+ */
+function grantTableIn(
+  fields: ReadonlyMap<string, ts.Expression>,
+  field: 'formOverrideGrants' | 'policyParticipantGrants',
+  unresolved: string[],
+): GrantTable | undefined {
+  const declared = fields.get(field);
+  if (declared === undefined) return undefined;
+  if (!ts.isObjectLiteralExpression(declared)) {
+    unresolved.push(`${field} (not an object literal)`);
+    return undefined;
+  }
+  const read: Record<string, Array<{ moduleId: string; packageName: string; reason: string }>> = {};
+  for (const property of declared.properties) {
+    if (!ts.isPropertyAssignment(property)) {
+      unresolved.push(`${field} (a property whose value is not written in place)`);
+      continue;
+    }
+    const subject = propertyNameOf(property.name);
+    const value = unwrap(property.initializer);
+    const grants: Array<{ moduleId: string; packageName: string; reason: string }> = [];
+    let readable = subject !== null && ts.isArrayLiteralExpression(value);
+    if (readable && ts.isArrayLiteralExpression(value)) {
+      for (const element of value.elements) {
+        const entry = unwrap(element);
+        if (!ts.isObjectLiteralExpression(entry)) {
+          readable = false;
+          break;
+        }
+        let moduleId: string | null = null;
+        let packageName: string | null = null;
+        let reason: string | null = null;
+        for (const property of entry.properties) {
+          if (!ts.isPropertyAssignment(property)) continue;
+          const name = propertyNameOf(property.name);
+          const text = stringLiteralOf(unwrap(property.initializer));
+          if (name === 'moduleId') moduleId = text;
+          if (name === 'packageName') packageName = text;
+          if (name === 'reason') reason = text;
+        }
+        if (moduleId === null || packageName === null || reason === null) {
+          readable = false;
+          break;
+        }
+        grants.push({ moduleId, packageName, reason });
+      }
+    }
+    if (!readable) {
+      unresolved.push(`${field}.${subject ?? '<computed>'} (not a literal array of grants)`);
+      continue;
+    }
+    read[subject!] = grants;
+  }
+  return Object.keys(read).length > 0 ? read : undefined;
 }
 
 /** The empty declaration — what a deployment that has declared nothing says. */
@@ -1006,5 +1144,31 @@ export function readDivergenceDeclaration(source: string, file: string): Declara
     }
   }
 
-  return { declaration: { omittedModules, decorationOrder, reasons }, unresolved };
+  let commandMiddlewareOrder: string[] | undefined;
+  const middlewareOrder = fields.get('commandMiddlewareOrder');
+  if (middlewareOrder !== undefined) {
+    const ids = ts.isArrayLiteralExpression(middlewareOrder)
+      ? middlewareOrder.elements.map((element) => stringLiteralOf(element))
+      : null;
+    if (ids === null || ids.some((id) => id === null)) {
+      unresolved.push('commandMiddlewareOrder (not a literal array of ids)');
+    } else {
+      commandMiddlewareOrder = ids as string[];
+    }
+  }
+
+  const formOverrideGrants = grantTableIn(fields, 'formOverrideGrants', unresolved);
+  const policyParticipantGrants = grantTableIn(fields, 'policyParticipantGrants', unresolved);
+
+  return {
+    declaration: {
+      omittedModules,
+      decorationOrder,
+      reasons,
+      ...(commandMiddlewareOrder === undefined ? {} : { commandMiddlewareOrder }),
+      ...(formOverrideGrants === undefined ? {} : { formOverrideGrants }),
+      ...(policyParticipantGrants === undefined ? {} : { policyParticipantGrants }),
+    },
+    unresolved,
+  };
 }

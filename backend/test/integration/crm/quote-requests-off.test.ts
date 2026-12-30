@@ -12,6 +12,7 @@ import {
   type BackendServerHandle,
 } from '../../helpers/test-server.js';
 import { withModuleOff, type OffStateAxis } from '../../helpers/off-state.js';
+import { TEST_ADMIN_ID } from '../../helpers/test-actors.js';
 import {
   CRM_ADMIN,
   CRM_API,
@@ -19,6 +20,7 @@ import {
   linkCrmOrder,
   linkCrmQuoteRequest,
   restoreDefaultCrmWorkflow,
+  seedCrmAdmin,
   seedCrmOrder,
   setCrmCountingStatuses,
   submitCrmQuoteRequest,
@@ -103,6 +105,40 @@ describe('crm with quote_requests off (degrades-without)', () => {
       // Reactivation restores it.
       const again = await detail(opportunityId);
       expect(again.links[0]).toMatchObject({ available: true, status: 'Pending', total: '84.00' });
+    },
+  );
+
+  // `specs/228-bulk-owner-reassignment/` T038 (FR-033) — the bulk assignment of Opportunities of
+  // their own works with the quote desk off; only the ones that follow a quote depend on it.
+  it.each<OffStateAxis>(['deactivated', 'platform-unavailable'])(
+    'Opportunities of their own still move in bulk while quote_requests is %s',
+    async (axis) => {
+      const recipient = await seedCrmAdmin(h.em(), `bulk-quotes-off-${axis}`, ['crm:read', 'crm:write']);
+      try {
+        const move = async (ids: string[]) => {
+          const response = await h.app.inject({
+            method: 'POST',
+            url: `${CRM_API}/opportunities/bulk/assign`,
+            cookies: CRM_ADMIN,
+            payload: { toAdminUserId: recipient.adminUserId, records: ids.map((id) => ({ id, expectedAdminUserId: TEST_ADMIN_ID })) },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          return (response.json() as { data: { counts: Record<string, number> } }).data.counts;
+        };
+        const opportunities = async () => [
+          (await createCrmOpportunity(h, { assignedAdminUserId: TEST_ADMIN_ID })).id,
+          (await createCrmOpportunity(h, { assignedAdminUserId: TEST_ADMIN_ID })).id,
+        ];
+        // The positive control: while on.
+        expect(await move(await opportunities())).toEqual({ moved: 2, unchanged: 0, skipped: 0 });
+
+        const ids = await opportunities();
+        const counts = await withModuleOff('quote_requests', axis, () => move(ids));
+        expect(counts).toEqual({ moved: 2, unchanged: 0, skipped: 0 });
+        for (const id of ids) expect((await detail(id)).assignee?.id).toBe(recipient.adminUserId);
+      } finally {
+        recipient.undo();
+      }
     },
   );
 

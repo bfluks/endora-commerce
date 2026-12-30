@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { AdminSearchCapability, AdminSearchGroup } from '@endora-commerce/contracts';
+import { isAdminSearchTextLongEnough, type AdminSearchCapability, type AdminSearchGroup } from '@endora-commerce/contracts';
 import {
   Alert,
   AlertDescription,
@@ -80,7 +80,7 @@ export function GlobalSearchPage(): ReactNode {
   const trimmed = q.trim();
   useEffect(() => {
     latest.current = trimmed;
-    if (capability === null || trimmed.length < minimum) {
+    if (capability === null || !isAdminSearchTextLongEnough(trimmed, minimum)) {
       setOutcome({ kind: 'idle' });
       return;
     }
@@ -111,7 +111,7 @@ export function GlobalSearchPage(): ReactNode {
 
   return (
     <>
-      <PageHeader title={t('page.results.title')} description={t('page.results.description')} />
+      <PageHeader title={t('page.results.title')} />
       <div className="mb-4 grid gap-2">
         <Label htmlFor={inputId}>{t('page.results.inputLabel')}</Label>
         <Input
@@ -170,7 +170,7 @@ export function GlobalSearchPage(): ReactNode {
           {outcome.groups.map((group) => (
             <Card key={group.entityType} data-testid={`results-${group.entityType}`}>
               <CardHeader>
-                <CardTitle className="text-base">{group.label}</CardTitle>
+                <CardTitle>{group.label}</CardTitle>
               </CardHeader>
               <CardContent>
                 {group.status !== 'ok' ? (

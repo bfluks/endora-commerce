@@ -191,20 +191,30 @@ const SUBJECTS: readonly Subject[] = [
       ['/cms/templates/new', 'cms.write'],
       ['/cms/templates/:id', 'cms.read'],
       ['/cms/hooks', 'cms.read'],
+      // Feature 163 — the brand screen, opened with the read code; its save
+      // needs `cms.brand`, which the screen and the API enforce.
+      ['/cms/brand', 'cms.read'],
+      // Issue #3044 — read-only without `cms.write`.
+      ['/cms/footer', 'cms.read'],
     ],
-    navTargets: ['/cms/pages', '/cms/blocks', '/cms/templates', '/cms/hooks'],
+    navTargets: ['/cms/pages', '/cms/blocks', '/cms/templates', '/cms/hooks', '/cms/brand', '/cms/footer'],
     retiredSharedKeys: [
       'appShell.nav.cmsPages',
       'appShell.nav.cmsBlocks',
       'appShell.nav.cmsTemplates',
       'appShell.nav.cmsHooks',
     ],
-    // One, added after this batch: the Page Builder canvas on `catalog`'s
-    // category content screen. `catalog` is `nonDeactivatable` and `cms` is
-    // not, so it cannot take `./admin-ui`'s published component the way `blog`
-    // does; the direction is inverted and `cms` contributes
-    // (`admin/test/modules/cms/category-content-zone.test.tsx`).
-    zones: ['category.content.editor'],
+    // Three, added after this batch: the Page Builder canvas on `catalog`'s
+    // category content screen and on its product content screen (feature
+    // 172). `catalog` is `nonDeactivatable` and `cms` is not, so it cannot take
+    // `./admin-ui`'s published component the way `blog` does; the direction is
+    // inverted and `cms` contributes
+    // (`admin/test/modules/cms/category-content-zone.test.tsx`,
+    // `admin/test/modules/cms/product-content-zone.test.tsx`). The third is the
+    // same canvas in the filter landing page editor's two content areas
+    // (`specs/218-filter-landing-pages/` T034,
+    // `admin/test/modules/cms/filter-landing-page-content-zone.test.tsx`).
+    zones: ['category.content.editor', 'product.content.editor', 'filter_landing_page.content.editor'],
     surfaceDirectories: ['cms'],
     locked: false,
   },
@@ -224,8 +234,10 @@ const SUBJECTS: readonly Subject[] = [
       ['/blog/categories/new', 'blog.write'],
       ['/blog/categories/:id', 'blog.read'],
       ['/blog/tags', 'blog.read'],
+      // Feature 171 — the blog's addresses per sales channel.
+      ['/blog/addresses', 'blog.read'],
     ],
-    navTargets: ['/blog/posts', '/blog/categories', '/blog/tags'],
+    navTargets: ['/blog/posts', '/blog/categories', '/blog/tags', '/blog/addresses'],
     retiredSharedKeys: [
       'appShell.nav.blogPosts',
       'appShell.nav.blogCategories',
@@ -379,7 +391,7 @@ function renderAt(path: string): RenderResult {
   return renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[path]}>
-        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} />
+        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} translations={{}} />
       </MemoryRouter>,
       { session: adminSession({ permissions: [...permissions] }) },
     ),
@@ -393,6 +405,9 @@ function sidebarHrefs(): (string | null)[] {
 
 /** The admin's own unknown-path answer, rendered by `ModuleRoute`'s gate. */
 const notFoundIsRendered = (): boolean => screen.queryAllByText(/app\.notFound/).length > 0;
+// Issue #3555: a screen of a module that is on, withheld by permission, names the permission
+// it needs instead of answering "not found".
+const noAccessIsRendered = (): boolean => screen.queryAllByText(/app\.noAccess\./).length > 0;
 
 /**
  * A concrete URL for a declared route pattern.
@@ -434,7 +449,7 @@ describe.each(SUBJECTS)('$module owns its admin surface', (subject) => {
       // The screen's own content is behind a `React.lazy` boundary and a
       // pending fetch, so what is asserted is the gate's answer: `ModuleRoute`
       // let the route through, which is the opposite of the two cases below.
-      await waitFor(() => expect(notFoundIsRendered(), pattern).toBe(false));
+      await waitFor(() => expect(notFoundIsRendered() || noAccessIsRendered(), pattern).toBe(false));
       rendered.unmount();
     }
   });
@@ -472,7 +487,7 @@ describe.each(SUBJECTS)('$module owns its admin surface', (subject) => {
     shell.unmount();
 
     const deepLink = renderAt(subject.route);
-    await waitFor(() => expect(notFoundIsRendered()).toBe(true));
+    await waitFor(() => expect(noAccessIsRendered()).toBe(true));
     deepLink.unmount();
   });
 
@@ -500,19 +515,19 @@ describe.each(SUBJECTS)('$module owns its admin surface', (subject) => {
     permissions = new Set([subject.permission]);
     for (const [pattern] of creates) {
       const refused = renderAt(concreteUrl(pattern));
-      await waitFor(() => expect(notFoundIsRendered(), `${pattern} on read`).toBe(true));
+      await waitFor(() => expect(noAccessIsRendered(), `${pattern} on read`).toBe(true));
       refused.unmount();
     }
 
     permissions = new Set([subject.nearMiss]);
     for (const [pattern] of creates) {
       const allowed = renderAt(concreteUrl(pattern));
-      await waitFor(() => expect(notFoundIsRendered(), `${pattern} on write`).toBe(false));
+      await waitFor(() => expect(notFoundIsRendered() || noAccessIsRendered(), `${pattern} on write`).toBe(false));
       allowed.unmount();
     }
     for (const [pattern] of reads) {
       const refused = renderAt(concreteUrl(pattern));
-      await waitFor(() => expect(notFoundIsRendered(), `${pattern} on write`).toBe(true));
+      await waitFor(() => expect(noAccessIsRendered(), `${pattern} on write`).toBe(true));
       refused.unmount();
     }
   });
@@ -530,7 +545,7 @@ describe.each(SUBJECTS)('$module owns its admin surface', (subject) => {
     back.unmount();
 
     const screenBack = renderAt(subject.route);
-    await waitFor(() => expect(notFoundIsRendered()).toBe(false));
+    await waitFor(() => expect(notFoundIsRendered() || noAccessIsRendered()).toBe(false));
     screenBack.unmount();
   });
 });
@@ -790,7 +805,6 @@ const MOVED = [
   'cms/src/admin/components/AdminCatalogPreviewProvider.tsx',
   'cms/src/admin/components/AdminCmsAssetProvider.tsx',
   'cms/src/admin/components/BackgroundFields.tsx',
-  'cms/src/admin/components/ButtonLinkFields.tsx',
   'cms/src/admin/components/CarouselPreviewNav.tsx',
   'cms/src/admin/components/ComponentDragHandle.tsx',
   'cms/src/admin/components/ContentSliderActionBarExtras.tsx',

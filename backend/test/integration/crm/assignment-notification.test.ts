@@ -129,6 +129,41 @@ describe('crm assignment notification', () => {
     expect(await notificationsAbout(opportunity.id)).toHaveLength(1);
   });
 
+  // `specs/228-bulk-owner-reassignment/` T034 (FR-030, SC-003) — a bulk move tells each person once.
+  it('gives one entry per person for a bulk move, and none per Opportunity', async () => {
+    const recipient = await seedCrmAdmin(h.em(), 'bulk-recipient', ['crm:read', 'crm:write']);
+    try {
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i += 1) ids.push((await createCrmOpportunity(h, { assignedAdminUserId: colleague.adminUserId })).id);
+      const perRecordBefore = await Promise.all(ids.map(async (id) => (await notificationsAbout(id)).length));
+
+      const response = await h.app.inject({
+        method: 'POST',
+        url: `${CRM_API}/opportunities/bulk/assign`,
+        cookies: CRM_ADMIN,
+        payload: { toAdminUserId: recipient.adminUserId, records: ids.map((id) => ({ id, expectedAdminUserId: colleague.adminUserId })) },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+
+      expect(await Promise.all(ids.map(async (id) => (await notificationsAbout(id)).length))).toEqual(perRecordBefore);
+      const digest = await h
+        .em()
+        .find(AdminNotification, { kind: 'crm.opportunity.bulk_assigned', targetAdminUserId: { $in: [recipient.adminUserId, colleague.adminUserId, TEST_ADMIN_ID] } }, { filters: false });
+      expect(digest.map((row) => [row.targetAdminUserId, row.titleMessage?.params]).sort()).toEqual(
+        [
+          [recipient.adminUserId, { opportunities: '3' }],
+          [colleague.adminUserId, { opportunities: '3', recipient: `Crm ${recipient.cookies.b2b_session.replace('stub-', '')}` }],
+        ].sort(),
+      );
+      // The recipient's entry leads to their own Opportunities; the replaced person's nowhere; neither names one.
+      expect(digest.map((row) => row.subjectId ?? null)).toEqual([null, null]);
+      expect(digest.find((row) => row.targetAdminUserId === recipient.adminUserId)).toMatchObject({ linkPath: '/crm/opportunities?assignee=me', sourceModuleId: 'crm' });
+      expect(digest.find((row) => row.targetAdminUserId === colleague.adminUserId)?.linkPath ?? null).toBeNull();
+    } finally {
+      recipient.undo();
+    }
+  });
+
   it('still assigns while admin_notifications is platform-unavailable', async () => {
     const opportunity = await createCrmOpportunity(h, { assignedAdminUserId: null });
     await withModuleOff('admin_notifications', 'platform-unavailable', async () => {

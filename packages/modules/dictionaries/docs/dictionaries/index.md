@@ -27,14 +27,58 @@ Open `Admin -> Operations -> Dictionary`. The page has three tabs:
   shop adds: code, English and native name, the countries that use it, active
   flag, default label, and localized labels.
 
+**The order of countries in the shop.** In the shop, countries whose *Sort order*
+is below 100 come first, in this order. The others are listed alphabetically in
+the language of the page. Poland is shipped with 0, every other country with 110
+or more. Among the numbers from 100 up, the number and the arrows change the
+order in the admin only.
+
 Deactivating an entry prevents new writes from selecting that code, but
 historical records can keep reading the existing value. This is intentional:
 orders, addresses, content scopes, and configuration records must remain
 auditable after a code is retired from active use.
 
+Two refusals are shared by the three tabs and answered in the operator's
+language. Creating an entry whose code already exists is
+`409 DICTIONARY_ENTRY_CODE_TAKEN`, and making an inactive entry the default is
+`409 DICTIONARY_DEFAULT_ENTRY_INACTIVE`. Both carry the dictionary as
+`details.code` (`country`, `currency` or `language`) and the entry's code as
+`details.entryCode`. They are raised by `dictionaries` for countries and by
+`currencies` and `languages` for theirs, including on those modules' own
+`POST /api/v1/admin/currencies/:code/default` and
+`POST /api/v1/admin/languages/:code/default`. Until issue #643 both were
+`409 VALIDATION_FAILED` with an English sentence.
+
 Localized labels are edited from each row. Storefront registry reads choose the
 requested locale when present and fall back to the default label when a
 translation is missing.
+
+## Permissions and Read-Only Access
+
+Two permission codes govern the Dictionary screens:
+
+- `dictionary.read` — **View dictionary registry**. Opens the three tabs and the
+  dictionary audit, read-only.
+- `dictionary.write` — **Manage dictionary registry**. Everything
+  `dictionary.read` opens, plus every change: adding, editing, reordering,
+  setting the default, deleting, translations, the countries a language is
+  linked to, and invalidating the cache.
+
+A role holding only `dictionary.read` sees every entry, every field, every
+translation and the audit report. It is offered no change: no **Add country**,
+**Add currency** or **Add language**, no reorder arrows, and a row menu with
+**View** only. **View** opens the entry with its fields read-only and no
+**Save**. The audit screen has no **Invalidate cache** button. The API answers such a role on every reading endpoint under
+`/api/v1/admin/dictionary/` and refuses every change with `403`.
+
+To give a role read-only access, open **Access → Roles**, edit the role, tick
+**View dictionary registry** and save. Roles you created before this code
+existed do not receive it on their own. The Platform administrator role holds
+every code already.
+
+A read-only role opens both screens from the sidebar, under **Channels**, and
+finds both in the command palette (⌘K / Ctrl+K): each entry is offered to a
+role holding either code.
 
 ## The Language Catalogue
 
@@ -65,6 +109,9 @@ Storefront clients read the combined registry through:
 ```http
 GET /api/v1/dictionary?locale=pl-PL
 ```
+
+A bare language code such as `pl` labels entries through the active language it
+prefixes, such as `pl-PL`, unless an active language has exactly that code.
 
 The response contains only entries that are active and visible on the
 storefront. It is cached in Redis when Redis is available. Admin writes and the

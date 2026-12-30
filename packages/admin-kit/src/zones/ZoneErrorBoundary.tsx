@@ -19,9 +19,13 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
+import { reportZoneContributionCrash } from '../save-session/contribution-context.js';
+
 export interface ZoneErrorBoundaryProps {
   readonly module: string;
   readonly zone: string;
+  /** Told once the contribution was replaced, after the log and the save session. */
+  readonly onFailed?: () => void;
   readonly children: ReactNode;
 }
 
@@ -47,6 +51,10 @@ export class ZoneErrorBoundary extends Component<ZoneErrorBoundaryProps, ZoneErr
       error,
       info.componentStack,
     );
+    // Feature 180: a save participant inside the contribution can no longer be shown or saved,
+    // so its session drops it — with a notice when it held unsaved changes.
+    reportZoneContributionCrash({ module: this.props.module, zone: this.props.zone });
+    this.props.onFailed?.();
   }
 
   override render(): ReactNode {
