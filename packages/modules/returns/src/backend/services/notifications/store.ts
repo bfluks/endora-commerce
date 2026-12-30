@@ -1,5 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql';
 import { creditDebtOf } from '../../domain/credit-debt.js';
+import { nothingComesBack } from '../../domain/reimbursement-deadline.js';
 import { Refund } from '../../entities/refund.entity.js';
 import { ReturnCase } from '../../entities/return-case.entity.js';
 import { ReturnCaseComment } from '../../entities/return-case-comment.entity.js';
@@ -66,6 +67,7 @@ export function createNotificationStore(emFactory: () => EntityManager): Notific
         lines: row.lines,
         notIncluded: row.notIncludedLines ?? [],
         refundAccountRejected: rc?.refundAccountRejected === true,
+        goodsExpected: !(rc && nothingComesBack(rc)),
         acknowledgementSentAt: row.acknowledgementSentAt ?? null,
         copySentAt: row.acknowledgementCopySentAt ?? null,
       };
@@ -80,6 +82,25 @@ export function createNotificationStore(emFactory: () => EntityManager): Notific
       // command-coverage-ignore: when the statement's own e-mail went out is a delivery record
       // written by the worker, not a change anybody made.
       await em.nativeUpdate(ReturnWithdrawalStatement, { id: statementId, acknowledgementSentAt: null }, { acknowledgementSentAt: at });
+    },
+    async claimAcknowledgement(statementId, now, until) {
+      // One statement of its own, committed at once: the claim is no transaction held open while the
+      // mail server answers. Postgres takes the row's lock for the update, so of two at the same time
+      // one finds the claim already there and changes nothing.
+      // command-coverage-ignore: a claim to send is a delivery record, not a change anybody made.
+      const claimed = await emFactory().nativeUpdate(
+        ReturnWithdrawalStatement,
+        {
+          id: statementId,
+          $or: [{ acknowledgementClaimedUntil: null }, { acknowledgementClaimedUntil: { $lte: now } }],
+        },
+        { acknowledgementClaimedUntil: until },
+      );
+      return claimed === 1;
+    },
+    async releaseAcknowledgement(statementId) {
+      // command-coverage-ignore: as above.
+      await emFactory().nativeUpdate(ReturnWithdrawalStatement, { id: statementId }, { acknowledgementClaimedUntil: null });
     },
     async loadGuestVerification(verificationId) {
       const row = await emFactory().findOne(ReturnGuestVerification, { id: verificationId });

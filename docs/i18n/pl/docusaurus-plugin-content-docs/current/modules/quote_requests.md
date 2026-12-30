@@ -82,7 +82,7 @@ które odpowiedziało błędem, tworzy jedno zapytanie ofertowe, nie dwa.
 
 | Metoda + ścieżka | Odbiorca | Cel |
 | --- | --- | --- |
-| `GET /api/v1/quote-requests` | klient | Lista widocznych zapytań ofertowych (rola *Administrator* rozszerza widoczność na całą organizację — zob. *Model widoczności*), od ostatnio otrzymanego: według chwili, w której operator udostępnił ofertę, a w jej braku według utworzenia. Oferty nieudostępnione nigdy się na niej nie pojawiają. |
+| `GET /api/v1/quote-requests` | klient | Lista widocznych zapytań ofertowych (rola *Administrator* rozszerza widoczność na całą organizację — zob. *Model widoczności*), od ostatnio otrzymanego: według chwili, w której operator udostępnił ofertę, a w jej braku według utworzenia. Oferty nieudostępnione nigdy się na niej nie pojawiają. Opcjonalnie `section=current\|closed` — zob. [Aktualne i zamknięte zapytania](#customer-sections). |
 | `GET /api/v1/quote-requests/:id` | klient | Szczegóły, z opcjonalnym blokiem `comparisonAgainstLastSeen`, gdy zapytanie czeka na akceptację. |
 | `POST /api/v1/quote-requests` | klient | Utworzenie i wysłanie w jednym wywołaniu. Wymaga `quote_requests.create`. |
 | `PATCH /api/v1/quote-requests/:id` | klient | Edycja zapytania w statusie Pending, którego strona wewnętrzna jeszcze nie zmieniła — zob. *Edycja szkicu przez klienta*. |
@@ -283,7 +283,8 @@ zapisywane, dopóki nie zapiszesz, a wyjście z ekranu niczego nie zapisuje przy
   wariantem, opakowaniem, ilością, notatką klienta do pozycji, Twoim opisem pozycji, miejscem na
   liście i uzgodnioną ceną. Pozycja, której produktu nie możesz już użyć, jest pomijana, a ekran ją
   wymienia.
-- **Niekopiowane**: ceny proponowane przez klienta, termin ważności (nowa oferta startuje z domyślną
+- **Niekopiowane**: własne uwagi klienta (notatka nagłówka jest kopiowana tylko wtedy, gdy napisał
+  ją handlowiec; notatka zmieniona przez handlowca liczy się jako jego), ceny proponowane przez klienta, termin ważności (nowa oferta startuje z domyślną
   ważnością liczoną od jej własnego udostępnienia), historia zmian i ceny referencyjne. Nowa oferta
   zapisuje własne ceny referencyjne, więc jej pokazany rabat może się różnić od rabatu oferty
   bazowej przy tej samej uzgodnionej cenie. Kanał sprzedaży w innej walucie czyści skopiowane ceny,
@@ -300,7 +301,11 @@ pochodne: ekran tworzenia blokuje oddział, a API odmawia kodem
 przy zmianie stron oferty. Zmiany osoby kontaktowej i płatnika nadal przechodzą.
 
 **Złóż ponownie** po stronie klienta ustawia to samo powiązanie z ofertą, z której wysłano
-zapytanie, i nigdy jej nie zamyka ani o nią nie pyta. Zapytania złożone ponownie, zanim to
+zapytanie, i nigdy jej nie zamyka ani o nią nie pyta. Nowe zapytanie zachowuje handlowca
+z poprzedniej oferty, chyba że organizacja ma własnych opiekunów obsługujących oferty, a ten handlowiec do nich nie
+należy: wtedy, jak przy każdym innym zapytaniu, nikt nie jest przypisany, dopóki nie zrobi tego operator albo moduł.
+Handlowiec, który nie jest już aktywny, nie może już obsługiwać ofert albo nie ma już dostępu do
+organizacji, nie jest zachowywany, a zapytanie pozostaje nieprzypisane. Zapytania złożone ponownie, zanim to
 zachowanie zainstalowano, dostały powiązanie z zapisanego źródła, o ile to źródło nadal istnieje w tej
 samej organizacji.
 
@@ -1317,6 +1322,23 @@ wewnętrzna akceptacja zapytań ofertowych, ta widoczność przejdzie na osobne 
 `RfqCustomerPort.listForCustomer` — z którego `customers` czyta własną listę kupującego i listę
 jednego klienta w panelu administracyjnym — zawsze zwraca zapytania wysłane przez to konto, bez
 względu na jego rolę, i nigdy oferty nieudostępnionej.
+
+### Aktualne i zamknięte zapytania {#customer-sections}
+
+Lista zapytań ofertowych w sklepie ma dwie sekcje, każdą pod własnym adresem i z liczbą zapytań:
+*Aktualne* pod `/quote-requests`, od których lista się otwiera, i *Zamknięte* pod
+`/quote-requests/closed`. *Zamknięte* obejmują każde zapytanie *Anulowane*, *Wygasłe* i *Zastąpione*,
+które klient może zobaczyć, zamknięte przed aktualizacją lub po niej; każdy inny status, także
+*Zrealizowane*, jest aktualny. To, kto może otworzyć zamknięte zapytanie i wysłać je ponownie, się nie
+zmienia, a każdy link do niego nadal działa.
+
+`GET /api/v1/quote-requests?section=current` lub `?section=closed` zwraca zapytania tej sekcji w
+kolejności listy oraz `counts: { current, closed }`, liczone według tej samej reguły co wiersze. Bez
+`section` odpowiedź jest taka jak dotąd: każde widoczne zapytanie, także zamknięte, bez `counts`. Każda
+inna wartość daje `400 VALIDATION_FAILED`.
+
+**Aktualizacja.** Po aktualizacji lista zapytań w sklepie zyskuje sekcję *Zamknięte*, a zapytania
+zamknięte wcześniej od razu do niej trafiają. Nie trzeba niczego uruchamiać.
 
 ## Uprawnienia organizacyjne
 
@@ -2353,7 +2375,9 @@ Utworzenie zapytania przez kupującego **jest** jego wysłaniem: jeden zapis zak
 statusie *Pending*, z pozycjami, rewizją 1, wpisami historii o utworzeniu i wysłaniu oraz
 powiadomieniami o nowym zapytaniu. Nie ma szkicu wysyłanego później. *Wyślij ponownie* to ten sam
 zapis na pozycjach wcześniejszego zapytania: **nowe** zapytanie z wpisem o ponownym wysłaniu, które
-nie zmienia wcześniejszego.
+nie zmienia wcześniejszego. W miarę możliwości zachowuje handlowca wcześniejszego zapytania (patrz
+*Złóż ponownie*, czyli to samo *Wyślij ponownie*, wyżej), więc hook może zastać ustawione `assignedAdminUserId`; jego `assign` je
+zastępuje.
 
 Zarejestruj hook poleceń wobec referencji z `QUOTE_REQUEST_HOOKABLE_ACTIONS`
 (`@endora-commerce/contracts`) i wymień `quote_requests` w `dependencies` swojego manifestu. Hook
@@ -2600,7 +2624,10 @@ uprawnienia wymaganego przez panel — strefa nie renderuje niczego, a ekran jes
 bez niej.
 
 Strefa panelu administracyjnego `quote_request.detail.sidebar` jest osadzona raz, w karcie panelu
-bocznego obok zakładek, i przekazuje wkładowi ten sam `{ quoteRequestId }`. Każdy wkład jest
+bocznego obok zakładek, i przekazuje wkładowi ten sam `{ quoteRequestId }`,
+a także `baseQuoteRequestId` dla oferty opartej na innej, którą czytający może otworzyć, oraz
+`quoteRequestVersion`: wersję zapytania widoczną na ekranie, która rośnie przy każdym jego zapisie,
+więc wkład wie, kiedy ponownie odczytać to, co z zapytania wynika. Każdy wkład jest
 sekcją tej jednej karty. Panel boczny jest rysowany tylko wtedy, gdy coś go wypełnia, więc gdy
 nikt nic nie wnosi, ekran ma jedną kolumnę — dokładnie taki jak bez strefy. Moduły CRM, Projekty
 i Zadania wnoszą tu szansę, z którą zapytanie ofertowe jest powiązane, jego projekt i zadania;
