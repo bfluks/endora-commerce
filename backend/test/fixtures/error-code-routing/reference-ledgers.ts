@@ -1146,6 +1146,13 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'confirm every Organization the survivor gains from the duplicate (422). The noun is the Project merge; the one ' +
       'raise site is `ProjectMergeService.start` of `projects`.',
   },
+  PROJECT_ORGANIZATION_ROLE_INVALID: {
+    to: 'projects',
+    reason:
+      'Minted by `specs/223-project-value-and-parties/` FR-028 (contracts/admin-api.md §2) for an Organization role ' +
+      'that is unknown, or archived and not already held by that Organization on that Project (422). The noun is the ' +
+      'Project; the raise site is `ProjectService` of `projects`.',
+  },
   TASK_VIEW_NAME_TAKEN: {
     to: 'tasks',
     reason:
@@ -1527,6 +1534,14 @@ export const MINTED_ERROR_CODES: MintedErrorCodes = {
       'Minted for a settlement that names a payment method that does not exist (#905). The request ' +
       'is well formed, so it is not `VALIDATION_FAILED`, and `NOT_FOUND` would name the case. The ' +
       'one raise site is `refund-method-consent.ts` of `returns`.',
+  },
+  RETURN_REFUND_METHOD_CREDIT_LIMIT_UNAVAILABLE: {
+    to: 'returns',
+    reason:
+      'Minted for a consumer withdrawal refunded to a credit-limit payment method while the order ' +
+      'was not paid by one (#905). It is refused whatever consent is on record, so ' +
+      '`RETURN_REFUND_METHOD_CONSENT_REQUIRED` would tell the operator to record a consent that ' +
+      'changes nothing. The one raise site is `refund-method-consent.ts` of `returns`.',
   },
   RETURN_ORDER_NOT_ELIGIBLE: {
     to: 'returns',

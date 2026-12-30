@@ -786,6 +786,9 @@ export const ERROR_CODES = {
   // id that names no payment method.
   RETURN_REFUND_METHOD_CONSENT_REQUIRED: 'RETURN_REFUND_METHOD_CONSENT_REQUIRED',
   RETURN_REFUND_METHOD_UNKNOWN: 'RETURN_REFUND_METHOD_UNKNOWN',
+  // Issue #905 — a consumer withdrawal refunded to a credit limit while the order
+  // was not paid by one.
+  RETURN_REFUND_METHOD_CREDIT_LIMIT_UNAVAILABLE: 'RETURN_REFUND_METHOD_CREDIT_LIMIT_UNAVAILABLE',
   // Returns — business-state refusals raised as `VALIDATION_FAILED` until issue
   // #625 (#86): the buyer's request, the closed case, settlement and the
   // admin's return-status configuration. The status code travels as
@@ -1968,6 +1971,8 @@ export const ERROR_CODES = {
   PROJECT_LOSS_REASON_INVALID: 'PROJECT_LOSS_REASON_INVALID',
   /** A Member or listed person is not an active administrator, or a Role is unknown. */
   PROJECT_MEMBER_INVALID: 'PROJECT_MEMBER_INVALID',
+  /** The Organization role is unknown, or archived and not already held by that Organization on that Project. */
+  PROJECT_ORGANIZATION_ROLE_INVALID: 'PROJECT_ORGANIZATION_ROLE_INVALID',
   /** A Stage that holds Tasks cannot be deleted. */
   PROJECT_STAGE_HAS_TASKS: 'PROJECT_STAGE_HAS_TASKS',
   /** The Stage's completion gate is closed; `details.openTaskCount` counts the open Tasks, `details.openTasks` names them to a reader of Tasks. */
