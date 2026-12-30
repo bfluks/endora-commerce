@@ -118,7 +118,7 @@ export async function registerQuoteRequestsAdminRoutes(
 
   // `specs/225-quote-decline-reasons/` (FR-042, admin-api.md §5) — shared *Canceled* quotes of a
   // period by reason and closer, within the reader's reach and visibility. Before `/:id`.
-  app.get('/api/v1/admin/quote-requests/decline-report', { preHandler: read }, async (request) => {
+  app.get('/api/v1/admin/quote-requests/decline-report', { preHandler: read, config: { request: { query: adminQuoteDeclineReportQuerySchema } } }, async (request) => {
     const range = adminQuoteDeclineReportQuerySchema.parse(request.query ?? {});
     return { data: await declineReport.report(range, await request.responseLanguage()) };
   });
