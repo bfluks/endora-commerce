@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useListLayoutPreference } from '../../lib/admin-preferences/use-admin-preference.js';
 import { nextStoredLayout, resolveLayout, type LayoutColumn, type ResolvedLayout } from './resolve-layout.js';
 
@@ -18,6 +18,12 @@ export interface ListLayout<T> extends ResolvedLayout<T> {
   change(ids: readonly string[]): void;
   /** Forget the own layout: the built-in one applies again (FR-004). */
   restoreDefault(): void;
+  /**
+   * Remember the preference as it is now; the answer puts exactly that back —
+   * none stays none, an own layout stays that one, unavailable ids and all — and
+   * writes nothing when nothing changed. For a keyboard move cancelled with Escape.
+   */
+  checkpoint(): () => void;
 }
 
 /**
@@ -41,5 +47,19 @@ export function useListLayout<T>(options: UseListLayoutOptions<T>): ListLayout<T
     [setStored, stored, columns],
   );
   const restoreDefault = useCallback(() => setStored(null), [setStored]);
-  return useMemo(() => ({ ...resolved, change, restoreDefault }), [resolved, change, restoreDefault]);
+  // What the store holds now, for a checkpoint taken in an earlier render.
+  const latest = useRef(stored);
+  latest.current = stored;
+  const checkpoint = useCallback(() => {
+    const before = stored;
+    return (): void => {
+      const now = latest.current;
+      const same = now === before || (now !== null && before !== null && now.join('\n') === before.join('\n'));
+      if (!same) setStored(before);
+    };
+  }, [setStored, stored]);
+  return useMemo(
+    () => ({ ...resolved, change, restoreDefault, checkpoint }),
+    [resolved, change, restoreDefault, checkpoint],
+  );
 }

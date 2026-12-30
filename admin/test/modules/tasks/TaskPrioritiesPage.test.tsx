@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event';
 import type { TaskPriorityConfig } from '@endora-commerce/contracts';
 import { core, en, renderTasks } from './tasks-fixtures';
 
+/** A row's pointer arrow: the kit's touch pair beside it carries the same name, inside its `group`. */
+const pointerArrow = (row: HTMLElement, name: string): HTMLElement =>
+  within(row).getAllByRole('button', { name }).find((button) => button.parentElement?.getAttribute('role') !== 'group')!;
+
 /**
  * The Task priorities screen (`specs/165-task-management/`, User Story 9 —
  * T081, T083; `contracts/admin-surfaces.md` §1, §4).
@@ -167,12 +171,12 @@ describe('TaskPrioritiesPage — reordering (issue #1560)', () => {
     let answer: (value: { data: TaskPriorityConfig[] }) => void = () => {};
     putSpy.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
     await renderPage();
-    await userEvent.click(within(priorityRow('low')).getByRole('button', { name: core('reorder.moveRowUp', { name: 'Low' }) }));
+    await userEvent.click(pointerArrow(priorityRow('low'), core('reorder.moveRowUp', { name: 'Low' })));
 
     expect(tableCodes()).toEqual(['urgent', 'high', 'low', 'normal']);
     expect(putSpy).toHaveBeenCalledTimes(1);
     expect(putSpy).toHaveBeenCalledWith(`${API}/priorities/order`, { orderedCodes: ['urgent', 'high', 'low', 'normal'] });
-    const up = within(priorityRow('high')).getByRole('button', { name: core('reorder.moveRowUp', { name: 'High' }) });
+    const up = pointerArrow(priorityRow('high'), core('reorder.moveRowUp', { name: 'High' }));
     expect(up).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(up);
     up.focus();
@@ -187,7 +191,7 @@ describe('TaskPrioritiesPage — reordering (issue #1560)', () => {
   it('puts the list back and says so when the server refuses the move', async () => {
     putSpy.mockRejectedValue(new ApiError(500, { error: { code: 'INTERNAL', message: 'Boom.' } }));
     await renderPage();
-    await userEvent.click(within(priorityRow('urgent')).getByRole('button', { name: core('reorder.moveRowDown', { name: 'Urgent' }) }));
+    await userEvent.click(pointerArrow(priorityRow('urgent'), core('reorder.moveRowDown', { name: 'Urgent' })));
     expect(await screen.findByText('Boom.')).toBeInTheDocument();
     expect(tableCodes()).toEqual(['urgent', 'high', 'normal', 'low']);
   });
@@ -196,7 +200,7 @@ describe('TaskPrioritiesPage — reordering (issue #1560)', () => {
     putSpy.mockRejectedValue(new ApiError(409, { error: { code: 'ORDER_STALE', message: 'Stale.' } }));
     await renderPage();
     getSpy.mockResolvedValue({ data: inOrder(['low', 'urgent', 'high', 'normal']) });
-    await userEvent.click(within(priorityRow('urgent')).getByRole('button', { name: core('reorder.moveRowDown', { name: 'Urgent' }) }));
+    await userEvent.click(pointerArrow(priorityRow('urgent'), core('reorder.moveRowDown', { name: 'Urgent' })));
     expect(await screen.findByText(en('reorder.stale'))).toBeInTheDocument();
     await waitFor(() => expect(tableCodes()).toEqual(['low', 'urgent', 'high', 'normal']));
   });

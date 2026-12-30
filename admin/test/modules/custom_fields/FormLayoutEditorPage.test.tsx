@@ -7,6 +7,10 @@ import { stubTranslationLanguages } from '../../helpers/translation-languages';
 import { recordTabComponent } from '@endora-commerce/admin-kit/contributions';
 import { BUNDLE, CORE_EN, detail, renderFormLayoutRoutes, row, slot, tr } from './form-layout-harness';
 
+/** A row's pointer arrow: the kit's touch pair beside it carries the same name, inside its `group`. */
+const pointerArrow = (row: HTMLElement, name: string): HTMLElement =>
+  within(row).getAllByRole('button', { name }).find((button) => button.parentElement?.getAttribute('role') !== 'group')!;
+
 /**
  * `specs/193-admin-form-extensions/` WP-L2 — the operator form layout editor,
  * `/custom-fields/forms/:formId` (FR-091 – FR-096, US8,
@@ -220,7 +224,7 @@ describe('the operator form layout editor (T067)', () => {
     fireEvent.change(within(adjust('name')).getByRole('textbox', { name: 'Label (English)' }), { target: { value: 'Company' } });
     fireEvent.change(within(fieldRow('name')).getByRole('textbox', { name: 'Label (Polish)' }), { target: { value: 'Firma' } });
     fireEvent.click(within(adjust('parentId')).getByRole('switch', { name: tr('formLayout.input.hidden') }));
-    fireEvent.click(within(fieldRow('taxId')).getByRole('button', { name: CORE_EN['reorder.moveRowUp']!.replace('{name}', 'taxId') }));
+    fireEvent.click(pointerArrow(fieldRow('taxId'), CORE_EN['reorder.moveRowUp']!.replace('{name}', 'taxId')));
     expect(saveButton(3)).toBeInTheDocument();
 
     const reads = client.get.mock.calls.length;
@@ -370,7 +374,7 @@ describe('the live preview (operator-form-layout.md §6)', () => {
     expect(within(preview()).getByRole('group', { name: tr('formLayout.editor.section', { section: 'extra' }) })).toBeInTheDocument();
     fireEvent.click(within(adjust('parentId')).getByRole('switch', { name: tr('formLayout.input.hidden') }));
     fireEvent.click(within(adjust('taxId')).getByRole('button', { name: `${tr('formLayout.reset.toDeployment')} (label)` }));
-    fireEvent.click(within(fieldRow('taxId')).getByRole('button', { name: CORE_EN['reorder.moveRowUp']!.replace('{name}', 'taxId') }));
+    fireEvent.click(pointerArrow(fieldRow('taxId'), CORE_EN['reorder.moveRowUp']!.replace('{name}', 'taxId')));
     expect(previewLabels()).toEqual(['NIP', 'ERP code', 'Name', 'phone']);
     for (const input of within(preview()).getAllByRole('textbox')) expect(input).toHaveAttribute('readonly');
   });

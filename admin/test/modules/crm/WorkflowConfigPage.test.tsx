@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event';
 import type { OpportunityWorkflow } from '@endora-commerce/contracts';
 import { ORDER_STATUS_GRAPH, WORKFLOW, core, en, pl, renderCrm } from './crm-fixtures';
 
+/** A row's pointer arrow: the kit's touch pair beside it carries the same name, inside its `group`. */
+const pointerArrow = (row: HTMLElement, name: string): HTMLElement =>
+  within(row).getAllByRole('button', { name }).find((button) => button.parentElement?.getAttribute('role') !== 'group')!;
+
 /**
  * The Opportunity workflow configuration screen
  * (`specs/143-crm-sales-opportunities/`, User Story 1 — tasks T036 and T052;
@@ -213,7 +217,7 @@ function inOrder(codes: readonly string[]): OpportunityWorkflow {
 describe('WorkflowConfigPage — reordering the statuses (issue #1560)', () => {
   const DEFAULT = ['new', 'qualified', 'negotiation', 'won', 'lost'];
   const moveUp = (code: string, name: string) =>
-    userEvent.click(within(statusRow(code)).getByRole('button', { name: core('reorder.moveRowUp', { name }) }));
+    userEvent.click(pointerArrow(statusRow(code), core('reorder.moveRowUp', { name })));
 
   it('has no position field in the status dialog, and a new status goes last', async () => {
     await renderPage();
@@ -236,7 +240,7 @@ describe('WorkflowConfigPage — reordering the statuses (issue #1560)', () => {
     expect(tableCodes()).toEqual(next);
     expect(putSpy).toHaveBeenCalledTimes(1);
     expect(putSpy).toHaveBeenCalledWith('/api/v1/admin/crm/statuses/order', { orderedCodes: next });
-    const up = within(statusRow('won')).getByRole('button', { name: core('reorder.moveRowUp', { name: 'Won' }) });
+    const up = pointerArrow(statusRow('won'), core('reorder.moveRowUp', { name: 'Won' }));
     expect(up).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(up);
     // `aria-disabled` does not block activation: the handler returns early, by keyboard too.

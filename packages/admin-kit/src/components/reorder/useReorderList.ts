@@ -61,6 +61,17 @@ export interface UseReorderListOptions<T> {
   disabled?: boolean;
   /** Id of the visually-hidden instructions paragraph, for `aria-describedby`. */
   instructionsId?: string;
+  /**
+   * Called with every sentence the hook announces, as it announces it — also
+   * when the sentence equals the previous one, which `announcement` cannot
+   * show. For a caller whose live region says more than moves.
+   */
+  onAnnounce?: (message: string) => void;
+  /**
+   * Called when `Escape` ends a keyboard grab, after the item went back to
+   * where it was picked up (`onReorder` has already been told, if it had moved).
+   */
+  onCancel?: () => void;
 }
 
 export interface ReorderItemProps {
@@ -120,7 +131,15 @@ export function useReorderList<T>(
 ): UseReorderListResult<T> {
   const { items, getId, getLabel, onReorder, labels, disabled = false } = options;
 
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncementState] = useState('');
+  const onAnnounceRef = useRef(options.onAnnounce);
+  onAnnounceRef.current = options.onAnnounce;
+  const onCancelRef = useRef(options.onCancel);
+  onCancelRef.current = options.onCancel;
+  const setAnnouncement = useCallback((message: string): void => {
+    setAnnouncementState(message);
+    onAnnounceRef.current?.(message);
+  }, []);
   const [grabbedId, setGrabbedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
@@ -166,13 +185,14 @@ export function useReorderList<T>(
       next.splice(from, 1);
       next.splice(targetIndex, 0, items[from]!);
       onReorder(next);
-      setAnnouncement(announce({ name, index: targetIndex + 1, total }));
+      const message = announce({ name, index: targetIndex + 1, total });
+      if (message !== '') setAnnouncement(message);
       // The tab stop follows the item, not the slot: React keys are ids, so the
       // DOM node travels with it and focus survives without a manual `.focus()`.
       setFocusedId(id);
       return true;
     },
-    [disabled, indexOf, items, getLabel, labels, onReorder],
+    [disabled, indexOf, items, getLabel, labels, onReorder, setAnnouncement],
   );
 
   const moveBy = useCallback(
@@ -258,9 +278,11 @@ export function useReorderList<T>(
           const origin = grabOriginRef.current;
           setGrabbedId(null);
           grabOriginRef.current = null;
-          if (origin === null || origin === index) return;
-          applyMove(id, origin, () => '');
-          setAnnouncement(labels.cancelled({ name, index: origin + 1, total }));
+          // Unmoved or not, the cancel is said: otherwise *picked up* stays the last word.
+          const back = origin === null ? index : origin;
+          if (back !== index) applyMove(id, back, () => '');
+          setAnnouncement(labels.cancelled({ name, index: back + 1, total }));
+          onCancelRef.current?.();
           return;
         }
         default:
@@ -277,6 +299,7 @@ export function useReorderList<T>(
       moveBy,
       applyMove,
       focusHandle,
+      setAnnouncement,
     ],
   );
 

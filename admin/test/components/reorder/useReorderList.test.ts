@@ -40,6 +40,8 @@ const LABELS: ReorderLabels = {
 };
 
 function setup(onReorder = vi.fn<(next: Row[]) => void>()) {
+  const onAnnounce = vi.fn<(message: string) => void>();
+  const onCancel = vi.fn<() => void>();
   const view = renderHook(
     ({ items }: { items: Row[] }) =>
       useReorderList<Row>({
@@ -48,10 +50,12 @@ function setup(onReorder = vi.fn<(next: Row[]) => void>()) {
         getLabel: (row) => row.name,
         onReorder,
         labels: LABELS,
+        onAnnounce,
+        onCancel,
       }),
     { initialProps: { items: ROWS } },
   );
-  return { ...view, onReorder };
+  return { ...view, onReorder, onAnnounce, onCancel };
 }
 
 /** A keyboard event the hook can consume, with the two calls it makes on it. */
@@ -88,6 +92,20 @@ describe('useReorderList', () => {
     expect(result.current.announcement).toBe('price is already last.');
   });
 
+  it('hands every sentence to `onAnnounce`, one equal to the last included', () => {
+    const { result, onAnnounce } = setup();
+    act(() => result.current.moveBy('a', -1));
+    act(() => result.current.moveBy('a', -1));
+    act(() => result.current.moveBy('a', 1));
+    expect(onAnnounce.mock.calls).toEqual([
+      ['id is already first.'],
+      ['id is already first.'],
+      ['id moved to position 2 of 3.'],
+    ]);
+    // `announcement` alone cannot tell the repeat: it holds the same string throughout.
+    expect(result.current.announcement).toBe('id moved to position 2 of 3.');
+  });
+
   it('moves to an absolute position (the answer for a 60-field template)', () => {
     const { result, onReorder } = setup();
     act(() => result.current.moveTo('c', 0));
@@ -115,17 +133,24 @@ describe('useReorderList', () => {
       expect(result.current.announcement).toBe('id dropped. Now at position 2 of 3.');
     });
 
-    it('escape puts the item back where it was picked up from', () => {
-      const { result, rerender, onReorder } = setup();
+    it.each([
+      ['after a move', true],
+      ['before any move', false],
+    ] as const)('escape %s puts the item back where it was picked up from, says so and reports the cancel', (_when, moved) => {
+      const { result, rerender, onReorder, onCancel } = setup();
       act(() => result.current.onHandleKeyDown('c', key(' ')));
-      act(() => result.current.onHandleKeyDown('c', key('ArrowUp')));
-      rerender({ items: [ROWS[0]!, ROWS[2]!, ROWS[1]!] });
+      if (moved) {
+        act(() => result.current.onHandleKeyDown('c', key('ArrowUp')));
+        rerender({ items: [ROWS[0]!, ROWS[2]!, ROWS[1]!] });
+      }
       onReorder.mockClear();
+      expect(onCancel).not.toHaveBeenCalled();
 
       act(() => result.current.onHandleKeyDown('c', key('Escape')));
-      expect(onReorder).toHaveBeenCalledWith([ROWS[0], ROWS[1], ROWS[2]]);
+      expect(onReorder.mock.calls).toEqual(moved ? [[[ROWS[0], ROWS[1], ROWS[2]]]] : []);
       expect(result.current.grabbedId).toBeNull();
       expect(result.current.announcement).toBe('Reorder cancelled. price is back at position 3.');
+      expect(onCancel).toHaveBeenCalledTimes(1);
     });
 
     it('Alt+arrow moves without entering grab mode (the VS Code convention)', () => {

@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event';
 import type { TaskBoardCardConfig, TaskWorkflow } from '@endora-commerce/contracts';
 import { core, en, renderTasks, workflow } from './tasks-fixtures';
 
+/** A row's pointer arrow: the kit's touch pair beside it carries the same name, inside its `group`. */
+const pointerArrow = (row: HTMLElement, name: string): HTMLElement =>
+  within(row).getAllByRole('button', { name }).find((button) => button.parentElement?.getAttribute('role') !== 'group')!;
+
 /**
  * The Task workflow screen (`specs/165-task-management/`, User Story 2 — T044,
  * T047; `contracts/admin-surfaces.md` §1).
@@ -168,7 +172,7 @@ describe('TaskWorkflowPage — one save model per card (issue #1559, WORK-08)', 
 
 describe('TaskWorkflowPage — reordering the statuses (issue #1560)', () => {
   const moveDown = (code: string, name: string) =>
-    userEvent.click(within(statusRow(code)).getByRole('button', { name: core('reorder.moveRowDown', { name }) }));
+    userEvent.click(pointerArrow(statusRow(code), core('reorder.moveRowDown', { name })));
 
   it('moves the row at once and sends one PUT of the whole order, every move waiting until it settles', async () => {
     let answer: (value: { data: TaskWorkflow }) => void = () => {};
@@ -184,7 +188,7 @@ describe('TaskWorkflowPage — reordering the statuses (issue #1560)', () => {
     expect(putSpy).toHaveBeenCalledWith(`${API}/statuses/order`, {
       orderedCodes: ['in_progress', 'todo', 'done', 'cancelled'],
     });
-    const down = within(statusRow('done')).getByRole('button', { name: core('reorder.moveRowDown', { name: 'Done' }) });
+    const down = pointerArrow(statusRow('done'), core('reorder.moveRowDown', { name: 'Done' }));
     expect(down).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(down);
     // `aria-disabled` does not block activation: the handler returns early, by keyboard too.
@@ -220,12 +224,20 @@ describe('TaskWorkflowPage — reordering the statuses (issue #1560)', () => {
     await waitFor(() => expect(tableCodes()).toEqual(['cancelled', 'todo', 'in_progress', 'done']));
   });
 
-  it('offers no move up on the first row and no move down on the last', async () => {
+  it('offers no move up on the first row and no move down on the last, on either pair, each still focusable', async () => {
     await renderPage();
-    expect(within(statusRow('todo')).getByRole('button', { name: core('reorder.moveRowUp', { name: 'To do' }) })).toBeDisabled();
-    expect(
-      within(statusRow('cancelled')).getByRole('button', { name: core('reorder.moveRowDown', { name: 'Cancelled' }) }),
-    ).toBeDisabled();
+    const ends = [
+      ...within(statusRow('todo')).getAllByRole('button', { name: core('reorder.moveRowUp', { name: 'To do' }) }),
+      ...within(statusRow('cancelled')).getAllByRole('button', { name: core('reorder.moveRowDown', { name: 'Cancelled' }) }),
+    ];
+    expect(ends).toHaveLength(4);
+    for (const end of ends) {
+      expect(end).toHaveAttribute('aria-disabled', 'true');
+      expect(end).not.toBeDisabled();
+      await userEvent.click(end);
+    }
+    expect(putSpy).not.toHaveBeenCalled();
+    expect(tableCodes()).toEqual(['todo', 'in_progress', 'done', 'cancelled']);
   });
 });
 

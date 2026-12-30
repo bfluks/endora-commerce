@@ -22,7 +22,7 @@ import type { ListLayout } from './use-list-layout.js';
 
 export interface ListLayoutButtonProps {
   /** What `useListLayout` answered for the list. */
-  layout: Pick<ListLayout<unknown>, 'entries' | 'source' | 'change' | 'restoreDefault'>;
+  layout: Pick<ListLayout<unknown>, 'entries' | 'source' | 'change' | 'restoreDefault' | 'checkpoint'>;
 }
 
 /**
@@ -36,7 +36,12 @@ export interface ListLayoutButtonProps {
  * buttons share one announcement; showing, hiding and restoring speak through
  * the same live region (FR-009). An identifying column cannot be hidden
  * (FR-007), and the last shown column cannot be either: an empty layout means
- * nothing.
+ * nothing. A keyboard move cancelled with Escape leaves the preference as it
+ * was before the grab.
+ *
+ * A control that cannot act now (*Restore default* with no own layout, an
+ * arrow at an edge) is `aria-disabled`, not `disabled`: it is often the very
+ * control that got there, and a `disabled` one would drop focus to the page.
  */
 export function ListLayoutButton({ layout }: ListLayoutButtonProps): ReactNode {
   const t = useTranslation('core');
@@ -60,7 +65,12 @@ function ListLayoutDialog({
   const baseId = useId();
   const instructionsId = `${baseId}-instructions`;
   const restoreHintId = `${baseId}-restore-hint`;
-  const [message, setMessage] = useState('');
+  // `revision` puts every sentence in a new node, so one equal to the last is read again.
+  const [said, setSaid] = useState({ message: '', revision: 0 });
+  const say = useCallback(
+    (message: string): void => setSaid((previous) => ({ message, revision: previous.revision + 1 })),
+    [],
+  );
   const checkboxes = useRef(new Map<string, HTMLInputElement | null>());
   const [focusAfter, setFocusAfter] = useState<string | null>(null);
 
@@ -68,22 +78,25 @@ function ListLayoutDialog({
   const others = useMemo(() => layout.entries.filter((e) => !e.shown), [layout.entries]);
 
   const labels = useMemo<ReorderLabels>(() => {
-    const say =
+    const sentence =
       (key: string) =>
       ({ name, index, total }: { name: string; index: number; total: number }): string =>
         t(`listLayout.reorder.${key}`, { label: name, index, total });
     return {
-      handle: say('handle'),
-      grabbed: say('grabbed'),
-      moving: say('moving'),
-      dropped: say('dropped'),
-      cancelled: say('cancelled'),
-      moved: say('moved'),
-      atStart: say('atStart'),
-      atEnd: say('atEnd'),
+      handle: sentence('handle'),
+      grabbed: sentence('grabbed'),
+      moving: sentence('moving'),
+      dropped: sentence('dropped'),
+      cancelled: sentence('cancelled'),
+      moved: sentence('moved'),
+      atStart: sentence('atStart'),
+      atEnd: sentence('atEnd'),
+      roleDescription: t('listLayout.reorder.roleDescription'),
     };
   }, [t]);
 
+  // A keyboard grab remembers the preference it started from; Escape puts it back.
+  const revertGrab = useRef<(() => void) | null>(null);
   const getId = useCallback((entry: ListLayoutEntry): string => entry.id, []);
   const getLabel = useCallback((entry: ListLayoutEntry): string => entry.label, []);
   const reorder = useReorderList<ListLayoutEntry>({
@@ -93,12 +106,16 @@ function ListLayoutDialog({
     onReorder: (next): void => layout.change(next.map((entry) => entry.id)),
     labels,
     instructionsId,
+    // One live region for the whole dialog: a move speaks through it too.
+    onAnnounce: say,
+    onCancel: (): void => revertGrab.current?.(),
   });
 
-  // One live region for the whole dialog: a move speaks through it too.
+  const { checkpoint } = layout;
   useEffect(() => {
-    if (reorder.announcement) setMessage(reorder.announcement);
-  }, [reorder.announcement]);
+    if (reorder.grabbedId === null) revertGrab.current = null;
+    else revertGrab.current ??= checkpoint();
+  }, [reorder.grabbedId, checkpoint]);
 
   // A checkbox that changed group is a new node: keep focus on it (contracts/admin-ui.md §1).
   useLayoutEffect(() => {
@@ -111,16 +128,17 @@ function ListLayoutDialog({
     const ids = shown.map((e) => e.id);
     if (entry.shown) layout.change(ids.filter((id) => id !== entry.id));
     else layout.change([...ids, entry.id]);
-    setMessage(t(entry.shown ? 'listLayout.announce.hidden' : 'listLayout.announce.shown', { label: entry.label }));
+    say(t(entry.shown ? 'listLayout.announce.hidden' : 'listLayout.announce.shown', { label: entry.label }));
     setFocusAfter(entry.id);
   };
 
+  const ownLayout = layout.source === 'own';
   const restore = (): void => {
+    if (!ownLayout) return;
     layout.restoreDefault();
-    setMessage(t('listLayout.announce.restored'));
+    say(t('listLayout.announce.restored'));
   };
 
-  const ownLayout = layout.source === 'own';
   /**
    * The checkbox and its label. A locked one says why under the label, outside
    * it so the reason describes the checkbox rather than naming it, and wraps at 360 px.
@@ -156,13 +174,14 @@ function ListLayoutDialog({
           <Button
             type="button"
             variant="outline"
-            disabled={!ownLayout}
+            className="min-h-11 sm:min-h-9"
+            aria-disabled={!ownLayout || undefined}
             aria-describedby={ownLayout ? undefined : restoreHintId}
             onClick={restore}
           >
             {t('listLayout.restore')}
           </Button>
-          <Button type="button" onClick={onClose}>
+          <Button type="button" className="min-h-11 sm:min-h-9" onClick={onClose}>
             {t('common.action.close')}
           </Button>
         </>
@@ -211,13 +230,15 @@ function ListLayoutDialog({
                         }
                       : undefined,
                   )}
-                  <ReorderControls
-                    name={entry.label}
-                    isFirst={index === 0}
-                    isLast={index === shown.length - 1}
-                    disabled={false}
-                    onMove={(delta): void => reorder.moveBy(entry.id, delta)}
-                  />
+                  <div className="b2b-list-layout__move flex shrink-0 items-center gap-1">
+                    <ReorderControls
+                      name={entry.label}
+                      isFirst={index === 0}
+                      isLast={index === shown.length - 1}
+                      disabled={false}
+                      onMove={(delta): void => reorder.moveBy(entry.id, delta)}
+                    />
+                  </div>
                 </div>
               );
             })}
@@ -239,7 +260,12 @@ function ListLayoutDialog({
             </div>
           )}
         </section>
-        <ReorderAnnouncer message={message} instructions={t('listLayout.instructions')} instructionsId={instructionsId} />
+        <ReorderAnnouncer
+          message={said.message}
+          revision={said.revision}
+          instructions={t('listLayout.instructions')}
+          instructionsId={instructionsId}
+        />
       </div>
     </ModalDialog>
   );

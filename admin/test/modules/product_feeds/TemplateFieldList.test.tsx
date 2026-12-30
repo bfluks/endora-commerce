@@ -155,8 +155,12 @@ describe('TemplateFieldList', () => {
     // Only the matching row survives the filter.
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
 
-    for (const button of screen.getAllByRole('button', { name: /reorder\.move/ })) {
-      expect(button).toBeDisabled();
+    // Inert but focusable (`aria-disabled`): a press does nothing.
+    const moves = screen.getAllByRole('button', { name: /reorder\.move/ });
+    expect(moves).toHaveLength(2);
+    for (const button of moves) {
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      await user.click(button);
     }
 
     const handle = screen.getByRole('button', { name: 'Reorder title' });
@@ -195,11 +199,17 @@ describe('TemplateFieldList', () => {
     expect(screen.getByText('builder.field.notFilled')).toBeInTheDocument();
   });
 
-  it('disables every control for a read-only administrator, explained rather than hidden', () => {
-    renderList({ disabled: true, disabledTitle: 'You need write access' });
-    for (const button of screen.getAllByRole('button', { name: /reorder\.move/ })) {
-      expect(button).toBeDisabled();
+  it('disables every control for a read-only administrator, explained rather than hidden', async () => {
+    const user = userEvent.setup();
+    const { onChange } = renderList({ disabled: true, disabledTitle: 'You need write access' });
+    // The move buttons are inert but focusable (`aria-disabled`): a press does nothing.
+    const moves = screen.getAllByRole('button', { name: /reorder\.move/ });
+    expect(moves).toHaveLength(FIELDS.length * 2);
+    for (const button of moves) {
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      await user.click(button);
     }
+    expect(onChange).not.toHaveBeenCalled();
   });
   // Issue #1448 (DS-15): a search that hides every field is the kit's
   // no-results state, with the one way back — not a bare grey sentence.

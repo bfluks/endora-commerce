@@ -39,8 +39,8 @@ const COLUMNS: LayoutColumn<Row>[] = [
   column('city', 'City', { builtIn: false }),
 ];
 
-function Harness(): ReactElement {
-  const layout = useListLayout({ listId: 'organizations', columns: COLUMNS });
+function Harness({ columns = COLUMNS }: { columns?: LayoutColumn<Row>[] }): ReactElement {
+  const layout = useListLayout({ listId: 'organizations', columns });
   return (
     <div>
       <output data-testid="drawn">{layout.columns.map((c) => c.id).join(',')}</output>
@@ -69,13 +69,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderList(stored: Record<string, string[]> = {}) {
+function renderList(stored: Record<string, string[]> = {}, columns: LayoutColumn<Row>[] = COLUMNS) {
   server.listLayouts = structuredClone(stored);
   const session = { ...adminSession({ permissions: ['*'] }), preferences: structuredClone(server) };
   return renderWithI18n(
     <StrictMode>
       <AuthProvider initial={session}>
-        <Harness />
+        <Harness columns={columns} />
       </AuthProvider>
     </StrictMode>,
     core,
@@ -87,6 +87,16 @@ const dialog = (): HTMLElement => screen.getByRole('dialog');
 const status = (): string => within(dialog()).getByRole('status').textContent ?? '';
 const checkboxOf = (label: string): HTMLElement => within(dialog()).getByRole('checkbox', { name: label });
 const rowOf = (label: string): HTMLElement => checkboxOf(label).closest('[role="listitem"]') as HTMLElement;
+const handleOf = (label: string): HTMLElement =>
+  within(rowOf(label)).getByRole('button', { name: say('listLayout.reorder.handle', { label }) });
+/** A row's arrow: the touch pair's (inside its group) or the pointer pair's. */
+const arrowOf = (label: string, way: 'up' | 'down', pair: 'touch' | 'pointer'): HTMLElement => {
+  const name = say(way === 'up' ? 'reorder.moveRowUp' : 'reorder.moveRowDown', { name: label });
+  const touch = within(within(rowOf(label)).getByRole('group')).getByRole('button', { name });
+  if (pair === 'touch') return touch;
+  return within(rowOf(label)).getAllByRole('button', { name }).find((button) => button !== touch)!;
+};
+const restoreButton = (): HTMLElement => within(dialog()).getByRole('button', { name: say('listLayout.restore') });
 
 describe('ListLayoutButton', () => {
   it('by keyboard alone: hide, show, move and restore, each step announced and drawn at once', async () => {
@@ -123,37 +133,141 @@ describe('ListLayoutButton', () => {
     await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'city', 'status'] }));
 
     // Restore: the own layout is forgotten on the server and the built-in one drawn.
-    const restore = within(dialog()).getByRole('button', { name: say('listLayout.restore') });
+    const restore = restoreButton();
     restore.focus();
     await user.keyboard('{Enter}');
     expect(drawn()).toBe('name,status,vat');
     expect(status()).toBe(say('listLayout.announce.restored'));
     await waitFor(() => expect(server.listLayouts).toEqual({}));
-    expect(restore).toBeDisabled();
+    // Nothing left to restore: the button says so, keeps focus and ignores the press.
+    expect(restore).toHaveAttribute('aria-disabled', 'true');
+    expect(restore).not.toBeDisabled();
+    expect(restore).toHaveFocus();
+    const writes = patchSpy.mock.calls.length;
+    await user.keyboard('{Enter}');
+    await user.click(restore);
+    expect(restore).toHaveFocus();
+    expect(patchSpy).toHaveBeenCalledTimes(writes);
   });
+
+  it.each(['touch', 'pointer'] as const)(
+    'an arrow that moved its column to the edge keeps focus there and ignores the next press (%s pair)',
+    async (pair) => {
+      const user = userEvent.setup();
+      renderList();
+      await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
+      arrowOf('Status', 'down', pair).focus();
+      await user.keyboard('{Enter}');
+      expect(drawn()).toBe('name,vat,status');
+      const down = arrowOf('Status', 'down', pair);
+      expect(down).toHaveFocus();
+      expect(down).toHaveAttribute('aria-disabled', 'true');
+      expect(down).not.toBeDisabled();
+      await user.keyboard('{Enter}');
+      expect(down).toHaveFocus();
+      expect(drawn()).toBe('name,vat,status');
+      await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'vat', 'status'] }));
+      expect(patchSpy).toHaveBeenCalledTimes(1);
+      // Positive control: its other arrow still moves it.
+      expect(arrowOf('Status', 'up', pair)).not.toHaveAttribute('aria-disabled');
+      await user.click(arrowOf('Status', 'up', pair));
+      expect(drawn()).toBe('name,status,vat');
+    },
+  );
+
+  it('says a move again after a restore, though the sentence is the one said before it', async () => {
+    const user = userEvent.setup();
+    renderList();
+    await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
+    const movedDown = say('listLayout.reorder.moved', { label: 'Status', index: 3, total: 3 });
+    await user.click(arrowOf('Status', 'down', 'touch'));
+    expect(status()).toBe(movedDown);
+    await user.click(restoreButton());
+    expect(status()).toBe(say('listLayout.announce.restored'));
+    await user.click(arrowOf('Status', 'down', 'touch'));
+    expect(drawn()).toBe('name,vat,status');
+    expect(status()).toBe(movedDown);
+  });
+
+  it('says a sentence equal to the one in the live region again, in a new node', async () => {
+    const user = userEvent.setup();
+    renderList();
+    await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
+    const region = within(dialog()).getByRole('status');
+    handleOf('Name').focus();
+    await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    const first = region.firstChild;
+    expect(status()).toBe(say('listLayout.reorder.atStart', { label: 'Name' }));
+    await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+    expect(status()).toBe(say('listLayout.reorder.atStart', { label: 'Name' }));
+    expect(region.firstChild).not.toBe(first);
+    expect(region.childNodes).toHaveLength(1);
+  });
+
+  it.each([
+    ['no own layout stays none', {}, 'name,status,vat'],
+    [
+      // Rebuilding it from the drawn order would add `name` and move `cf.region`.
+      'an own layout stays exactly that one, unavailable column and all',
+      { organizations: ['status', 'cf.region', 'vat'] },
+      'name,status,vat',
+    ],
+  ] as const)('a keyboard move cancelled with Escape leaves the preference as before the grab: %s', async (_case, stored, drawnBefore) => {
+    const user = userEvent.setup();
+    renderList(structuredClone(stored) as Record<string, string[]>);
+    await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
+    const restoreWas = restoreButton().getAttribute('aria-disabled');
+    handleOf('Status').focus();
+    await user.keyboard(' ');
+    await user.keyboard('{ArrowDown}');
+    // Positive control: the grab really moved it, and that is stored at once.
+    expect(drawn()).not.toBe(drawnBefore);
+    await waitFor(() => expect(server.listLayouts).not.toEqual(stored));
+    await user.keyboard('{Escape}');
+    expect(status()).toBe(
+      say('listLayout.reorder.cancelled', { label: 'Status', index: 2, total: 3 }),
+    );
+    expect(drawn()).toBe(drawnBefore);
+    await waitFor(() => expect(server.listLayouts).toEqual(stored));
+    expect(restoreButton().getAttribute('aria-disabled')).toBe(restoreWas);
+  });
+
 
   it('the touch buttons move a column as the keyboard does, and say so', async () => {
     const user = userEvent.setup();
     renderList({ organizations: ['name', 'status', 'vat'] });
     await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
-    await user.click(within(rowOf('Status')).getByRole('button', { name: say('reorder.moveDown') }));
+    await user.click(arrowOf('Status', 'down', 'touch'));
     expect(drawn()).toBe('name,vat,status');
     expect(status()).toBe(say('listLayout.reorder.moved', { label: 'Status', index: 3, total: 3 }));
-    await user.click(within(rowOf('Status')).getByRole('button', { name: say('reorder.moveUp') }));
+    await user.click(arrowOf('Status', 'up', 'touch'));
     expect(drawn()).toBe('name,status,vat');
     await waitFor(() => expect(server.listLayouts).toEqual({ organizations: ['name', 'status', 'vat'] }));
   });
 
-  it('an identifying column cannot be hidden, while its neighbour can', async () => {
+  it.each([
+    ['an identifying column', COLUMNS, {}, 'Name', 'name,status,vat', 'Status', 'name,vat'],
+    [
+      'the last shown column of a list with no identifying column',
+      COLUMNS.map((c) => ({ ...c, identifying: false })),
+      { organizations: ['status'] },
+      'Status',
+      'status',
+      'VAT',
+      'status,vat',
+    ],
+  ] as const)('%s cannot be hidden, while another column changes', async (_case, columns, stored, locked, drawnBefore, other, drawnAfter) => {
     const user = userEvent.setup();
-    renderList();
+    renderList(structuredClone(stored) as Record<string, string[]>, [...columns]);
     await user.click(screen.getByRole('button', { name: say('listLayout.button') }));
-    expect(checkboxOf('Name')).toBeDisabled();
-    await user.click(checkboxOf('Name'));
-    expect(drawn()).toBe('name,status,vat');
-    // Positive control: the same gesture hides a column that does not identify the record.
-    await user.click(checkboxOf('Status'));
-    expect(drawn()).toBe('name,vat');
+    expect(drawn()).toBe(drawnBefore);
+    expect(checkboxOf(locked)).toBeDisabled();
+    expect(checkboxOf(locked)).toBeChecked();
+    await user.click(checkboxOf(locked));
+    expect(drawn()).toBe(drawnBefore);
+    // Positive control: the same gesture changes a column that is not locked.
+    await user.click(checkboxOf(other));
+    expect(drawn()).toBe(drawnAfter);
     expect(patchSpy).toHaveBeenCalledTimes(1);
   });
 

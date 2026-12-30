@@ -18,9 +18,10 @@ describe('ReorderControls', () => {
       <ReorderControls name="Won" isFirst={false} isLast={false} disabled={false} onMove={onMove} />,
       shippedCoreBundle('en'),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Move Won up' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Move Won down' }));
-    expect(onMove.mock.calls).toEqual([[-1], [1]]);
+    // [touch, pointer] pairs: both name the row, and both move it.
+    for (const button of screen.getAllByRole('button', { name: 'Move Won up' })) await userEvent.click(button);
+    for (const button of screen.getAllByRole('button', { name: 'Move Won down' })) await userEvent.click(button);
+    expect(onMove.mock.calls).toEqual([[-1], [-1], [1], [1]]);
   });
 
   it('ships the Polish names', () => {
@@ -29,17 +30,31 @@ describe('ReorderControls', () => {
       shippedCoreBundle('pl'),
       { language: 'pl' },
     );
-    expect(screen.getByRole('button', { name: 'Przesuń „Wygrana” w górę' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Przesuń „Wygrana” w dół' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Przesuń „Wygrana” w górę' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Przesuń „Wygrana” w dół' })).toHaveLength(2);
   });
 
-  it('disables the first row’s up and the last row’s down', () => {
+  it('the first row’s up and the last row’s down, on both pairs, keep focus and ignore the press', async () => {
+    const onMove = vi.fn();
     renderWithI18n(
-      <ReorderControls name="Only" isFirst isLast disabled={false} onMove={vi.fn()} />,
+      <ReorderControls name="Only" isFirst isLast disabled={false} onMove={onMove} />,
       shippedCoreBundle('en'),
     );
-    expect(screen.getByRole('button', { name: 'Move Only up' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Move Only down' })).toBeDisabled();
+    // The touch pair names the row too, so each name meets one button per pair.
+    const buttons = [
+      ...screen.getAllByRole('button', { name: 'Move Only up' }),
+      ...screen.getAllByRole('button', { name: 'Move Only down' }),
+    ];
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) {
+      expect(button).not.toBeDisabled();
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      button.focus();
+      await userEvent.keyboard('{Enter}');
+      await userEvent.click(button);
+      expect(button).toHaveFocus();
+    }
+    expect(onMove).not.toHaveBeenCalled();
   });
 
   it('keeps the buttons focusable but inert while a reorder is in flight', async () => {
@@ -48,10 +63,11 @@ describe('ReorderControls', () => {
       <ReorderControls name="Won" isFirst={false} isLast={false} disabled onMove={onMove} />,
       shippedCoreBundle('en'),
     );
-    const up = screen.getByRole('button', { name: 'Move Won up' });
-    expect(up).not.toBeDisabled();
-    expect(up).toHaveAttribute('aria-disabled', 'true');
-    await userEvent.click(up);
+    for (const up of screen.getAllByRole('button', { name: 'Move Won up' })) {
+      expect(up).not.toBeDisabled();
+      expect(up).toHaveAttribute('aria-disabled', 'true');
+      await userEvent.click(up);
+    }
     expect(onMove).not.toHaveBeenCalled();
   });
 });

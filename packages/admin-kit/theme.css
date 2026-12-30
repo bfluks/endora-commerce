@@ -715,6 +715,9 @@ body,
 .b2b-nav-row--pinned .b2b-touch-reorder__btn {
   background: transparent; border-color: rgba(255,255,255,0.12); color: var(--sidebar-fg-muted);
 }
+/* The Columns dialog of a list (spec 227): the touch arrows side by side, so a
+   row is one target high and eleven columns fit a phone screen. */
+.b2b-list-layout__move .b2b-touch-reorder { flex-direction: row; }
 .b2b-sidebar__rail-popover-row { display: flex; align-items: center; gap: 2px; }
 .b2b-sidebar__rail-popover-row > .b2b-sidebar__rail-popover-item { flex: 1; min-width: 0; }
 .b2b-sidebar__rail-popover-row > .b2b-nav-pin { opacity: 1; }
@@ -1696,11 +1699,12 @@ body,
   color: var(--fg-muted);
   cursor: pointer;
 }
-.b2b-touch-reorder__btn:disabled {
+.b2b-touch-reorder__btn:disabled,
+.b2b-touch-reorder__btn[aria-disabled='true'] {
   opacity: 0.35;
   cursor: not-allowed;
 }
-.b2b-touch-reorder__btn:not(:disabled):hover {
+.b2b-touch-reorder__btn:not(:disabled):not([aria-disabled='true']):hover {
   background: var(--surface-sunken);
   color: var(--fg);
 }

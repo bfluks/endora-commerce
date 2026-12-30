@@ -20,16 +20,21 @@ export interface ReorderControlsProps {
  * pointer screen — the dictionaries' Languages and Countries tabs' pattern.
  * Pair it with `useServerReorder` (issue #1633).
  *
- * While a reorder is in flight the arrow buttons are `aria-disabled` rather
- * than `disabled`: the row moves under the keyboard user's focus, and a
- * `disabled` button would drop that focus to the page.
+ * A button that cannot move its row — the first row's up, the last row's
+ * down, every one while a reorder is in flight — is `aria-disabled` rather
+ * than `disabled` and ignores the press: the row moves under the keyboard
+ * user's focus, often onto that very edge, and a `disabled` button would drop
+ * that focus to the page.
  */
 export function ReorderControls(props: ReorderControlsProps): ReactNode {
   const t = useTranslation('core');
   const { name, isFirst, isLast, disabled, onMove } = props;
+  const upInert = disabled || isFirst;
+  const downInert = disabled || isLast;
   return (
     <>
       <TouchReorderButtons
+        name={name}
         onMoveUp={(): void => onMove(-1)}
         onMoveDown={(): void => onMove(1)}
         disableUp={isFirst}
@@ -41,11 +46,10 @@ export function ReorderControls(props: ReorderControlsProps): ReactNode {
         variant="ghost"
         size="sm"
         className="b2b-reorder-desktop-only min-h-11 min-w-11 sm:min-h-8 sm:min-w-0"
-        disabled={isFirst}
-        aria-disabled={disabled || undefined}
+        aria-disabled={upInert || undefined}
         aria-label={t('reorder.moveRowUp', { name })}
         onClick={(): void => {
-          if (!disabled) onMove(-1);
+          if (!upInert) onMove(-1);
         }}
       >
         <ArrowUp aria-hidden="true" />
@@ -55,11 +59,10 @@ export function ReorderControls(props: ReorderControlsProps): ReactNode {
         variant="ghost"
         size="sm"
         className="b2b-reorder-desktop-only min-h-11 min-w-11 sm:min-h-8 sm:min-w-0"
-        disabled={isLast}
-        aria-disabled={disabled || undefined}
+        aria-disabled={downInert || undefined}
         aria-label={t('reorder.moveRowDown', { name })}
         onClick={(): void => {
-          if (!disabled) onMove(1);
+          if (!downInert) onMove(1);
         }}
       >
         <ArrowDown aria-hidden="true" />

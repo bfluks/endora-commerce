@@ -32,6 +32,9 @@ import type { CarryCounterpart, DefinitionChange } from '../lib/carry-drift.js';
 import { maxDefaultOptions, optionValueIssue, singleDefaultConflict, trimmedLabel, type OptionIssues } from '../lib/definition-draft.js';
 import { offerFor, sameLabel, withMember, withoutStatus, withText } from './localized-label.js';
 
+/** A move button that cannot move its row now: the kit marks it `aria-disabled` and keeps it focusable. */
+const inert = (button: HTMLButtonElement): boolean => button.disabled || button.getAttribute('aria-disabled') === 'true';
+
 /**
  * Asks before an option change that breaks an enabled carry (feature 162,
  * `specs/162-custom-fields-value-carry/contracts/admin-surfaces.md` §1.4). The
@@ -156,7 +159,7 @@ function LiveOptionsEditor({
     const buttons = wrapper ? Array.from(wrapper.querySelectorAll('button')) : [];
     const preferred = buttons[pendingFocus.direction < 0 ? 0 : 1];
     const other = buttons[pendingFocus.direction < 0 ? 1 : 0];
-    const target = preferred && !preferred.disabled ? preferred : other;
+    const target = preferred && !inert(preferred) ? preferred : other;
     target?.focus();
     setPendingFocus(null);
   }, [pendingFocus, moving, definition]);
@@ -831,7 +834,7 @@ function DraftOptionsEditor({
       const buttons = wrapper ? Array.from(wrapper.querySelectorAll('button')) : [];
       const preferred = buttons[pendingFocus.direction < 0 ? 0 : 1];
       const other = buttons[pendingFocus.direction < 0 ? 1 : 0];
-      (preferred && !preferred.disabled ? preferred : other)?.focus();
+      (preferred && !inert(preferred) ? preferred : other)?.focus();
     }
     setPendingFocus(null);
   }, [pendingFocus]);
