@@ -38,6 +38,11 @@ interface Preview {
   base: string;
 }
 
+/** What a preview is bound to: the stored layout and the offered ids, by content. */
+function bindingOf(stored: readonly string[] | null, offeredIds: readonly string[]): string {
+  return JSON.stringify([stored, offeredIds]);
+}
+
 /**
  * `specs/227-list-layouts/` research R2 — the reader's layout of one list.
  *
@@ -46,11 +51,6 @@ interface Preview {
  * and saved in the background; a failed save keeps it for the session and the
  * shell's notice says it was not remembered. A preview is drawn and never saved.
  */
-/** What a preview is bound to: the stored layout and the offered ids, by content. */
-function bindingOf(stored: readonly string[] | null, offeredIds: readonly string[]): string {
-  return JSON.stringify([stored, offeredIds]);
-}
-
 export function useListLayout<T>(options: UseListLayoutOptions<T>): ListLayout<T> {
   const { listId, columns } = options;
   const [stored, setStored] = useListLayoutPreference(listId);
