@@ -16,7 +16,7 @@ Rendered from the module's own manifest, and from nothing written by hand. What 
 | | |
 | --- | --- |
 | Module id | `audit_logs` |
-| Name | Audit Logs |
+| Name | Audit logs |
 | Version | `1.0.0` |
 | Ships from | `@endora-commerce/mod-audit-logs` |
 | Licence | `MIT` |
@@ -30,10 +30,13 @@ Rendered from the module's own manifest, and from nothing written by hand. What 
 | Module | Binding | What it means |
 | --- | --- | --- |
 | `auth` | yes | installs and migrates after it, and an operator cannot switch it off underneath this module |
+| `admin_users` | no | degrades-without `adminUserReadPort` — The audit log shows the ids of the administrators instead of their names. |
 
 ## Permissions
 
-_None._
+| Code | Label | Also needs |
+| --- | --- | --- |
+| `audit_log:read` | View audit log | `admin_users:read`, `customers:read` |
 
 ## Command palette
 

@@ -1,4 +1,9 @@
-import { defineModuleManifest, defineModuleSettingsManifest } from '@endora-commerce/contracts';
+import {
+  defineModuleManifest,
+  defineModuleSettingsManifest,
+  type ModuleCliCommand,
+} from '@endora-commerce/contracts';
+import type { ModuleContext } from '@endora-commerce/platform/kernel';
 
 /**
  * Credentials module — feature 058.
@@ -94,14 +99,14 @@ export const manifest = defineModuleManifest({
    * well, which surprises twice over: not here, and not `ksef` either.
    * `MFA_SOCIAL_LAST_CREDENTIAL` is `mfa`'s. And `SETTING_SECRET_KEY_MISSING` is
    * `settings`' (!1133) although it is raised out of a secret codec that
-   * `@endora-commerce/platform`, this module and `ksef` each ship a byte-identical
-   * copy of — see `services/secret-value-codec.ts`, whose own header calls the
-   * duplication debt. This module raises two codes it does not own in the other
-   * direction, and declares neither: `VERSION_CONFLICT`, in the
-   * optimistic-concurrency guard of `update-configuration.command.ts`, which
-   * routes to `core`; and that same `SETTING_SECRET_KEY_MISSING`, in
-   * `services/secret-key-refusal.ts`, which is what turns this module's copy of
-   * the codec's two key faults into an answer naming the variable instead of a
+   * `@endora-commerce/platform`, this module and `ksef` each ship one of — see
+   * `services/secret-value-codec.ts`, which builds on the kernel's key ring and
+   * keeps only its own envelope and location. This module raises two codes it
+   * does not own in the other direction, and declares neither:
+   * `VERSION_CONFLICT`, in the optimistic-concurrency guard of
+   * `update-configuration.command.ts`, which routes to `core`; and that same
+   * `SETTING_SECRET_KEY_MISSING`, in `services/secret-key-refusal.ts`, which is
+   * what turns this module's codec's two key faults into an answer naming the variable instead of a
    * bare `500 INTERNAL`. Re-routing any of this is out of scope (§6.5); disagreement belongs in
    * `specs/082-error-code-ownership/rulings.md` §9.
    *
@@ -165,7 +170,8 @@ export const manifest = defineModuleManifest({
       icon: 'KeyRound',
       targetRoute: '/credentials',
       requiredPermission: CREDENTIALS_READ_PERMISSION,
-      keywords: ['credentials', 'secrets', 'api key', 'poświadczenia', 'sekrety', 'klucze'],
+      keywords: ['credentials', 'secrets', 'api key'],
+      keywordsKey: 'actions.openCredentials.keywords',
       weight: 250,
     },
     {
@@ -175,8 +181,29 @@ export const manifest = defineModuleManifest({
       icon: 'Plus',
       targetRoute: '/credentials/new',
       requiredPermission: CREDENTIALS_WRITE_PERMISSION,
-      keywords: ['credential', 'configuration', 'nowe poświadczenie', 'konfiguracja'],
+      keywords: ['credential', 'configuration'],
+      keywordsKey: 'actions.newCredential.keywords',
       weight: 251,
     },
   ],
 });
+
+/**
+ * The former name of `settings reencrypt-secrets`, kept for one release (issue #3721).
+ */
+export const cliCommands: ReadonlyArray<ModuleCliCommand<ModuleContext>> = [
+  {
+    name: 'reencrypt-secrets',
+    summary: 'The former name of `settings reencrypt-secrets`, which covers the secret credential fields too.',
+    help: `usage: credentials reencrypt-secrets [--dry-run] [--batch-size=<n>]
+
+Runs \`settings reencrypt-secrets\` with the same arguments. That command re-encrypts every value
+stored under SETTINGS_SECRET_ENCRYPTION_KEY, the secret credential fields among them. Use it instead:
+this one will be removed in the next release.
+
+  --dry-run         count what would be re-encrypted and write nothing
+  --batch-size=<n>  rows per batch (default 500)`,
+    run: async (context) =>
+      (await import('./backend/cli/reencrypt-secrets.js')).reencryptSecrets(context),
+  },
+];

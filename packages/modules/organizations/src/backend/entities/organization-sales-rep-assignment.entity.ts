@@ -1,4 +1,5 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property, Unique } from '@mikro-orm/core';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
 import { GlobalEntity } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
@@ -13,7 +14,7 @@ import { randomUUID } from 'crypto';
 @Entity({ tableName: 'organization_sales_rep_assignments' })
 @Unique({ properties: ['organizationId', 'adminUserId'] })
 export class OrganizationSalesRepAssignment {
-  [OptionalProps]?: 'id' | 'createdAt' | 'assignedByAdminUserId';
+  [OptionalProps]?: 'id' | 'createdAt' | 'orderedAt' | 'assignedByAdminUserId';
 
   @PrimaryKey({ type: 'uuid' })
   id: string = randomUUID();
@@ -31,4 +32,13 @@ export class OrganizationSalesRepAssignment {
 
   @Property({ type: 'datetime', onCreate: () => new Date() })
   createdAt: Date = new Date();
+
+  /**
+   * The place in the Organization's order of representatives, earliest first
+   * (`specs/228-bulk-owner-reassignment/` R-9): a new row goes last; a
+   * replacement gives the person who takes over the earliest place of those
+   * replaced. Not the date of assignment, which {@link createdAt} keeps.
+   */
+  @Property({ type: 'datetime' })
+  orderedAt: Date = new Date();
 }

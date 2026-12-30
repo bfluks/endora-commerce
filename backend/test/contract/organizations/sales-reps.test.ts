@@ -7,7 +7,8 @@ import {
 } from '../../helpers/test-server.js';
 import { hashPassword } from '@endora-commerce/platform/kernel';
 import { seedAdHocOrganization, STUB_CUSTOMER_PASSWORD } from '../../helpers/seed-organizations.js';
-import { TEST_ADMIN_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 
 const SALES_REP_ASSIGNER_ID = '00000000-0000-4000-8000-0000000000d5';
 const RFQ_HANDLER_ID = '00000000-0000-4000-8000-0000000000d6';
@@ -92,6 +93,42 @@ describe('Sales-rep assignment routes (US7)', () => {
     expect(body.data.find((o) => o.organizationId === TEST_ORGANIZATION_ID)).toBeTruthy();
   });
 
+  it('counts a Superseded quote as no longer open (spec 219, FR-050)', async () => {
+    await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/organizations/${TEST_ORGANIZATION_ID}/sales-reps`,
+      cookies: { b2b_session: 'stub-admin-session' },
+      payload: { adminUserId: TEST_ADMIN_ID },
+    });
+    const openCount = async () => {
+      const res = await h.app.inject({
+        method: 'GET',
+        url: `/api/v1/admin/sales-reps/${TEST_ADMIN_ID}/organizations`,
+        cookies: { b2b_session: 'stub-admin-session' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      return (res.json() as { data: Array<{ organizationId: string; openRfqCount: number }> }).data.find(
+        (o) => o.organizationId === TEST_ORGANIZATION_ID,
+      )!.openRfqCount;
+    };
+    const created = await h.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/quote-requests',
+      cookies: { b2b_session: 'stub-admin-session' },
+      payload: {
+        organizationId: TEST_ORGANIZATION_ID,
+        customerAccountId: TEST_CUSTOMER_ID,
+        items: [{ productId: SEED_PRODUCT_101_ID, quantity: 1, agreedUnitPrice: 5 }],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = (created.json() as { data: { id: string } }).data.id;
+    const open = await openCount();
+    expect(open).toBeGreaterThanOrEqual(1);
+    await h.em().getConnection().execute(`update "quote_requests" set "status" = 'Superseded', "superseded_at" = now() where "id" = ?`, [id]);
+    expect(await openCount()).toBe(open - 1);
+  });
+
   it('unassigns and 404s on subsequent unassign', async () => {
     await h.app.inject({
       method: 'POST',
@@ -111,6 +148,39 @@ describe('Sales-rep assignment routes (US7)', () => {
       cookies: { b2b_session: 'stub-admin-session' },
     });
     expect(del2.statusCode).toBe(404);
+  });
+
+  // `specs/228-bulk-owner-reassignment/` T053 (R-9) — the order is the place, not the date.
+  it('lists in the order of the place, then the administrator id, and shows the true date of assignment', async () => {
+    const fresh = await seedAdHocOrganization(h.em().fork(), 'Sales-rep order fixture');
+    const [first, tieLow, tieHigh] = [
+      'f2280000-0000-4000-8000-0000000000a1',
+      '12280000-0000-4000-8000-0000000000a2',
+      '22280000-0000-4000-8000-0000000000a3',
+    ];
+    const rows: Array<[string, string, string]> = [
+      // admin, assigned at, place
+      [tieHigh, '2026-01-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'],
+      [first, '2026-04-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'],
+      [tieLow, '2026-03-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'],
+    ];
+    for (const [adminUserId, createdAt, orderedAt] of rows) {
+      await h.em().fork().getConnection().execute(
+        `insert into "organization_sales_rep_assignments" ("id","organization_id","admin_user_id","created_at","ordered_at") values (gen_random_uuid(), ?, ?, ?, ?)`,
+        [fresh.id, adminUserId, createdAt, orderedAt],
+      );
+    }
+    const res = await h.app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/organizations/${fresh.id}/sales-reps`,
+      cookies: { b2b_session: 'stub-admin-session' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { data: Array<{ adminUserId: string; assignedAt: string }> }).data.map((row) => [row.adminUserId, row.assignedAt])).toEqual([
+      [first, '2026-04-01T00:00:00.000Z'],
+      [tieLow, '2026-03-01T00:00:00.000Z'],
+      [tieHigh, '2026-01-01T00:00:00.000Z'],
+    ]);
   });
 
   it('returns 404 when assigning a non-existent admin user', async () => {

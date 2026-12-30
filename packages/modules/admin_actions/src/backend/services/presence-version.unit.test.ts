@@ -24,29 +24,33 @@ interface ActionRow {
   description_key: string | null;
   icon: string;
   target_route: string;
-  required_permission: string | null;
+  required_permissions: string[] | null;
   keywords: string[];
   weight: number;
   version: number;
 }
 
 function emReturning(rows: ActionRow[]): () => EntityManager {
-  const knex = (): unknown => {
-    const chain = {
-      join: () => chain,
-      where: () => chain,
-      select: async (): Promise<ActionRow[]> => rows,
-    };
-    return chain;
-  };
-  return () => ({ getKnex: () => knex }) as unknown as EntityManager;
+  return () => ({ execute: async (): Promise<ActionRow[]> => rows }) as unknown as EntityManager;
 }
 
 const i18n: AdminI18nTranslatePort = {
+  translatePlural: async () => {
+    throw new Error('translatePlural is not used here');
+  },
+  translateRich: async () => {
+    throw new Error('translateRich is not used here');
+  },
   translate: async (moduleId, key) => `${moduleId}/${key}`,
 };
 const permissions: PermissionReadPort = {
   listPermissions: async () => ['*'],
+  resolveRole: async () => {
+    throw new Error('admin_actions reads permissions, never a role');
+  },
+  resolveRoles: async () => {
+    throw new Error('admin_actions reads permissions, never a role');
+  },
 };
 
 function buildService(state: { activated: boolean; version: number }): AdminActionsService {
@@ -59,7 +63,7 @@ function buildService(state: { activated: boolean; version: number }): AdminActi
         description_key: null,
         icon: 'Package',
         target_route: '/blog',
-        required_permission: null,
+        required_permissions: null,
         keywords: [],
         weight: 100,
         version: 3,
@@ -125,7 +129,7 @@ describe('admin_actions — the snapshot is keyed to the presence generation', (
           description_key: null,
           icon: 'Package',
           target_route: '/blog',
-          required_permission: null,
+          required_permissions: null,
           keywords: [],
           weight: 100,
           version: 3,

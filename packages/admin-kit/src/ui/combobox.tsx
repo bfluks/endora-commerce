@@ -27,6 +27,20 @@ import { normalize } from '../lib/text-normalization.js';
  *
  * Build is dependency-free (no Radix popover) so it composes anywhere
  * the rest of the shadcn-style components do.
+ *
+ * **Its status is spoken, not only shown** (issue #563, WCAG 2.2 SC 4.1.3).
+ * The loading, empty and error rows sit inside the open listbox, whose text a
+ * screen reader does not announce when it changes. A polite live region carries
+ * the same status — the loading message, the empty message (which is where a
+ * picker puts its failure), or how many options are listed. It is mounted from
+ * the first render and stays empty while the list is closed, because a live
+ * region that arrives already holding its message is not reliably announced.
+ *
+ * **What was typed is not dropped when it names one option** (issue #3838).
+ * Leaving the field takes an option whose value or label is exactly the text
+ * ("PL"), and Tab also takes the only option the text leaves. Anything less
+ * certain is dropped as before, and Escape always drops it. A server-side
+ * picker (`manualFilter`) is left out: its list may still answer older text.
  */
 
 export interface ComboboxOption<T = string> {
@@ -41,8 +55,17 @@ export interface ComboboxProps<T = string> {
   value: T | null;
   onChange: (value: T | null) => void;
   placeholder?: string;
+  /** Shown, and announced, when the list is empty. Defaults to the kit's "No results." */
   emptyMessage?: string;
+  /** Shown, and announced, while `loading` with nothing to list. Defaults to "Loading…". */
   loadingMessage?: string;
+  /**
+   * Why the options could not be loaded: a row under those still offered (or in
+   * place of `emptyMessage`), announced instead of a count. For a list that has
+   * choices of its own beside the ones it loads (issue #502); a picker that
+   * loads everything may keep handing its failure in as `emptyMessage`.
+   */
+  errorMessage?: string | undefined;
   disabled?: boolean;
   loading?: boolean;
   clearable?: boolean;
@@ -62,6 +85,8 @@ export interface ComboboxProps<T = string> {
    * to somebody who cannot see its colour.
    */
   invalid?: boolean;
+  /** The field must be answered: `aria-required` on the input, beside the label's visual marker. */
+  ariaRequired?: boolean;
   filter?: (option: ComboboxOption<T>, normalizedQuery: string) => boolean;
   renderOption?: (option: ComboboxOption<T>, state: { selected: boolean; active: boolean }) => ReactNode;
   /**
@@ -83,6 +108,14 @@ export interface ComboboxProps<T = string> {
    * the matching option's `label`, then to the empty string.
    */
   selectedLabel?: string;
+  /**
+   * Whether focusing the field opens its list. Default `true`. `false` for a
+   * field whose focus is given back to it — after a choice, after a chip it
+   * labels is removed — where a list opened by that focus would stand over the
+   * form and take the first Escape. A click, typing and the arrow keys still
+   * open it.
+   */
+  openOnFocus?: boolean;
 }
 
 export function defaultComboboxFilter<T>(option: ComboboxOption<T>, normalizedQuery: string): boolean {
@@ -101,8 +134,9 @@ function ComboboxInner<T>(
     value,
     onChange,
     placeholder,
-    emptyMessage = 'No results.',
-    loadingMessage = 'Loading…',
+    emptyMessage,
+    loadingMessage,
+    errorMessage,
     disabled = false,
     loading = false,
     clearable = true,
@@ -112,11 +146,13 @@ function ComboboxInner<T>(
     ariaLabel,
     ariaDescribedBy,
     invalid = false,
+    ariaRequired = false,
     filter,
     renderOption,
     onSearchChange,
     manualFilter = false,
     selectedLabel,
+    openOnFocus = true,
   }: ComboboxProps<T>,
   ref: React.Ref<HTMLInputElement>,
 ): ReactNode {
@@ -124,6 +160,8 @@ function ComboboxInner<T>(
   const inputId = id ?? `combobox-${reactId}`;
   const listboxId = `${inputId}-listbox`;
   const t = useTranslation('core');
+  const resolvedEmptyMessage = emptyMessage ?? t('common.combobox.noResults');
+  const resolvedLoadingMessage = loadingMessage ?? t('common.combobox.loading');
 
   const selectedOption = useMemo(
     () => options.find((opt) => sameValue(opt.value, value)) ?? null,
@@ -137,6 +175,7 @@ function ComboboxInner<T>(
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listboxRef = useRef<HTMLUListElement>(null);
+  const leaveRef = useRef<() => void>(() => undefined);
 
   const setRefs = useCallback(
     (node: HTMLInputElement | null): void => {
@@ -152,6 +191,14 @@ function ComboboxInner<T>(
   // (paginated away), so fall back to the parent-provided `selectedLabel`.
   const closedDisplay = selectedOption?.label ?? selectedLabel ?? '';
   const displayValue = open ? query : closedDisplay;
+
+  // What can be cleared follows the value the field shows, not the options it
+  // has loaded (issue #846): a server-side picker's committed value is often
+  // not on the current page — somebody further down the list, or a record the
+  // lookup no longer returns — yet the field still shows it through
+  // `selectedLabel`, and a value that is shown must be clearable.
+  const hasSelection =
+    selectedOption !== null || (value !== null && value !== undefined && closedDisplay !== '');
 
   const filtered = useMemo(() => {
     if (manualFilter) return options;
@@ -174,8 +221,7 @@ function ComboboxInner<T>(
       const target = e.target as Node | null;
       if (!containerRef.current || !target) return;
       if (containerRef.current.contains(target)) return;
-      setOpen(false);
-      setQuery('');
+      leaveRef.current();
     };
     document.addEventListener('pointerdown', handler);
     return (): void => document.removeEventListener('pointerdown', handler);
@@ -214,6 +260,24 @@ function ComboboxInner<T>(
     inputRef.current?.blur();
   };
 
+  /** The option the typed text names, or `null`: see the note on the component. */
+  const namedOption = (leftByTab: boolean): ComboboxOption<T> | null => {
+    const typed = normalize(query.trim());
+    if (!open || manualFilter || typed === '') return null;
+    const offered = filtered.filter((opt) => !opt.disabled);
+    const exact = offered.filter((opt) => normalize(String(opt.value)) === typed || normalize(opt.label) === typed);
+    if (exact.length === 1) return exact[0]!;
+    return leftByTab && offered.length === 1 ? offered[0]! : null;
+  };
+
+  /** Closes the list on the way out of the field, taking the option the text names. */
+  const leave = (byTab: boolean): void => {
+    const named = namedOption(byTab);
+    if (named) onChange(named.value);
+    closeMenu();
+  };
+  leaveRef.current = (): void => leave(false);
+
   const clear = (): void => {
     onChange(null);
     setQuery('');
@@ -247,6 +311,8 @@ function ComboboxInner<T>(
       if (!open) return;
       e.preventDefault();
       closeMenu();
+    } else if (e.key === 'Tab') {
+      leave(true);
     } else if (e.key === 'Home') {
       if (!open) return;
       e.preventDefault();
@@ -255,13 +321,26 @@ function ComboboxInner<T>(
       if (!open) return;
       e.preventDefault();
       setActiveIndex(Math.max(0, filtered.length - 1));
-    } else if (e.key === 'Backspace' && query === '' && selectedOption !== null && clearable) {
+    } else if (e.key === 'Backspace' && query === '' && hasSelection && clearable) {
       // Backspace on an empty input clears the current selection — common combobox affordance.
       clear();
     }
   };
 
-  const showClear = clearable && !disabled && (selectedOption !== null || query.length > 0);
+  const showClear = clearable && !disabled && (hasSelection || query.length > 0);
+
+  // The one status the open list is in, for the live region below. Empty while
+  // closed: nothing is on screen to describe, and clearing it is what lets the
+  // next opening be announced again.
+  const statusMessage = !open
+    ? ''
+    : loading && filtered.length === 0
+      ? resolvedLoadingMessage
+      : errorMessage
+        ? errorMessage
+        : filtered.length === 0
+          ? resolvedEmptyMessage
+          : t('common.combobox.resultCount', { count: filtered.length });
 
   return (
     <div ref={containerRef} className={cn('relative w-full', className)}>
@@ -281,6 +360,7 @@ function ComboboxInner<T>(
           aria-label={ariaLabel}
           aria-describedby={ariaDescribedBy}
           aria-invalid={invalid || undefined}
+          aria-required={ariaRequired || undefined}
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
@@ -292,7 +372,7 @@ function ComboboxInner<T>(
             if (!open) setOpen(true);
             onSearchChange?.(next);
           }}
-          onFocus={openMenu}
+          onFocus={openOnFocus ? openMenu : undefined}
           onClick={openMenu}
           onBlur={(e): void => {
             // Focus moving on — Tab, or a click that lands on another field —
@@ -301,7 +381,7 @@ function ComboboxInner<T>(
             // here; without this a form tabbed through left every listbox it
             // had passed standing open over the fields below.
             if (containerRef.current?.contains(e.relatedTarget)) return;
-            closeMenu();
+            leave(false);
           }}
           onKeyDown={onKeyDown}
           className={cn(
@@ -338,6 +418,10 @@ function ComboboxInner<T>(
         </div>
       </div>
 
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {statusMessage}
+      </span>
+
       {open ? (
         <ul
           ref={listboxRef}
@@ -349,11 +433,11 @@ function ComboboxInner<T>(
         >
           {loading && filtered.length === 0 ? (
             <li className="px-2 py-1.5 text-muted-foreground" aria-disabled="true">
-              {loadingMessage}
+              {resolvedLoadingMessage}
             </li>
-          ) : filtered.length === 0 ? (
+          ) : filtered.length === 0 && !errorMessage ? (
             <li className="px-2 py-1.5 text-muted-foreground" aria-disabled="true">
-              {emptyMessage}
+              {resolvedEmptyMessage}
             </li>
           ) : (
             filtered.map((opt, idx) => {
@@ -397,6 +481,11 @@ function ComboboxInner<T>(
               );
             })
           )}
+          {errorMessage && !(loading && filtered.length === 0) ? (
+            <li className="px-2 py-1.5 text-muted-foreground" aria-disabled="true">
+              {errorMessage}
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </div>

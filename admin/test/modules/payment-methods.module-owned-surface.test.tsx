@@ -120,7 +120,6 @@ const bundle = {
     // `admin_users`' and `audit_logs`' screens are in. Only the sidebar entry's
     // label moved into the package.
     'legacyMethods.payment.title',
-    'legacyMethods.payment.description',
     'legacyMethods.payment.empty',
   ]),
   ...passthroughBundle('payment_methods', ['nav.paymentMethods.label']),
@@ -131,7 +130,7 @@ function renderAt(path: string): RenderResult {
   return renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[path]}>
-        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} />
+        <App contributions={MODULE_ADMIN_CONTRIBUTIONS} modulePresence={modulePresence({ present: [...presentModules] })} translations={{}} />
       </MemoryRouter>,
       { session: adminSession({ permissions: [...permissions] }) },
     ),
@@ -145,6 +144,9 @@ function sidebarHrefs(): (string | null)[] {
 
 /** The admin's own unknown-path answer, rendered by `ModuleRoute`'s gate. */
 const notFoundIsRendered = (): boolean => screen.queryAllByText(/app\.notFound/).length > 0;
+// Issue #3555: a screen of a module that is on, withheld by permission, names the permission
+// it needs instead of answering "not found".
+const noAccessIsRendered = (): boolean => screen.queryAllByText(/app\.noAccess\./).length > 0;
 
 /** The screen's own heading key, rendered as its passthrough placeholder. */
 const screenIsRendered = (): boolean =>
@@ -198,7 +200,7 @@ describe('payment_methods owns its admin surface', () => {
     shell.unmount();
 
     const deepLink = renderAt('/payment-methods');
-    await waitFor(() => expect(notFoundIsRendered()).toBe(true));
+    await waitFor(() => expect(noAccessIsRendered()).toBe(true));
     expect(screenIsRendered()).toBe(false);
     deepLink.unmount();
   });
