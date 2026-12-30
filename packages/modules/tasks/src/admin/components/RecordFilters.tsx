@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react';
-import type { TaskContextOption, TaskLinkKind } from '@endora-commerce/contracts';
+import type { TaskContextOption, TaskLinkKind, TaskLookupOption } from '@endora-commerce/contracts';
 import { ApiError } from '@endora-commerce/admin-kit/lib';
 import { Label, Select } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
@@ -55,6 +55,12 @@ export function RecordFilters(props: RecordFiltersProps): ReactNode {
   const linkable = useFilterableKinds();
   // A private customer's Organization says so among the options (`specs/226-department-tasks/` FR-060).
   const marked = useMarkedRecordOptions();
+  /** The Organizations met in a search or read by id that are private customers': the chosen one is marked by the field. */
+  const [personalIds, setPersonalIds] = useState<ReadonlySet<string>>(() => new Set());
+  const learnPersonal = useCallback((options: readonly TaskLookupOption[]): void => {
+    const personal = options.filter((option) => option.personal).map((option) => option.id.toLowerCase());
+    if (personal.length > 0) setPersonalIds((before) => new Set([...before, ...personal]));
+  }, []);
   /** The kind chosen before a record of it is. */
   const [pending, setPending] = useState<TaskLinkKind | null>(null);
   const inAddress = params.get('linkedKind') as TaskLinkKind | null;
@@ -71,13 +77,25 @@ export function RecordFilters(props: RecordFiltersProps): ReactNode {
     [contextType],
   );
   const searchRecords = useCallback(
-    async (q: string) => (kind ? marked(await tasksApi.lookupRecords(kind, q, 'filter')) : []),
-    [kind, marked],
+    async (q: string) => {
+      if (!kind) return [];
+      const found = await tasksApi.lookupRecords(kind, q, 'filter');
+      learnPersonal(found);
+      return marked(found);
+    },
+    [kind, marked, learnPersonal],
   );
   const readRecord = useCallback(
-    (recordId: string) => (kind ? tasksApi.lookupRecord(kind, recordId, 'filter') : Promise.resolve(null)),
-    [kind],
+    async (recordId: string) => {
+      if (!kind) return null;
+      const found = await tasksApi.lookupRecord(kind, recordId, 'filter');
+      if (found) learnPersonal([found]);
+      return found;
+    },
+    [kind, learnPersonal],
   );
+  const linkedId = params.get('linkedId')?.toLowerCase() ?? null;
+  const chosenPersonal = kind === 'organization' && inAddress === kind && linkedId !== null && personalIds.has(linkedId);
 
   return (
     <>
@@ -127,7 +145,14 @@ export function RecordFilters(props: RecordFiltersProps): ReactNode {
                   setBoth('linkedKind', option ? kind : null, 'linkedId', option?.id ?? null);
                 }}
                 placeholder={t(kind === 'organization' ? 'links.placeholder.organization' : 'links.placeholder')}
+                describedBy={chosenPersonal ? id('linked-record-mark') : undefined}
               />
+              {/* A chosen private customer says so in words by the field, not only among the options (FR-060). */}
+              {chosenPersonal ? (
+                <p id={id('linked-record-mark')} className="text-xs text-muted-foreground">
+                  {t('links.personal')}
+                </p>
+              ) : null}
             </>
           ) : null}
         </div>

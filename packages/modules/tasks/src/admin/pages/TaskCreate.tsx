@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { CornerLeftUp, Link2, UserCheck, X } from 'lucide-react';
 import type { CreateTaskBody, TaskContext, TaskDetail, TaskLinkTarget } from '@endora-commerce/contracts';
@@ -54,6 +54,48 @@ interface PrefilledLink {
 }
 
 const sameTarget = (a: TaskLinkTarget, b: TaskLinkTarget): boolean => a.kind === b.kind && a.id === b.id;
+const keyOf = (target: TaskLinkTarget | null): string => (target ? `${target.kind}:${target.id}` : '');
+
+/** What the links' status region last said: a link removed, or the started record's Organization arriving. */
+interface LinkNotice {
+  said: 'removed' | 'added';
+  target: TaskLinkTarget;
+  label: string | null;
+}
+
+/**
+ * The links of the `?link=` the form shows, and so saves. `key` is that `link`: when the address
+ * names another record, or none — the palette's *New task* opens `/tasks/new` on the same screen —
+ * the links start again from it.
+ */
+interface Prefill {
+  key: string;
+  links: PrefilledLink[];
+  notice: LinkNotice | null;
+}
+
+const prefillOf = (link: TaskLinkTarget | null): Prefill => ({
+  key: keyOf(link),
+  links: link ? [{ target: link, label: null, personal: false }] : [],
+  notice: null,
+});
+
+/**
+ * How long saving waits for the started record's lookup, so that its Organization is saved with
+ * it. The lookup has no timeout of its own; past this the Task is saved without the Organization,
+ * as it is when the lookup fails.
+ */
+const LOOKUP_WAIT_MS = 5_000;
+
+/** `settled`, or `ms` later, whichever comes first. */
+async function waitAtMost(settled: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([settled, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Creating a Task (`specs/163-projects-and-tasks/`, User Story 2;
@@ -82,7 +124,10 @@ const sameTarget = (a: TaskLinkTarget, b: TaskLinkTarget): boolean => a.kind ===
  * when the reader may read it (`specs/226-department-tasks/` FR-005): the
  * lookup of the record answers it, the server never adds it by itself, and
  * each prefilled link can be removed before saving. When the lookup fails, the
- * record's own link is still sent.
+ * record's own link is still sent. What is saved is what the form shows: a
+ * change of `?link=` (or `?parent=`) on this screen starts the prefill again,
+ * an Organization is not added once its record was removed, and saving before
+ * the lookup answers waits for it, at most `LOOKUP_WAIT_MS`.
  *
  * *Save as draft* creates the Task as its caller's draft — nobody else sees
  * it or is told until it is published on its screen — and the **Private**
@@ -117,6 +162,8 @@ export function TaskCreate(): ReactNode {
   /** Which button sent the form — only that one shows it is busy (issue #512). */
   const [pending, setPending] = useState<'create' | 'draft' | null>(null);
   const busy = pending !== null;
+  /** Set as the form is sent, before the state above renders: a second press sends nothing. */
+  const sending = useRef(false);
   const invalid = useFocusFirstInvalid<HTMLFormElement>();
   const [error, setError] = useState<string | null>(null);
 
@@ -136,10 +183,28 @@ export function TaskCreate(): ReactNode {
   }, [parentTaskId]);
 
   // The links the Task will be created with: the record it was started from, then its Organization.
-  const [links, setLinks] = useState<PrefilledLink[]>(() => (link ? [{ target: link, label: null, personal: false }] : []));
-  /** Said once a prefilled link was removed; the region is there before it has text (WCAG 4.1.3). */
-  const [linkNotice, setLinkNotice] = useState('');
+  // The ref is what saving reads after waiting for the lookup; the state is what renders it.
+  const linkKey = keyOf(link);
+  const [prefill, setPrefillState] = useState<Prefill>(() => prefillOf(link));
+  const prefillRef = useRef(prefill);
+  if (prefill.key !== linkKey) {
+    // Another record's address, or none, on this same screen: what it shows starts again from it.
+    const fresh = prefillOf(link);
+    prefillRef.current = fresh;
+    setPrefillState(fresh);
+  }
+  /** Changes the links of `key` — and nothing once the address names another record. */
+  const updatePrefill = useCallback((key: string, change: (current: Prefill) => Prefill): void => {
+    const current = prefillRef.current;
+    if (current.key !== key) return;
+    const next = change(current);
+    prefillRef.current = next;
+    setPrefillState(next);
+  }, []);
+  const links = prefill.links;
   const linksHeadingRef = useRef<HTMLHeadingElement>(null);
+  /** The lookup of the started record, settled whether it answered or failed; saving waits for it. */
+  const lookupRef = useRef<{ key: string; settled: Promise<void> } | null>(null);
   const linkKind = link?.kind;
   const linkId = link?.id;
   // The record the note names, and its Organization. One the reader may not see is not answered,
@@ -147,30 +212,36 @@ export function TaskCreate(): ReactNode {
   useEffect(() => {
     if (!linkKind || !linkId) return undefined;
     const started: TaskLinkTarget = { kind: linkKind, id: linkId };
+    const key = keyOf(started);
     let live = true;
-    tasksApi
+    const settled = tasksApi
       .lookupRecord(linkKind, linkId)
       .then((record) => {
         if (!live || !record) return;
-        setLinks((previous) => {
-          const named = previous.map((item) =>
+        updatePrefill(key, (current) => {
+          // The record was removed before the lookup answered: its Organization is not added either.
+          if (!current.links.some((item) => sameTarget(item.target, started))) return current;
+          const named = current.links.map((item) =>
             sameTarget(item.target, started) ? { ...item, label: record.label, personal: record.personal === true } : item,
           );
           const organization = record.organization;
-          if (!organization || named.some((item) => sameTarget(item.target, { kind: 'organization', id: organization.id }))) {
-            return named;
-          }
-          return [
-            ...named,
-            { target: { kind: 'organization', id: organization.id }, label: organization.label, personal: organization.personal },
-          ];
+          const target: TaskLinkTarget = { kind: 'organization', id: organization?.id ?? '' };
+          if (!organization || named.some((item) => sameTarget(item.target, target))) return { ...current, links: named };
+          return {
+            ...current,
+            links: [...named, { target, label: organization.label, personal: organization.personal }],
+            // It arrives after the form is shown: said in the links' status region.
+            notice: { said: 'added', target, label: organization.label },
+          };
         });
       })
       .catch(() => undefined);
+    lookupRef.current = { key, settled };
     return (): void => {
       live = false;
+      if (lookupRef.current?.settled === settled) lookupRef.current = null;
     };
-  }, [linkKind, linkId]);
+  }, [linkKind, linkId, updatePrefill]);
 
   // The record a `?context=` places the Task in, named to who may see it.
   const [recordLabel, setRecordLabel] = useState<string | null>(null);
@@ -192,21 +263,43 @@ export function TaskCreate(): ReactNode {
   }, [contextType, contextId]);
 
   const removeLink = (removed: PrefilledLink): void => {
-    setLinks((previous) => previous.filter((item) => !sameTarget(item.target, removed.target)));
-    setLinkNotice(t('links.removed'));
+    updatePrefill(linkKey, (current) => ({
+      ...current,
+      links: current.links.filter((item) => !sameTarget(item.target, removed.target)),
+      // Named, so that a second removal is a new sentence and is announced too.
+      notice: { said: 'removed', target: removed.target, label: removed.label },
+    }));
     // The removed row's button goes with it: focus rests on the section's heading.
     linksHeadingRef.current?.focus();
   };
-  /** Still linked to the record it was started from: the way back leads there. */
-  const keepsStartedRecord = link !== null && links.some((item) => sameTarget(item.target, link));
+  const notice = prefill.notice;
+  const linkNotice =
+    notice === null
+      ? ''
+      : notice.said === 'added'
+        ? t('create.link.organizationAdded', { record: notice.label ?? '' })
+        : notice.label
+          ? t('create.link.removed.named', { record: notice.label })
+          : t(`create.link.${notice.target.kind}.removed`);
 
   const submit = async (event: Pick<FormEvent, 'preventDefault'>, asDraft = false): Promise<void> => {
     event.preventDefault();
+    if (sending.current) return;
     if (title.trim() === '') {
       setMissingTitle(true);
       invalid.refuse();
       return;
     }
+    sending.current = true;
+    setPending(asDraft ? 'draft' : 'create');
+    setError(null);
+    // Saved before the started record's lookup answered: wait for it, so that the Organization the
+    // form is about to show is saved too. A failed or empty lookup settles at once.
+    const lookup = lookupRef.current;
+    if (lookup && lookup.key === linkKey) await waitAtMost(lookup.settled, LOOKUP_WAIT_MS);
+    const { key: startedKey, links: chosen } = prefillRef.current;
+    /** Still linked to the record it was started from: the way back leads there. */
+    const keepsStartedRecord = startedKey !== '' && chosen.some((item) => keyOf(item.target) === startedKey);
     const due = dueOf(fields);
     const body: CreateTaskBody = {
       title: title.trim(),
@@ -218,13 +311,11 @@ export function TaskCreate(): ReactNode {
       ...(assignees.length > 0 ? { assigneeIds: assignees.map((chosen) => chosen.id) } : {}),
       ...(Object.keys(customFieldValues).length > 0 ? { customFieldValues } : {}),
       ...(parentTaskId ? { parentTaskId } : {}),
-      ...(links.length > 0 ? { links: links.map((item) => item.target) } : {}),
+      ...(chosen.length > 0 ? { links: chosen.map((item) => item.target) } : {}),
       ...(context ? { context } : {}),
       ...(isPrivate ? { private: true } : {}),
       ...(asDraft ? { draft: true } : {}),
     };
-    setPending(asDraft ? 'draft' : 'create');
-    setError(null);
     try {
       const created = await tasksApi.createTask(body);
       // Added from a record (its Tasks panel, or a record it is placed in): back to that record,
@@ -242,6 +333,7 @@ export function TaskCreate(): ReactNode {
     } catch (failure) {
       setError(errorMessage(failure, t('create.error.generic')));
       setPending(null);
+      sending.current = false;
     }
   };
 
@@ -256,7 +348,8 @@ export function TaskCreate(): ReactNode {
       <Card className="max-w-3xl">
         <CardContent>
           <form ref={invalid.containerRef} className="space-y-5" noValidate onSubmit={(event): void => void submit(event)}>
-            {parent ? (
+            {/* Only the parent the address still names: it is the one the Task is saved under. */}
+            {parent && parent.id.toLowerCase() === parentTaskId?.toLowerCase() ? (
               <p className="flex items-center gap-2 text-sm">
                 <CornerLeftUp aria-hidden="true" className="size-4 text-muted-foreground" />
                 {t('create.parent', { number: parent.number, title: parent.title })}
