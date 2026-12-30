@@ -12,7 +12,6 @@ import {
 } from '@endora-commerce/contracts';
 import { manifest } from '../manifest.js';
 import { contributions } from './index.js';
-import { CALENDAR_VIEWS } from '@endora-commerce/admin-kit/components';
 import { LABELLED_HISTORY_FIELDS, SILENT_HISTORY_FIELDS, humaniseKey } from './lib/history-fields.js';
 
 /**
@@ -300,13 +299,12 @@ describe('crm admin copy', () => {
       // groups' names are the kit's `BoardCardFieldsEditor` (issue #1506).
       'board.field.': [...OPPORTUNITY_BOARD_BUILTIN_FIELD_KEYS],
       'board.filter.': ['min', 'max', 'from', 'to', 'minShort', 'maxShort'],
-      // The calendar and an Opportunity's Events (User Stories 21 and 22): one
-      // name per view for each of the two arrows and for the switch, the two
-      // scopes, and — from the contract's own vocabularies, so a state the
+      // The calendar and an Opportunity's Events (User Stories 21 and 22): the
+      // two scopes, and — from the contract's own vocabularies, so a state the
       // backend adds is a missing sentence here — what became of a reminder.
-      'calendar.previous.': [...CALENDAR_VIEWS],
-      'calendar.next.': [...CALENDAR_VIEWS],
-      'calendar.view.': [...CALENDAR_VIEWS],
+      // The names of each view's arrows and switch entry left this bundle with
+      // the calendar's frame, for the kit's `core` one (`specs/226-department-tasks/`
+      // research R8); `admin/test/admin-kit/calendar-frame.test.tsx` holds them there.
       'calendar.scope.': [...calendarScopeSchema.options],
       'events.reminder.': [...opportunityEventReminderStateSchema.options],
       'events.channel.': [...opportunityEventReminderChannelSchema.options],

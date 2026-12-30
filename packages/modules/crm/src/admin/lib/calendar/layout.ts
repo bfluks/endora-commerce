@@ -4,8 +4,9 @@ import { compareEntries, minuteOfDay, type CalendarEntry } from './date-math.js'
 /**
  * The calendar's geometry
  * (`specs/143-crm-sales-opportunities/contracts/admin-surfaces.md` §1b): where
- * a timed entry sits in a day column, how overlapping entries share the
- * column's width, and what a month cell shows before it says "+N more".
+ * a timed entry sits in a day column and how overlapping entries share the
+ * column's width. What a month cell shows before it says "+N more" is
+ * admin-kit's `CalendarMonthTable` (`specs/226-department-tasks/` research R8).
  *
  * Pure: numbers in, numbers out. The views turn them into CSS.
  */
@@ -15,9 +16,6 @@ export const HOUR_HEIGHT = 48;
 
 /** The least an entry is tall, so a 15-minute Event still shows its name. */
 export const MIN_ENTRY_HEIGHT = 24;
-
-/** How many entries a month cell shows before it counts the rest. */
-export const MONTH_CELL_LIMIT = 3;
 
 const MINUTES_PER_DAY = 24 * 60;
 
@@ -109,13 +107,4 @@ export function layoutDay<T extends CalendarEntry>(entries: readonly T[]): Posit
   }
   close();
   return placed;
-}
-
-/** What a month cell shows: the first few in reading order, and how many it leaves out. */
-export function monthCell<T extends CalendarEntry>(
-  entries: readonly T[],
-  limit: number = MONTH_CELL_LIMIT,
-): { shown: T[]; more: number } {
-  const ordered = [...entries].sort(compareEntries);
-  return { shown: ordered.slice(0, limit), more: Math.max(0, ordered.length - limit) };
 }

@@ -51,6 +51,7 @@ export interface WeekViewProps {
 export function WeekView(props: WeekViewProps): ReactNode {
   const { days, today, now, byDay, loading, dayHeading: DayHeading } = props;
   const t = useTranslation('crm');
+  const tCore = useTranslation('core');
   const { language } = useAppLanguage();
   const scrollRef = useRef<HTMLDivElement>(null);
   const firstDay = days[0];
@@ -139,7 +140,7 @@ export function WeekView(props: WeekViewProps): ReactNode {
                   </span>
                 </span>
                 <span className="sr-only">
-                  {isToday ? `${t('calendar.today')}, ${heading}` : heading}
+                  {isToday ? `${tCore('calendar.today')}, ${heading}` : heading}
                 </span>
               </DayHeading>
 

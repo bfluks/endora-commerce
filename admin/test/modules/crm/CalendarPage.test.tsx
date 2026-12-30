@@ -146,12 +146,12 @@ describe('CalendarPage — what it asks the server', () => {
 
   it('asks nothing while moving inside the range it already holds', async () => {
     await renderPage();
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.week') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.week') }));
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(7);
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.week') }));
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.day') }));
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.previous.day') }));
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.month') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.week') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.day') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.previous.day') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.month') }));
     expect(requests()).toHaveLength(1);
     // The entries are still the ones that were read.
     expect(entryLinks()).toHaveLength(3);
@@ -159,7 +159,7 @@ describe('CalendarPage — what it asks the server', () => {
 
   it('asks again once the view leaves that range', async () => {
     await renderPage();
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.month') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.month') }));
     await waitFor(() => expect(requests()).toHaveLength(2));
     expect(requests()[1]).toEqual({
       from: '2026-10-24T22:00:00.000Z', // 25 October 00:00 +02:00 — the Sunday before the grid's Monday
@@ -172,7 +172,7 @@ describe('CalendarPage — what it asks the server', () => {
     answer = () => Promise.resolve(calendarResponse(OCTOBER, { truncated: true }));
     await renderPage();
     expect(screen.getByRole('status')).toHaveTextContent(en('calendar.truncated', { count: 500 }));
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.week') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.week') }));
     await waitFor(() => expect(requests()).toHaveLength(2));
     expect(requests()[1]?.from).toBe('2026-10-03T22:00:00.000Z');
   });
@@ -181,10 +181,10 @@ describe('CalendarPage — what it asks the server', () => {
     const pending: Array<(response: CalendarEventsResponse) => void> = [];
     await renderPage();
     answer = () => new Promise((resolve) => pending.push(resolve));
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.month') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.month') }));
     await waitFor(() => expect(pending).toHaveLength(1));
     // Back before November answered: October is still held, so nothing is asked.
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.previous.month') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.previous.month') }));
     await waitFor(() => expect(entryLinks()).toHaveLength(3));
     pending[0]?.(calendarResponse([calendarEvent(9, 'November only', '2026-11-12', '09:00', '10:00')]));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -216,7 +216,7 @@ describe('CalendarPage — its address', () => {
   it('reads the view, the date and the scope from the address', async () => {
     await renderPage('?view=week&date=2026-11-02&scope=mine');
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(/November 2\s–\s8, 2026/);
-    expect(screen.getByRole('radio', { name: en('calendar.view.week') })).toBeChecked();
+    expect(screen.getByRole('radio', { name: core('calendar.view.week') })).toBeChecked();
     expect(requests()).toEqual([
       { from: '2026-10-31T23:00:00.000Z', to: '2026-11-09T23:00:00.000Z', scope: 'mine' },
     ]);
@@ -233,13 +233,13 @@ describe('CalendarPage — its address', () => {
   it('writes the view and the date with replace, and the defaults as the bare address', async () => {
     await renderPage();
     expect(address()).toBe('/crm/calendar');
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.week') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.week') }));
     expect(address()).toBe('/crm/calendar?view=week');
     expect(screen.getByTestId('navigation')).toHaveTextContent('REPLACE');
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.next.week') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.next.week') }));
     expect(address()).toBe('/crm/calendar?view=week&date=2026-10-15');
-    await userEvent.click(screen.getByRole('button', { name: en('calendar.today') }));
-    await userEvent.click(screen.getByRole('radio', { name: en('calendar.view.month') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.today') }));
+    await userEvent.click(screen.getByRole('radio', { name: core('calendar.view.month') }));
     expect(address()).toBe('/crm/calendar');
   });
 
@@ -347,7 +347,7 @@ describe('CalendarPage — its entries', () => {
   it('holds no write, even for a holder of crm:write: an Event is added on its Opportunity', async () => {
     await renderPage('', ['crm:read', 'crm:write', 'crm:configure']);
     for (const view of ['week', 'day', 'agenda'] as const) {
-      await userEvent.click(screen.getByRole('radio', { name: en(`calendar.view.${view}`) }));
+      await userEvent.click(screen.getByRole('radio', { name: core(`calendar.view.${view}`) }));
       expect(screen.queryByRole('button', { name: /add|new|edit|delete|remove/i })).toBeNull();
       expect(screen.queryByRole('button', { name: en('events.add') })).toBeNull();
     }
@@ -367,7 +367,7 @@ describe('CalendarPage — under 640 px', () => {
   it('is the agenda, and asks for the agenda’s thirty days whatever view the address names', async () => {
     await renderPage('?view=month');
     expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.queryByRole('radiogroup', { name: en('calendar.viewSwitch') })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: core('calendar.viewSwitch') })).toBeNull();
     expect(requests()).toEqual([
       { from: '2026-10-06T22:00:00.000Z', to: '2026-11-07T23:00:00.000Z', scope: null },
     ]);

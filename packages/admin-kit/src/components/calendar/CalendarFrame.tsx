@@ -73,7 +73,7 @@ export interface CalendarFrameProps<V extends CalendarView = CalendarView> {
   /** The view asked for, controlled — what *Today*, *Go to date* and the switch navigate with. */
   view: V;
   /** The view drawn, when it is not the one asked for (CRM's agenda under 640 px). Defaults to `view`. */
-  drawnView?: CalendarView;
+  drawnView?: CalendarView | undefined;
   /** The anchor day, controlled. */
   date: DayKey;
   /**
@@ -88,13 +88,13 @@ export interface CalendarFrameProps<V extends CalendarView = CalendarView> {
   messages: CalendarFrameMessages;
   onRetry: () => void;
   /** A sentence said with the status once the range is read — that the answer was cut, for one. */
-  notice?: string;
+  notice?: string | undefined;
   /** Controls the caller adds to the toolbar — CRM's *Mine / All*. */
   toolbarExtra?: ReactNode;
   /** The line under the toolbar that names the zone the days and times are in. */
   timeZoneNote?: ReactNode;
   /** The level of the range title; a day is one under it. */
-  titleHeading?: 'h2' | 'h3';
+  titleHeading?: 'h2' | 'h3' | undefined;
   /** What is drawn: a month table, a week, a list of days. */
   children: ReactNode;
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { CalendarFrame, type CalendarFrameProps } from '@endora-commerce/admin-kit/components';
+import { CALENDAR_VIEWS, CalendarFrame, type CalendarFrameProps } from '@endora-commerce/admin-kit/components';
 import { AppLanguageContext } from '@endora-commerce/admin-kit/i18n';
 import { renderWithI18n } from '../helpers/render-with-i18n';
 import { shippedCoreBundle } from '../helpers/core-bundle';
@@ -127,5 +127,19 @@ describe('CalendarFrame — its states, in words', () => {
     expect(alert).not.toBeNull();
     await userEvent.click(within(alert).getByRole('button', { name: EN.core!['common.action.retry']! }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('CalendarFrame — the words of every view', () => {
+  // Composed from the view's code, so no scan of `t('…')` calls sees them: a view
+  // added to the kit without its words would render a raw key on its arrows.
+  it('names both arrows and the switch entry of every view, in English and in Polish', () => {
+    const PL = shippedCoreBundle('pl');
+    for (const view of CALENDAR_VIEWS) {
+      for (const family of ['calendar.previous.', 'calendar.next.', 'calendar.view.']) {
+        expect(EN.core![`${family}${view}`], `en ${family}${view}`).toBeTruthy();
+        expect(PL.core![`${family}${view}`], `pl ${family}${view}`).toBeTruthy();
+      }
+    }
   });
 });

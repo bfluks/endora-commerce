@@ -23,6 +23,7 @@ export interface AgendaViewProps {
 export function AgendaView(props: AgendaViewProps): ReactNode {
   const { date, today, byDay, loading, dayHeading: DayHeading } = props;
   const t = useTranslation('crm');
+  const tCore = useTranslation('core');
   const { language } = useAppLanguage();
 
   if (loading) {
@@ -51,7 +52,7 @@ export function AgendaView(props: AgendaViewProps): ReactNode {
               <time dateTime={day}>{dayHeadingLabel(day, language)}</time>
               {day === today ? (
                 <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
-                  {t('calendar.today')}
+                  {tCore('calendar.today')}
                 </span>
               ) : null}
               <span className="text-xs font-normal text-muted-foreground">
