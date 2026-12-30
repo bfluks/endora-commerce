@@ -28,6 +28,14 @@ import {
  *   are shown, nothing is sent, and the admin's changes are recorded as deltas;
  *   once loading succeeds they are applied onto the loaded values and only the
  *   touched keys are written — defaults are never saved over stored values.
+ *   No notice is raised while unavailable: nothing was attempted, so nothing failed.
+ *   **`listLayouts` is the one exception to the replay** (`specs/227-list-layouts/`
+ *   R1): a layout chosen then was built from the built-in one, since the stored
+ *   one was not known, so replaying it would erase the stored layout's columns
+ *   and order. For a list whose loaded document already holds a layout, the
+ *   stored one wins and the session's change is dropped; for a list with none,
+ *   the change is written. A restore (`null`) is always written. The other maps
+ *   replay as before.
  * - **Maps** (`listPageSizes`, `listViewModes` of `specs/165-task-management/`
  *   R-14 and `listLayouts` of `specs/227-list-layouts/` R1, per list, and `pageBuilderSettingsPanel` of issue #482, per width
  *   class) send only the entries changed since the last successful write, so two
@@ -463,6 +471,8 @@ export class AdminPreferencesStore {
         if (!touched.has(mapKey)) continue;
         const entries = loaded[mapKey] as Record<string, unknown>;
         for (const [list, value] of d.lists[mapKey]) {
+          // The stored layout wins over one built blind (see the header).
+          if (mapKey === 'listLayouts' && value !== null && Array.isArray(entries[list])) continue;
           if (value === null) delete entries[list];
           else entries[list] = value;
           this.dirtyLists[mapKey].add(list);
@@ -473,7 +483,10 @@ export class AdminPreferencesStore {
       this.deltas = emptyDeltas();
       this.touched = new Set();
       this.emit();
-      for (const key of touched) void this.send(key);
+      for (const key of touched) {
+        // A map whose every change was dropped has nothing to send.
+        if (!isListMapKey(key) || this.dirtyLists[key].size > 0) void this.send(key);
+      }
       for (const listener of [...this.availableListeners]) listener();
     } catch {
       // Still unavailable; the next `online`, foreground or change tries again.

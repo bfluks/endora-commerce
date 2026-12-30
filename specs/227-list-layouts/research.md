@@ -45,8 +45,14 @@ newest behind it, sends changed lists only, and raises one *could not be saved* 
 - **Rapid changes** use the store's queue unchanged. **Two tabs or devices**: the row lock keeps other lists
   intact, and for one list the last stored write wins, as the spec says.
 - **No flash (FR-011).** The hook reads the store synchronously in the first render. When preferences are unavailable the
-  store answers *none*, so the built-in layout shows. The existing notice text (`adminPreferences.saveFailed`)
-  already says the change stays here and does not reach other devices.
+  store answers *none*, so the built-in layout shows.
+- **Preferences unavailable.** As for every other preference, a change applies for the session and nothing is sent, so
+  no notice appears: the shared store raises *could not be saved* (`adminPreferences.saveFailed`) only when a write
+  fails. A layout chosen then was built from the built-in one, since the stored one was not known, so when loading
+  succeeds the store does **not** replay it blindly: if the loaded document already holds a layout for that list, the
+  stored one wins and the session's change for that list is dropped (replaying it would erase stored columns and order,
+  FR-005); if it holds none, the change is written; a restore (`null`) is always written. Only `listLayouts` does this;
+  the other maps replay as before.
 - **No migration**, no audit (FR-012): the service already carries that exemption.
 
 **Rejected.** *A table of its own*: a second store, queue and failure notice for the same kind of value.

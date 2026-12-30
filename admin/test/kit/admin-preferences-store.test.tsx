@@ -545,6 +545,48 @@ describe('list layouts (227 R1)', () => {
     expect(patchBodies()).toEqual([{ listLayouts: { orders: null } }]);
   });
 
+  it.each([
+    [
+      'a layout stored for the list wins, and the session change is dropped',
+      { orders: ['order', 'cf.region', 'status'] },
+      ['order', 'status', 'total'] as readonly string[] | null,
+      { orders: ['order', 'cf.region', 'status'] },
+      [],
+    ],
+    [
+      'a list with no stored layout gets the session change',
+      { organizations: ['name'] },
+      ['order', 'total'],
+      { organizations: ['name'], orders: ['order', 'total'] },
+      [{ listLayouts: { orders: ['order', 'total'] } }],
+    ],
+    [
+      'a restore is written over a stored layout',
+      { orders: ['order', 'cf.region', 'status'], organizations: ['name'] },
+      null,
+      { organizations: ['name'] },
+      [{ listLayouts: { orders: null } }],
+    ],
+  ] as const)('a change made before preferences ever loaded, once they load: %s', async (_case, stored, change, after, bodies) => {
+    server = { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: structuredClone(stored) as unknown as Record<string, string[]> };
+    let loadOk = false;
+    getSpy.mockImplementation(async (path: string) => {
+      if (path === PREFS_URL && loadOk) return { data: structuredClone(server) };
+      throw new Error('still down');
+    });
+    renderLayouts(sessionWith(null));
+    await act(async () => setOrders(change));
+    expect(text('availability')).toBe('unavailable');
+    expect(text('orders-layout')).toBe(change === null ? 'none' : change.join(','));
+    loadOk = true;
+    await act(async () => window.dispatchEvent(new Event('online')));
+    await waitFor(() => expect(text('availability')).toBe('available'));
+    await waitFor(() => expect(patchBodies()).toEqual(bodies));
+    await waitFor(() => expect(server.listLayouts).toEqual(after));
+    expect(text('orders-layout')).toBe((after as Partial<Record<string, readonly string[]>>)['orders']?.join(',') ?? 'none');
+    expect(text('notice')).toBe('false');
+  });
+
   it('with preferences unavailable it answers no layout, whatever the server holds', () => {
     server = { ...structuredClone(ADMIN_PREFERENCES_DEFAULTS), listLayouts: { orders: ['total'] } };
     renderLayouts(sessionWith(null));

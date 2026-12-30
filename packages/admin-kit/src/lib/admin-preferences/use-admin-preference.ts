@@ -91,8 +91,11 @@ const isLayout = (value: unknown): value is readonly string[] =>
 /**
  * `specs/227-list-layouts/` R1 — one list's own layout for the signed-in admin,
  * remembered across devices: its shown column ids, in order, or `null` when
- * there is none (nothing stored, a value this release cannot read, preferences
- * unavailable, or nobody signed in). Read synchronously from the store, so a
+ * there is none (nothing stored, a value this release cannot read, or nobody
+ * signed in). While preferences are unavailable it answers `null` until the
+ * admin changes the layout, then the layout chosen in this session; once
+ * loading succeeds a layout already stored for the list replaces that choice
+ * (the store's header says why). Read synchronously from the store, so a
  * list draws its layout in its first render (227 FR-011). Ids are returned as
  * stored, unknown ones included: which of them a list can draw is the list's
  * business, and keeping them is what lets a column come back (227 FR-005).
