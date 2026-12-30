@@ -145,3 +145,4 @@ export { randomUUID } from './uuid.js';
 export { readReturnTo, RETURN_TO_PARAM, withReturnTo } from './return-to.js';
 // `specs/226-department-tasks/` research R8 — moved from CRM's calendar.
 export { useNarrowScreen } from './use-narrow-screen.js';
+export { useNarrowContainer } from './use-narrow-container.js';

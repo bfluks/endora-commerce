@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,7 +10,7 @@ import {
   type DayKey,
 } from '@endora-commerce/admin-kit/components';
 import { AppLanguageContext } from '@endora-commerce/admin-kit/i18n';
-import { useNarrowScreen } from '@endora-commerce/admin-kit/lib';
+import { useNarrowContainer, useNarrowScreen } from '@endora-commerce/admin-kit/lib';
 import { renderWithI18n } from '../helpers/render-with-i18n';
 import { shippedCoreBundle } from '../helpers/core-bundle';
 
@@ -228,6 +228,64 @@ describe('CalendarFrame — moving keeps the place', () => {
   });
 });
 
+describe('CalendarFrame — a control that goes away leaves focus on the range title', () => {
+  /** A caller whose read fails until Retry, and whose range is empty: Retry and Back to today both go away when pressed. */
+  function Recovering(props: { date: DayKey | null; focusTitle?: number }): ReactNode {
+    const [at, setAt] = useState<{ state: 'error' | 'ready'; date: DayKey | null }>({ state: 'error', date: props.date });
+    return (
+      <CalendarFrame
+        views={['month', 'week']}
+        view="week"
+        date={at.date}
+        today={GIVEN_TODAY}
+        onNavigate={(_view, date): void => setAt({ state: 'ready', date })}
+        state={at.state}
+        hasEntries={false}
+        messages={MESSAGES}
+        onRetry={(): void => setAt({ state: 'ready', date: '2027-03-01' })}
+        focusTitle={props.focusTitle}
+      >
+        <p>drawn days</p>
+      </CalendarFrame>
+    );
+  }
+
+  function showRecovering(date: DayKey | null, focusTitle?: number): ReturnType<typeof renderWithI18n> {
+    return renderWithI18n(
+      <AppLanguageContext.Provider value={{ language: 'en', setLanguage: (): void => {} }}>
+        <Recovering date={date} focusTitle={focusTitle} />
+      </AppLanguageContext.Provider>,
+      EN,
+    );
+  }
+
+  it('after Retry, also when the title is only drawn by the answer Retry brings', async () => {
+    showRecovering(null);
+    expect(screen.queryByRole('heading')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.retry') }));
+    expect(document.activeElement).toBe(screen.getByRole('heading'));
+  });
+
+  it('after Back to today', async () => {
+    showRecovering('2027-03-01');
+    await userEvent.click(screen.getByRole('button', { name: core('common.action.retry') }));
+    await userEvent.click(screen.getByRole('button', { name: core('calendar.backToToday') }));
+    expect(document.activeElement).toBe(screen.getByRole('heading'));
+    expect(screen.getByRole('heading')).toHaveTextContent('15');
+  });
+
+  it('when the caller asks for it by a new value, and not for the first one', () => {
+    const view = showRecovering('2027-03-01', 1);
+    expect(document.activeElement).toBe(document.body);
+    view.rerender(
+      <AppLanguageContext.Provider value={{ language: 'en', setLanguage: (): void => {} }}>
+        <Recovering date="2027-03-01" focusTitle={2} />
+      </AppLanguageContext.Provider>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole('heading'));
+  });
+});
+
 describe('CalendarFrame — before its days are known', () => {
   it('disables Today, Previous, Next, Go to date and the switch, and says it is loading', () => {
     show({ date: null, today: null, state: 'loading' });
@@ -362,6 +420,68 @@ describe('useNarrowScreen', () => {
     resize(390);
     expect(screen.getByText('narrow')).toBeInTheDocument();
     resize(800);
+    expect(screen.getByText('wide')).toBeInTheDocument();
+  });
+});
+
+describe('useNarrowContainer — the width of the calendar itself, not of the window', () => {
+  /** Every element measures `width`; a resize reports it to every observer. */
+  function containerWidth(initial: number): (next: number) => void {
+    let width = initial;
+    const callbacks = new Set<ResizeObserverCallback>();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width }) as DOMRect);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe(): void {
+          callbacks.add(this.callback);
+        }
+        unobserve(): void {}
+        disconnect(): void {
+          callbacks.delete(this.callback);
+        }
+      },
+    );
+    return (next: number): void => {
+      width = next;
+      act(() => {
+        for (const callback of callbacks) {
+          callback([{ contentRect: { width: next } } as ResizeObserverEntry], {} as ResizeObserver);
+        }
+      });
+    };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function Probe(props: { minWidth: number }): ReactNode {
+    const ref = useRef<HTMLDivElement>(null);
+    return <div ref={ref}>{useNarrowContainer(ref, props.minWidth) ? 'narrow' : 'wide'}</div>;
+  }
+
+  it('is narrow in a narrow container on a wide window, from the first render on', () => {
+    containerWidth(500);
+    render(<Probe minWidth={896} />);
+    expect(screen.getByText('narrow')).toBeInTheDocument();
+  });
+
+  it('does not flip back and forth at the line: wide again only 32 px past it', () => {
+    const resize = containerWidth(1000);
+    render(<Probe minWidth={896} />);
+    expect(screen.getByText('wide')).toBeInTheDocument();
+    resize(890);
+    expect(screen.getByText('narrow')).toBeInTheDocument();
+    // A scrollbar's worth wider: still narrow.
+    resize(910);
+    expect(screen.getByText('narrow')).toBeInTheDocument();
+    resize(930);
+    expect(screen.getByText('wide')).toBeInTheDocument();
+    // And narrow again only under the line.
+    resize(900);
     expect(screen.getByText('wide')).toBeInTheDocument();
   });
 });

@@ -29,6 +29,25 @@ export interface CalendarMonthTableProps<T> {
   moreLabel: (count: number, date: string) => string;
   /** Draws placeholders and no entry. */
   loading?: boolean | undefined;
+  /**
+   * The caller does not know every entry from `from` on — its answer was cut
+   * short. On those days no count is exact, so none is written: the day of
+   * `from` says `partial` on a control that does what "+N more" does, and every
+   * later day says `unknown` in place of an empty cell.
+   */
+  incomplete?: IncompleteDays | undefined;
+}
+
+/** What a month says on days whose entries are not all known (`CalendarMonthTableProps.incomplete`). */
+export interface IncompleteDays {
+  /** The first day whose entries are not all known. */
+  from: DayKey;
+  /** The words on the first such day: "Not all shown". */
+  partial: string;
+  /** Its accessible name, given the day as a heading names it: "Thursday, October 8: not all tasks are shown — open that week". */
+  partialLabel: (date: string) => string;
+  /** The words on each later day: "Not shown". */
+  unknown: string;
 }
 
 /**
@@ -45,7 +64,7 @@ export interface CalendarMonthTableProps<T> {
  * muted and still readable.
  */
 export function CalendarMonthTable<T>(props: CalendarMonthTableProps<T>): ReactNode {
-  const { date, today, caption, entriesOf, renderEntry, entryKey, onMore, moreLabel, loading = false } = props;
+  const { date, today, caption, entriesOf, renderEntry, entryKey, onMore, moreLabel, loading = false, incomplete } = props;
   const limit = props.limit ?? MONTH_CELL_LIMIT;
   const t = useTranslation('core');
   const { language } = useAppLanguage();
@@ -79,6 +98,8 @@ export function CalendarMonthTable<T>(props: CalendarMonthTableProps<T>): ReactN
               const entries = entriesOf(day);
               const shown = entries.slice(0, limit);
               const more = Math.max(0, entries.length - limit);
+              const partial = incomplete !== undefined && day === incomplete.from;
+              const unknown = incomplete !== undefined && day > incomplete.from;
               return (
                 <td
                   key={day}
@@ -117,7 +138,20 @@ export function CalendarMonthTable<T>(props: CalendarMonthTableProps<T>): ReactN
                       ))}
                     </ul>
                   ) : null}
-                  {!loading && more > 0 ? (
+                  {!loading && partial ? (
+                    <button
+                      type="button"
+                      className="mt-0.5 min-h-6 w-full rounded-sm px-1.5 text-left text-xs font-medium text-muted-foreground underline-offset-2 hover:bg-accent hover:text-accent-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={incomplete.partialLabel(dayHeadingLabel(day, language))}
+                      onClick={(): void => onMore(day)}
+                    >
+                      {incomplete.partial}
+                    </button>
+                  ) : null}
+                  {!loading && unknown && shown.length === 0 ? (
+                    <span className="block px-1.5 text-xs text-muted-foreground">{incomplete.unknown}</span>
+                  ) : null}
+                  {!loading && !partial && !unknown && more > 0 ? (
                     <button
                       type="button"
                       className="mt-0.5 min-h-6 w-full rounded-sm px-1.5 text-left text-xs font-medium text-muted-foreground underline-offset-2 hover:bg-accent hover:text-accent-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

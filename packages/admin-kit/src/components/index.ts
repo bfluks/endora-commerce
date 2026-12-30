@@ -361,4 +361,4 @@ export type { SegmentedRadioProps } from './calendar/SegmentedRadio.js';
 export { CalendarFrame } from './calendar/CalendarFrame.js';
 export type { CalendarFrameProps } from './calendar/CalendarFrame.js';
 export { CalendarMonthTable } from './calendar/CalendarMonthTable.js';
-export type { CalendarMonthTableProps } from './calendar/CalendarMonthTable.js';
+export type { CalendarMonthTableProps, IncompleteDays } from './calendar/CalendarMonthTable.js';

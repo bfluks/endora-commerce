@@ -115,6 +115,13 @@ export interface CalendarFrameProps<V extends CalendarView = CalendarView> {
    * that heads its days (CRM's agenda) puts them one level under this.
    */
   titleHeading?: 'h2' | 'h3' | undefined;
+  /**
+   * Changed by the caller to move focus to the range title, once it is drawn —
+   * after the caller itself moved the calendar (*+N more* opening a week). The
+   * frame does the same after *Retry* and *Back to today*. The first value
+   * moves nothing.
+   */
+  focusTitle?: number | undefined;
   /** What is drawn: a month table, a week, a list of days. */
   children: ReactNode;
 }
@@ -131,7 +138,9 @@ export interface CalendarFrameProps<V extends CalendarView = CalendarView> {
  *
  * Keyboard: Tab walks the toolbar and then what is drawn, in the order of the
  * document. A "Skip the calendar" link stands before the first entry, and its
- * target after the last.
+ * target after the last. A control that goes away when pressed — *Retry*,
+ * *Back to today* — leaves focus on the range title, which names where the
+ * calendar now is, rather than on the page.
  */
 export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<V>): ReactNode {
   const { date, today, views, onNavigate, state, hasEntries, messages, onRetry, notice, toolbarExtra, timeZoneNote } =
@@ -142,11 +151,27 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
   const titleId = useId();
   const groupName = useId();
   const endRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [focusPending, setFocusPending] = useState(false);
+  const askedFocus = useRef(props.focusTitle);
 
   const drawn = props.drawnView ?? props.view;
   const loading = state === 'loading';
   const empty = state === 'ready' && !hasEntries;
   const title = date === null ? null : rangeTitle(drawn, date, language);
+
+  useEffect(() => {
+    if (props.focusTitle === askedFocus.current) return;
+    askedFocus.current = props.focusTitle;
+    setFocusPending(true);
+  }, [props.focusTitle]);
+
+  // Kept until there is a title to take it: after a failed first read there is none until the next answer.
+  useEffect(() => {
+    if (!focusPending || title === null || !titleRef.current) return;
+    titleRef.current.focus();
+    setFocusPending(false);
+  }, [focusPending, title]);
 
   // What the live region says. It is mounted before it has anything to say.
   const status = loading
@@ -200,9 +225,11 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
           <span aria-hidden="true" className="mr-auto" />
         ) : (
           <TitleHeading
+            ref={titleRef}
             id={titleId}
             aria-live="polite"
-            className="m-0 mr-auto min-w-0 text-lg font-semibold [overflow-wrap:anywhere] first-letter:uppercase"
+            tabIndex={-1}
+            className="m-0 mr-auto min-w-0 rounded-sm text-lg font-semibold [overflow-wrap:anywhere] first-letter:uppercase focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2"
           >
             {title}
           </TitleHeading>
@@ -235,7 +262,15 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
         <Alert variant="destructive">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span>{messages.error}</span>
-            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" onClick={onRetry}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11 sm:min-h-8"
+              onClick={(): void => {
+                setFocusPending(true);
+                onRetry();
+              }}
+            >
               {t('common.action.retry')}
             </Button>
           </AlertDescription>
@@ -257,7 +292,10 @@ export function CalendarFrame<V extends CalendarView>(props: CalendarFrameProps<
             variant="outline"
             size="sm"
             className="min-h-11 sm:min-h-8"
-            onClick={(): void => onNavigate(props.view, today)}
+            onClick={(): void => {
+              setFocusPending(true);
+              onNavigate(props.view, today);
+            }}
           >
             {t('calendar.backToToday')}
           </Button>

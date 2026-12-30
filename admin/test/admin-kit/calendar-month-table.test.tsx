@@ -70,6 +70,30 @@ describe('CalendarMonthTable', () => {
     expect(onMore).toHaveBeenCalledWith('2026-10-14');
   });
 
+  it('counts nothing from the first day whose entries are not all known, and says so on it and after it', async () => {
+    const incomplete = {
+      from: '2026-10-14',
+      partial: 'Not all shown',
+      partialLabel: (date: string): string => `${date}: not all shown`,
+      unknown: 'Not shown',
+    };
+    const onMore = show({ '2026-10-13': items('2026-10-13', 5), '2026-10-14': items('2026-10-14', 5) }, { incomplete });
+    // The day of the cut: three entries and no count, a control that does what “+N more” does.
+    const cut = cellOf('2026-10-14');
+    expect(within(cut).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(cut).queryByRole('button', { name: /more on/ })).toBeNull();
+    await userEvent.click(within(cut).getByRole('button', { name: 'Wednesday, October 14: not all shown' }));
+    expect(onMore).toHaveBeenCalledWith('2026-10-14');
+    // A later day is not called empty.
+    expect(cellOf('2026-10-15')).toHaveTextContent(incomplete.unknown);
+    expect(cellOf('2026-11-08')).toHaveTextContent(incomplete.unknown);
+    // The control: the day before the cut counts as ever, and says nothing of the cut.
+    const before = cellOf('2026-10-13');
+    expect(within(before).getByRole('button', { name: '2 more on Tuesday, October 13' })).toBeInTheDocument();
+    expect(before).not.toHaveTextContent(incomplete.unknown);
+    expect(cellOf('2026-10-12')).not.toHaveTextContent(incomplete.unknown);
+  });
+
   it('counts nothing when a day’s entries all fit', () => {
     show({ '2026-10-14': items('2026-10-14', 3), '2026-10-15': items('2026-10-15', 4) });
     expect(within(cellOf('2026-10-14')).getAllByRole('listitem')).toHaveLength(3);
