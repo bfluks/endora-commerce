@@ -238,7 +238,7 @@ export class PushSubscriptionService {
       userAgent: input.userAgent ?? null,
       lastSeenAt: new Date(),
     });
-    await em.persistAndFlush(sub);
+    await em.persist(sub).flush();
     return { id: sub.id, status: 'active', created: true };
   }
 
@@ -257,7 +257,7 @@ export class PushSubscriptionService {
     if (!existing) return false;
     const authorised = provesOwnership(existing, proof);
     if (!authorised) return false;
-    await em.removeAndFlush(existing);
+    await em.remove(existing).flush();
     return true;
   }
 
@@ -268,22 +268,33 @@ export class PushSubscriptionService {
     const em = this.emFactory();
     const existing = await em.findOne(PushSubscription, { id: subscriptionId });
     if (!existing) return;
-    await em.removeAndFlush(existing);
+    await em.remove(existing).flush();
   }
 
   /**
-   * `null` = the admin asked for a scope this deployment has no channel for, so
-   * there is nothing subscribed to count. The column is `NOT NULL`, so the
-   * query matches no row and the honest answer is zero — where the `'default'`
-   * sentinel used to make PostgreSQL reject the comparison outright.
+   * Whether the account has an active device on the channel — the last gate of
+   * `customerPushPort` before it writes a message
+   * (`specs/179-rfq-and-customer-notifications/` FR-060). The same predicate
+   * the message service expands a `customers` audience with.
    */
-  async statsForChannel(
+  async hasActive(customerAccountId: string, salesChannelId: string): Promise<boolean> {
+    const count = await this.emFactory().count(PushSubscription, {
+      salesChannelId,
+      status: 'active',
+      customerAccountId,
+    });
+    return count > 0;
+  }
+
+  /** How many devices are subscribed on one channel, or on all of them for `null`. */
+  async stats(
     salesChannelId: string | null,
   ): Promise<{ active: number; invalid: number }> {
     const em = this.emFactory();
+    const scope = salesChannelId === null ? {} : { salesChannelId };
     const [active, invalid] = await Promise.all([
-      em.count(PushSubscription, { salesChannelId, status: 'active' }),
-      em.count(PushSubscription, { salesChannelId, status: 'invalid' }),
+      em.count(PushSubscription, { ...scope, status: 'active' }),
+      em.count(PushSubscription, { ...scope, status: 'invalid' }),
     ]);
     return { active, invalid };
   }

@@ -7,6 +7,8 @@ import {
   type GtmStorefrontConfig,
 } from '@endora-commerce/contracts';
 import { readConsent } from '../consent';
+import { pageLocationOf } from '../gtag';
+import { channelHeaders } from '../../channel/channel-header';
 
 /**
  * Google Tag Manager `dataLayer` emitter (feature 066).
@@ -34,8 +36,17 @@ declare global {
 
 let config: GtmStorefrontConfig | null = null;
 
-export function configureGtm(next: GtmStorefrontConfig): void {
+/**
+ * The storefront's active sales channel, sent as `X-Sales-Channel` on the
+ * collect beacon. The provider passes the code the layout resolved; the
+ * build-time `NEXT_PUBLIC_SALES_CHANNEL_CODE` is the fallback for a caller
+ * that names none.
+ */
+let channelCode: string | undefined;
+
+export function configureGtm(next: GtmStorefrontConfig, salesChannelCode?: string): void {
   config = next;
+  if (salesChannelCode !== undefined) channelCode = salesChannelCode;
 }
 
 export function getGtmConfig(): GtmStorefrontConfig | null {
@@ -104,7 +115,7 @@ export function pushGtmEvent(
 
 /** Page context as observed in the browser at emit time. */
 function pageContext(): GtmPageContext {
-  const location = typeof window !== 'undefined' ? window.location.href : '';
+  const location = typeof window !== 'undefined' ? pageLocationOf(window.location.href) : '';
   if (typeof document === 'undefined') return { location };
   const language = document.documentElement?.lang;
   return {
@@ -117,13 +128,13 @@ function pageContext(): GtmPageContext {
 
 async function postToCollect(name: string, params: GtmEventParams): Promise<void> {
   const base = process.env['NEXT_PUBLIC_API_BASE_URL'] ?? '';
-  const channel = process.env['NEXT_PUBLIC_SALES_CHANNEL_CODE'] ?? '';
+  const channel = channelCode ?? process.env['NEXT_PUBLIC_SALES_CHANNEL_CODE'];
   try {
     await fetch(`${base}/api/v1/storefront/google-tag-manager/collect`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(channel ? { 'X-Sales-Channel': channel } : {}),
+        ...channelHeaders(channel),
       },
       body: JSON.stringify({
         clientId: resolveGtmClientId(),
@@ -149,7 +160,7 @@ async function postToCollect(name: string, params: GtmEventParams): Promise<void
 export function sendGtmPageView(path: string): void {
   pushGtmEvent('page_view', {
     page_path: path,
-    page_location: typeof window !== 'undefined' ? window.location.href : path,
+    page_location: typeof window !== 'undefined' ? pageLocationOf(window.location.href) : path,
     page_title: typeof document !== 'undefined' ? document.title : '',
   });
 }

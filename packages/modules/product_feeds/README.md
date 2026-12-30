@@ -33,19 +33,19 @@ Everything below is a **peer** dependency, so the application resolves exactly o
 **Third-party**
 
 - `@fastify/rate-limit` ^10
-- `@mikro-orm/core` ^6
-- `@mikro-orm/migrations` ^6
-- `@mikro-orm/postgresql` ^6
-- `@types/ssh2-sftp-client` ^9
+- `@mikro-orm/core` ^7.2.11
+- `@mikro-orm/decorators` ^7.2.11
+- `@mikro-orm/migrations` ^7.2.11
+- `@mikro-orm/postgresql` ^7.2.11
 - `basic-ftp` ^6
-- `bullmq` ^5
+- `bullmq` ^6
 - `exceljs` ^4
 - `fastify` ^5.11.0
-- `ioredis` ^5
+- `ioredis` ^6
 - `lucide-react` ^1 — *optional*
 - `react` ^19 — *optional*
 - `react-router-dom` ^7 — *optional*
-- `ssh2-sftp-client` ^12
+- `ssh2-sftp-client` ^13
 - `zod` ^4
 
 ## What the tarball carries

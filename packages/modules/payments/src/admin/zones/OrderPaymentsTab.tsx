@@ -1,8 +1,11 @@
+import { documentDayOf } from '@endora-commerce/contracts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { FileDown } from 'lucide-react';
 import type { AdminZoneProps } from '@endora-commerce/contracts';
-import { apiBaseUrl, apiClient, formatDateTime, formatMoney } from '@endora-commerce/admin-kit/lib';
+import { apiBaseUrl, apiClient, formatDate, formatDateTime, formatMoney } from '@endora-commerce/admin-kit/lib';
 import {
+  Alert,
+  AlertDescription,
   Badge,
   type BadgeProps,
   Button,
@@ -14,7 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from '@endora-commerce/admin-kit/ui';
-import { useTranslation } from '@endora-commerce/admin-kit/i18n';
+import { useTranslation, useTranslationContext } from '@endora-commerce/admin-kit/i18n';
 
 type PaymentStatus =
   | 'awaiting_payment'
@@ -37,6 +40,36 @@ interface PaymentRow {
   refundReference: string | null;
   failureReason: string | null;
   attemptNo: number;
+  /**
+   * Settlements that were not applied because their amount or currency differs
+   * from what the attempt was owed, oldest first; the attempt stays pending.
+   */
+  settlementMismatches: {
+    expectedAmount: string;
+    expectedCurrency: string;
+    notifiedAmount: string | null;
+    notifiedCurrency: string | null;
+  }[];
+}
+
+/** The order's own payment status, which an operator can change without any attempt. */
+interface OrderPaymentState {
+  paymentStatus: string;
+  changedAt: string | null;
+}
+
+/**
+ * Whether the order says paid (or refunded) and none of its attempts does
+ * (issue #3838): an operator marked the order, or an integration did, and the
+ * attempts below keep the status their own provider gave them.
+ */
+function settledOutsideAttempts(
+  order: OrderPaymentState | null,
+  payments: readonly PaymentRow[],
+): 'paid' | 'refunded' | null {
+  if (order?.paymentStatus === 'paid') return payments.some((p) => p.status === 'paid' || p.paidAt !== null) ? null : 'paid';
+  if (order?.paymentStatus === 'refunded') return payments.some((p) => p.refundedAmount > 0 || p.status === 'refunded') ? null : 'refunded';
+  return null;
 }
 
 /**
@@ -53,6 +86,7 @@ interface LedgerEntry {
   at: string | null;
   reference: string | null;
   failure: string | null;
+  mismatches: PaymentRow['settlementMismatches'];
 }
 
 function toLedger(payments: PaymentRow[]): LedgerEntry[] {
@@ -69,6 +103,9 @@ function toLedger(payments: PaymentRow[]): LedgerEntry[] {
       at: p.paidAt,
       reference: p.externalReference,
       failure: p.failureReason,
+      // Shown only while the attempt is unsettled: a later matching settlement
+      // supersedes it.
+      mismatches: wasPaid ? [] : p.settlementMismatches,
     });
     if (p.refundedAmount > 0) {
       entries.push({
@@ -82,6 +119,7 @@ function toLedger(payments: PaymentRow[]): LedgerEntry[] {
         at: p.refundedAt ?? p.updatedAt,
         reference: p.refundReference ?? p.externalReference,
         failure: null,
+        mismatches: [],
       });
     }
   }
@@ -93,6 +131,7 @@ interface InvoiceRow {
   kind: 'proforma' | 'invoice' | 'correction';
   number: string;
   issuedAt: string;
+  issuedOn?: string;
   currency: string;
   total: number;
   status: 'pending' | 'ready' | 'cancelled';
@@ -114,16 +153,34 @@ const INVOICE_STATUS_VARIANT: Record<InvoiceRow['status'], BadgeProps['variant']
   cancelled: 'outline',
 };
 
+/** The admin PDF of one document — rendered from its invoice template. */
+function invoicePdfHref(invoiceId: string): string {
+  return `${apiBaseUrl}/api/v1/admin/invoices/${invoiceId}/pdf`;
+}
+
 function money(amount: number, currency: string): string {
   return formatMoney(amount, currency);
 }
 
 /**
+ * An amount and currency of a settlement difference, as their exact decimal
+ * text: currency formatting rounds to two places, and a reported 100.004 shown
+ * as 100.00 would hide the very difference it is there to show. Either half
+ * may be missing when the provider did not report it.
+ */
+function exactAmount(amount: string | null, currency: string | null, fallbackCurrency: string): string {
+  if (amount === null) return currency ?? '—';
+  return `${amount} ${currency ?? fallbackCurrency}`;
+}
+
+/**
  * Payment tab — the order's payment attempts
  * (`GET /api/v1/admin/orders/:id/payments`) plus the invoices generated for it
- * (`GET /api/v1/admin/invoices?filter[orderId]=…`). The PDF download reuses the
- * order invoice endpoint already linked from the page header; it serves the
- * most recent ready invoice, so the link is offered only for ready invoices.
+ * (`GET /api/v1/admin/invoices?filter[orderId]=…`). Each ready row links to
+ * its own document's admin PDF, `GET /api/v1/admin/invoices/:id/pdf`. The
+ * buyer's `GET /api/v1/orders/:id/invoice` is customer-only and serves one
+ * document per order, so it answered an operator with an auth failure and could
+ * not name the row (issue #1341).
  *
  * ## It is this module's surface on `orders`' screen now (feature 091, P7d)
  *
@@ -154,7 +211,10 @@ export type OrderPaymentsTabProps = AdminZoneProps<'order.detail.payment'>;
 
 export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
   const t = useTranslation('core');
+  const tp = useTranslation('payments');
+  const { language } = useTranslationContext();
   const [payments, setPayments] = useState<PaymentRow[]>([]);
+  const [order, setOrder] = useState<OrderPaymentState | null>(null);
   const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -164,7 +224,7 @@ export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
     setLoading(true);
     setError(false);
     void Promise.all([
-      apiClient.get<{ data: PaymentRow[] }>(`/api/v1/admin/orders/${props.orderId}/payments`),
+      apiClient.get<{ data: PaymentRow[]; order?: OrderPaymentState }>(`/api/v1/admin/orders/${props.orderId}/payments`),
       apiClient.get<{ data: InvoiceRow[] }>(
         `/api/v1/admin/invoices?filter[orderId]=${props.orderId}`,
       ),
@@ -172,6 +232,7 @@ export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
       .then(([p, inv]) => {
         if (!alive) return;
         setPayments(p.data);
+        setOrder(p.order ?? null);
         setInvoices(inv.data);
       })
       .catch(() => {
@@ -188,8 +249,6 @@ export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
     };
   }, [props.orderId]);
 
-  const invoiceHref = `${apiBaseUrl}/api/v1/orders/${props.orderId}/invoice`;
-
   if (loading) {
     return <p className="text-sm text-muted-foreground">{t('common.state.loading')}</p>;
   }
@@ -197,9 +256,22 @@ export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
     return <p className="text-sm text-destructive">{t('common.state.error')}</p>;
   }
 
+  const outside = settledOutsideAttempts(order, payments);
   return (
     <>
       <Section title={t('orderDetail.payments.title')}>
+        {outside !== null ? (
+          <Alert className="mb-4">
+            <AlertDescription>
+              <p>
+                {order?.changedAt
+                  ? tp(`orderPayments.outside.${outside}On`, { date: formatDateTime(order.changedAt, language) })
+                  : tp(`orderPayments.outside.${outside}`)}
+              </p>
+              {payments.length > 0 ? <p>{tp('orderPayments.outside.attempts')}</p> : null}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         {payments.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('orderDetail.payments.empty')}</p>
         ) : (
@@ -224,9 +296,27 @@ export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
                       {t(`orderDetail.paymentStatus.${e.status}`)}
                     </Badge>
                   </TableCell>
-                  <TableCell>{e.at ? formatDateTime(e.at) : '—'}</TableCell>
+                  <TableCell>{e.at ? formatDateTime(e.at, language) : '—'}</TableCell>
                   <TableCell className="font-mono text-xs">{e.reference ?? '—'}</TableCell>
-                  <TableCell className="text-destructive">{e.failure ?? ''}</TableCell>
+                  <TableCell className="text-destructive">
+                    {e.failure ?? ''}
+                    {e.mismatches.map((mismatch, i) => (
+                      <span key={i} className="block">
+                        {tp('orderPayments.settlementMismatch', {
+                          notified: exactAmount(
+                            mismatch.notifiedAmount,
+                            mismatch.notifiedCurrency,
+                            mismatch.expectedCurrency,
+                          ),
+                          expected: exactAmount(
+                            mismatch.expectedAmount,
+                            mismatch.expectedCurrency,
+                            mismatch.expectedCurrency,
+                          ),
+                        })}
+                      </span>
+                    ))}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -254,7 +344,7 @@ export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
                 <TableRow key={inv.id}>
                   <TableCell className="font-medium">{inv.number}</TableCell>
                   <TableCell>{t(`orderDetail.invoices.kind.${inv.kind}`)}</TableCell>
-                  <TableCell>{formatDateTime(inv.issuedAt)}</TableCell>
+                  <TableCell>{formatDate(documentDayOf(inv), language)}</TableCell>
                   <TableCell className="tabular-nums">{money(inv.total, inv.currency)}</TableCell>
                   <TableCell>
                     <Badge variant={INVOICE_STATUS_VARIANT[inv.status]}>
@@ -264,7 +354,7 @@ export function OrderPaymentsTab(props: OrderPaymentsTabProps): ReactNode {
                   <TableCell className="text-right">
                     {inv.pdfReady ? (
                       <Button asChild variant="outline" size="sm" className="bg-card">
-                        <a href={invoiceHref} target="_blank" rel="noreferrer">
+                        <a href={invoicePdfHref(inv.id)} target="_blank" rel="noreferrer">
                           <FileDown />
                           {t('orderDetail.invoices.download')}
                         </a>

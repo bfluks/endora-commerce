@@ -5,18 +5,26 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, AlertDescription, Button, Card, CardContent, CardHeader, CardTitle, Input, PageHeader } from '@endora-commerce/admin-kit/ui';
 import { useTranslation } from '@endora-commerce/admin-kit/i18n';
-import { AssetUploader } from '@endora-commerce/admin-kit/components';
+import { AssetUploader, useConfirmDialog } from '@endora-commerce/admin-kit/components';
 import { toAbsoluteAssetUrl } from '@endora-commerce/admin-kit/lib';
 import { FolderTree } from '../components/FolderTree.js';
 import { AssetDetailDrawer } from '../components/AssetDetailDrawer.js';
+import { assetVisibilityLabels } from '../lib/labels.js';
 import {
   assetsLibraryClient,
   type AssetFolder,
   type AssetSummary,
 } from '../api/assets-library-client.js';
 
+/** Below Tailwind's `lg` the folders, the assets and the details are one column. */
+function isStacked(): boolean {
+  return typeof window.matchMedia === 'function' && !window.matchMedia('(min-width: 1024px)').matches;
+}
+
 export function LibraryPage(): ReactNode {
   const t = useTranslation('assets_library');
+  const tc = useTranslation('core');
+  const { confirm, confirmDialog } = useConfirmDialog();
   const [folders, setFolders] = useState<AssetFolder[]>([]);
   const [folderId, setFolderId] = useState<string | null>(null); // null = Unsorted (root)
   const [items, setItems] = useState<AssetSummary[]>([]);
@@ -29,6 +37,7 @@ export function LibraryPage(): ReactNode {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
 
   const PAGE_SIZE = 60;
 
@@ -133,9 +142,25 @@ export function LibraryPage(): ReactNode {
 
   const onDeleteFolder = async (id: string): Promise<void> => {
     try {
-      const choice = window.confirm(
-        t('folders.deleteConfirm'),
-      );
+      // Name the files whose shareable links live in this folder (owner ruling
+      // S4). The contents move to the parent, links and all; a count that
+      // cannot be read leaves the plain confirmation.
+      let permalinked = 0;
+      try {
+        permalinked = await assetsLibraryClient.countFolderPermalinks(id);
+      } catch {
+        permalinked = 0;
+      }
+      const choice = await confirm({
+        message: (
+          <>
+            <p>{t('folders.deleteConfirm')}</p>
+            {permalinked > 0 ? <p className="mt-2">{t('folders.permalinkNotice', { count: permalinked })}</p> : null}
+          </>
+        ),
+        confirmLabel: tc('common.action.delete'),
+        destructive: true,
+      });
       if (!choice) return;
       const out = await assetsLibraryClient.deleteFolder(id, {
         ifNonEmpty: 'moveContentsToParent',
@@ -149,12 +174,25 @@ export function LibraryPage(): ReactNode {
     }
   };
 
+  // Issue #3838 — below `lg` the three cards are one column, and the details
+  // used to open under every asset of the folder. They stand above the assets
+  // there (under them, reaching the end of the list loads more of it and pushes
+  // them away), are brought to the reader, and closing them leads back.
+  useEffect(() => {
+    if (!selected || !isStacked()) return;
+    detailRef.current?.scrollIntoView({ block: 'start' });
+    detailRef.current?.focus({ preventScroll: true });
+  }, [selected]);
+
+  const closeDetail = (): void => {
+    const opener = selected ? document.querySelector<HTMLElement>(`[data-asset-id="${selected}"]`) : null;
+    setSelected(null);
+    if (isStacked()) opener?.focus();
+  };
+
   return (
     <div className="space-y-4">
-      <PageHeader
-        title={t('page.title')}
-        description={t('page.description')}
-      />
+      <PageHeader title={t('page.title')} />
 
       {error ? (
         <Alert variant="destructive">
@@ -162,16 +200,16 @@ export function LibraryPage(): ReactNode {
         </Alert>
       ) : null}
       {info ? (
-        <Alert>
+        <Alert live="polite">
           <AlertDescription>{info}</AlertDescription>
         </Alert>
       ) : null}
 
-      <div className="grid grid-cols-12 gap-4">
+      <div className="grid gap-4 lg:grid-cols-12">
         {/* Folder tree */}
-        <Card className="col-span-3">
+        <Card className="-order-2 min-w-0 lg:order-none lg:col-span-3">
           <CardHeader>
-            <CardTitle className="text-base">{t('folders.title')}</CardTitle>
+            <CardTitle>{t('folders.title')}</CardTitle>
           </CardHeader>
           <CardContent>
             <FolderTree
@@ -186,10 +224,10 @@ export function LibraryPage(): ReactNode {
         </Card>
 
         {/* Grid */}
-        <Card className={selected ? 'col-span-6' : 'col-span-9'}>
-          <CardHeader className="flex flex-row items-center justify-between gap-2">
-            <CardTitle className="text-base">{t('assets.title')}</CardTitle>
-            <div className="flex items-center gap-2">
+        <Card className={selected ? 'min-w-0 lg:col-span-6' : 'min-w-0 lg:col-span-9'}>
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+            <CardTitle>{t('assets.title')}</CardTitle>
+            <div className="flex min-w-0 items-center gap-2">
               <Input
                 value={q}
                 onChange={(e): void => setQ(e.target.value)}
@@ -197,7 +235,7 @@ export function LibraryPage(): ReactNode {
                   if (e.key === 'Enter') setDebouncedQ(q);
                 }}
                 placeholder={t('assets.searchPlaceholder')}
-                className="w-64"
+                className="w-64 min-w-0"
               />
               <Button type="button" variant="outline" size="sm" onClick={(): void => setDebouncedQ(q)}>
                 {t('common.search')}
@@ -225,6 +263,7 @@ export function LibraryPage(): ReactNode {
                   <button
                     key={a.id}
                     type="button"
+                    data-asset-id={a.id}
                     className={`group overflow-hidden rounded-md border bg-muted/30 p-2 text-left transition hover:border-primary ${
                       selected === a.id ? 'border-primary ring-2 ring-primary/30' : ''
                     }`}
@@ -244,7 +283,7 @@ export function LibraryPage(): ReactNode {
                     )}
                     <div className="mt-1 truncate text-xs">{a.label ?? a.filename}</div>
                     <div className="truncate text-[10px] text-muted-foreground">
-                      {a.visibility} · {Number(a.sizeBytes)}B
+                      {assetVisibilityLabels.label(t, a.visibility)} · {Number(a.sizeBytes)}B
                     </div>
                   </button>
                 ))}
@@ -268,17 +307,25 @@ export function LibraryPage(): ReactNode {
         </Card>
 
         {selected ? (
-          <div className="col-span-3">
+          <div
+            ref={detailRef}
+            role="region"
+            aria-label={t('detail.title')}
+            tabIndex={-1}
+            className="-order-1 min-w-0 scroll-mt-20 outline-none lg:order-none lg:col-span-3"
+          >
             <AssetDetailDrawer
+              key={selected}
               assetId={selected}
               onChanged={(): void => {
                 void loadItems();
               }}
-              onClose={(): void => setSelected(null)}
+              onClose={closeDetail}
             />
           </div>
         ) : null}
       </div>
+      {confirmDialog}
     </div>
   );
 }

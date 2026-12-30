@@ -1,16 +1,21 @@
 import type { ReactNode } from 'react';
-import { redirect } from 'next/navigation';
 import { getSessionCookie } from '../../../../lib/session';
 import { changePassword } from '../../../../lib/api/account';
-import { StorefrontApiError } from '../../../../lib/api/client';
 import type { Metadata } from 'next';
+import { localeRedirect } from '../../../../lib/i18n/navigation';
+import { PASSWORD_ERRORS } from '../../../../lib/account/settings-errors';
+import { getServerContext } from '../../../../lib/server-context';
+import { tForLocale } from '../../../../lib/i18n/messages';
+import { pageTitle } from '../../../../lib/seo/page-title';
 
 /**
  * Not indexed (`specs/098-storefront-ssr-seo-a11y-suite/`, FR-010): an
  * authenticated or transactional surface, of no use to a crawler and not a
  * page a search result should ever land a buyer on.
  */
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: await pageTitle('account.password.heading'), robots: { index: false, follow: false } };
+}
 
 /**
  * Change password (T154 / FR-040). Re-uses `POST /api/v1/me/password` —
@@ -23,19 +28,22 @@ export default async function ChangePasswordPage({
   searchParams: Promise<{ status?: string; error?: string }>;
 }): Promise<ReactNode> {
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const params = await searchParams;
+  const { locale } = await getServerContext();
+  const t = tForLocale(locale);
 
   return (
     <>
-      <h2>Change password</h2>
+      <h1>{t('account.password.heading')}</h1>
       {params.status === 'updated' ? (
-        <p className="b2b-auth__success">Your password is updated.</p>
+        <p className="b2b-auth__success">{t('account.password.updated')}</p>
       ) : null}
-      {params.error ? <p className="b2b-auth__error">{params.error}</p> : null}
+      {/* Issue #745 — `?error=` is a code; one this page does not know reads as its generic failure. */}
+      {params.error ? <p className="b2b-auth__error">{t(PASSWORD_ERRORS.errorKey(params.error)!)}</p> : null}
       <form action={changePasswordAction} className="b2b-auth__form">
         <div className="b2b-auth__field">
-          <label htmlFor="current-pw">Current password</label>
+          <label htmlFor="current-pw">{t('account.password.current')}</label>
           <input
             id="current-pw"
             name="currentPassword"
@@ -46,7 +54,7 @@ export default async function ChangePasswordPage({
           />
         </div>
         <div className="b2b-auth__field">
-          <label htmlFor="new-pw">New password (min 12 characters)</label>
+          <label htmlFor="new-pw">{t('account.password.new')}</label>
           <input
             id="new-pw"
             name="newPassword"
@@ -59,7 +67,7 @@ export default async function ChangePasswordPage({
           />
         </div>
         <div className="b2b-auth__actions">
-          <button type="submit">Update password</button>
+          <button type="submit">{t('account.password.submit')}</button>
         </div>
       </form>
     </>
@@ -69,15 +77,13 @@ export default async function ChangePasswordPage({
 async function changePasswordAction(formData: FormData): Promise<void> {
   'use server';
   const session = await getSessionCookie();
-  if (!session) redirect('/login');
+  if (!session) return await localeRedirect('/login');
   const currentPassword = (formData.get('currentPassword') as string) ?? '';
   const newPassword = (formData.get('newPassword') as string) ?? '';
   try {
     await changePassword(session, currentPassword, newPassword);
   } catch (err) {
-    const message =
-      err instanceof StorefrontApiError ? err.message : 'Could not update your password.';
-    redirect(`/account/password?error=${encodeURIComponent(message)}`);
+    return await localeRedirect(`/account/password?error=${PASSWORD_ERRORS.failureCode(err, 'CHANGE_FAILED')}`);
   }
-  redirect(`/account/password?status=updated`);
+  return await localeRedirect(`/account/password?status=updated`);
 }

@@ -1,7 +1,7 @@
 /**
  * `sales_channels`' admin surface — three routes, one sidebar entry and two
  * zone contributions (feature 091, P7a and P7b for the zones, Phase 4 batch 14
- * for the registrations;
+ * for the registrations, issue #2680 for the category editor's;
  * `specs/091-module-owned-admin-surfaces/contracts/admin-component-contribution.md`
  * §10).
  *
@@ -30,11 +30,14 @@
  * identifiers in, a change notification back and no `value`/`onChange` pair, so
  * the component owns its own persistence. That is Z1 question 2.
  *
- * **P7b added the second contribution**, over the same component: it drains the
- * `EntityChannelMembership` key of
- * `backend/scripts/ledgers/cross-module-imports/organizations.ts`, and it is a
- * contribution to a *different* member rather than a `match` on this one,
- * because two hosts with a place each are two members (Z13).
+ * **P7b added a second contribution**, over the same component, to
+ * `organization.detail.after`; feature 154 withdrew it when `organizations`
+ * took the assignment into a panel of its own.
+ *
+ * **Issue #2680 added the category editor's**, over the same component: a
+ * category's channels decide which storefronts show it, and the panel says how.
+ * Part 3b moved it from `category.editor.after` to `category.editor.immediate`,
+ * after the editor's Save row, because its writes apply at once.
  *
  * **This entry exports data and nothing else** (R2); every component is a
  * dynamic-import factory (R6).
@@ -148,15 +151,22 @@ export const contributions: AdminContributions = {
         requiredPermission: READ_PERMISSION,
       },
     ),
-    // Weight 100 of four contributors to the organization detail's zone
-    // (feature 091, P7b): this panel first, then `price_lists` at 200,
-    // `quick_order` at 300 and `carts` at 400. That is the order the operator
-    // saw when the panels were scattered through `OrganizationDetail.tsx`,
-    // preserved rather than re-chosen.
     zoneComponent(
-      'organization.detail.after',
-      () => import('./zones/OrganizationChannelMembership.js'),
-      { weight: 100, requiredPermission: READ_PERMISSION },
+      'category.editor.immediate',
+      () => import('./zones/CategoryChannelMembership.js'),
+      {
+        // After the category editor's Save row, among the sections that write
+        // at once (issue #2680, part 3b). The only contribution to this place
+        // today; declared so a second contributor arrives beside it rather than
+        // ahead of it by accident.
+        weight: 100,
+        requiredPermission: READ_PERMISSION,
+      },
     ),
+    // The organization detail's channel membership (P7b) is not contributed
+    // any more: feature 154 gave `organizations` its own *Sales channels*
+    // panel, behind the customer permissions, with an atomic replace. Two
+    // editors of one assignment on one page would disagree about who may
+    // change it.
   ],
 };

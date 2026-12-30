@@ -41,6 +41,7 @@ import {
  * assertion these tests were always making; before the move it was true for free.
  */
 import { CorrectiveInvoiceProvider } from '../../../../packages/modules/invoices/dist/backend/services/corrective-invoice.js';
+import { invoicesTestCommandBus } from '../../helpers/invoices-command-bus.js';
 
 import { seedInvoiceableOrder, setSellerSettings } from './helpers.js';
 
@@ -73,7 +74,7 @@ describe('invoices — the duplicate-number refusal at issuance', () => {
     await setSellerSettings(h);
     first = await systemDefaultSalesChannel(h.em());
     second = await ensureSalesChannel(h.em(), 'dup-b');
-    corrective = new CorrectiveInvoiceProvider(h.em, () => h.invoices.numberGenerator);
+    corrective = new CorrectiveInvoiceProvider(h.em, () => h.invoices.numberGenerator, invoicesTestCommandBus(h));
     await forcePattern(INVOICE_CODE, first, 'FVDUP {seq}/{YYYY}');
     await forcePattern(INVOICE_CODE, second, 'FVDUP {seq}/{YYYY}');
     await forcePattern(CORRECTION_CODE, first, 'KORDUP {seq}/{YYYY}');
@@ -214,7 +215,8 @@ describe('invoices — the duplicate-number refusal at issuance', () => {
     await withSystemScope('issue', () => h.invoices.invoiceService.issue(orderId, 'invoice'));
     await expect(
       withSystemScope('issue', () => h.invoices.invoiceService.issue(orderId, 'invoice')),
-    ).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+      // The details key a sentence that names the invoice (issue #3838).
+    ).rejects.toMatchObject({ code: 'VERSION_CONFLICT', details: { code: 'invoice_exists', number: expect.any(String) } });
   });
 
   it('refuses a corrective invoice that would duplicate a number', async () => {

@@ -13,7 +13,7 @@ import { PaymentAdapterRegistry } from '../../../../packages/modules/payment_met
 import { EnumOrderStatusRegistry } from '../../../../packages/modules/payment_methods/src/backend/services/order-status-registry.port.js';
 import { builtInPaymentAdapters } from '../../../../packages/modules/payments/src/backend/adapters/built-in-adapters.js';
 import { PaymentMethod } from '../../helpers/package-entities.js';
-import { orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
+import { orderPlacementCommandBus, orderServiceNeighbours } from '../../helpers/orders-neighbour-ports.js';
 
 /**
  * Order-confirmation e-mail is dispatched after a successful checkout, with the
@@ -30,7 +30,8 @@ describe('placeOrder — order-confirmation e-mail dispatch', () => {
     const em = h.em();
     const method = await em.findOne(PaymentMethod, { id: SEED_PAYMENT_METHOD_ID });
     method!.additionalPrice = '5.00';
-    await em.persistAndFlush(method!);
+    method!.currency = 'PLN';
+    await em.persist(method!).flush();
   });
   afterAll(async () => {
     await teardownBackendServer(h);
@@ -47,6 +48,7 @@ describe('placeOrder — order-confirmation e-mail dispatch', () => {
       undefined,
       undefined,
       {
+      commandBus: orderPlacementCommandBus(h),
       neighbours: orderServiceNeighbours(h.em),
         // Issue #124 — a rig states its own tax authority. `OrderService` has no
         // fallback rate, so an order it cannot price is refused rather than taxed
@@ -75,8 +77,8 @@ describe('placeOrder — order-confirmation e-mail dispatch', () => {
     expect(mail.text).toContain('Products:');
     expect(mail.text).toContain('Delivery method:');
     expect(mail.text).toContain('Payment method:');
-    expect(mail.text).toContain('+5.00 PLN'); // surcharge surfaced
-    expect(mail.text).toContain('Total:');
+    expect(mail.text).toContain('+PLN\u00a05.00'); // surcharge surfaced
+    expect(mail.text).toContain('Total gross:');
     expect(mail.text).toContain('Shipping address:');
     expect(mail.text).toContain('Billing address:');
   });

@@ -1,5 +1,6 @@
-import { Entity, Index, OptionalProps, PrimaryKey, Property } from '@mikro-orm/core';
-import { GlobalEntity } from '@endora-commerce/platform/tenancy';
+import { OptionalProps } from '@mikro-orm/core';
+import { Entity, Index, PrimaryKey, Property } from '@mikro-orm/decorators/legacy';
+import { TransitivelyScoped } from '@endora-commerce/platform/tenancy';
 import { randomUUID } from 'crypto';
 
 /**
@@ -9,8 +10,15 @@ import { randomUUID } from 'crypto';
  * non-binding wish; the sales rep populates `agreedUnitPrice` on
  * approve / modify. `lineCurrency` snapshots the customer's price-list
  * currency at line creation time.
+ *
+ * Classified `@TransitivelyScoped('QuoteRequest', 'quoteRequestId')` (issue
+ * #2537): a line has no tenant column and belongs to exactly one `@OrgScoped`
+ * quote request. The classification attaches no query filter, so every
+ * request-driven read goes through the parent's visibility first
+ * (`findVisibleForAdmin` / `findVisibleForCustomer`, or a port caller that
+ * loaded the quote) and reads lines by the quote id it already holds.
  */
-@GlobalEntity()
+@TransitivelyScoped('QuoteRequest', 'quoteRequestId')
 @Entity({ tableName: 'quote_request_items' })
 export class QuoteRequestItem {
   [OptionalProps]?:
@@ -21,14 +29,18 @@ export class QuoteRequestItem {
     | 'variantLabel'
     | 'productSlug'
     | 'lineNote'
+    | 'lineDescription'
     | 'desiredUnitPrice'
     | 'agreedUnitPrice'
     | 'discountPercent'
     | 'packagingUnitName'
     | 'packagingUnitBaseQuantity'
+    | 'packagingUnitId'
     | 'referenceUnitPrice'
     | 'referenceCurrency'
-    | 'referenceCapturedAt';
+    | 'referenceCapturedAt'
+    | 'groupId'
+    | 'position';
 
   @PrimaryKey({ type: 'uuid' })
   id: string = randomUUID();
@@ -65,13 +77,31 @@ export class QuoteRequestItem {
   @Property({ type: 'integer', nullable: true })
   packagingUnitBaseQuantity?: number | null;
 
+  /**
+   * Feature 155 (FR-026) — the catalogue packaging unit this line resolved
+   * to, beside the name / base-quantity snapshot above. No foreign key:
+   * units are hard-deleted and the snapshot outlives them.
+   */
+  @Property({ type: 'uuid', nullable: true })
+  packagingUnitId?: string | null;
+
   @Property({ type: 'text', nullable: true })
   lineNote?: string | null;
 
-  @Property({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  /**
+   * `specs/208-quote-line-editing/` (R-1) — the representative's description
+   * of the line, separate from the customer's `lineNote`; at most 2000
+   * characters, `null` = none. Written only by the administrator's `modify`
+   * and `createOnBehalf`; carried, never written, by the customer's edit; not
+   * copied by a resubmission nor to a basket or an order (FR-004).
+   */
+  @Property({ type: 'text', nullable: true })
+  lineDescription?: string | null;
+
+  @Property({ type: 'decimal', precision: 14, scale: 4, nullable: true })
   desiredUnitPrice?: string | null;
 
-  @Property({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  @Property({ type: 'decimal', precision: 14, scale: 4, nullable: true })
   agreedUnitPrice?: string | null;
 
   @Property({ type: 'decimal', precision: 5, scale: 2, nullable: true })
@@ -88,7 +118,7 @@ export class QuoteRequestItem {
    * constraint `quote_request_items_reference_all_or_none`); all `null` means
    * no stored reference. Admin-only: never on the customer reply.
    */
-  @Property({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  @Property({ type: 'decimal', precision: 14, scale: 4, nullable: true })
   referenceUnitPrice?: string | null;
 
   @Property({ type: 'string', length: 3, nullable: true })
@@ -96,6 +126,21 @@ export class QuoteRequestItem {
 
   @Property({ type: 'datetime', nullable: true })
   referenceCapturedAt?: Date | null;
+
+  /**
+   * Feature 159 — the line's group (`quote_request_item_groups`, same quote),
+   * `null` = ungrouped. On delete set null (D2).
+   */
+  @Property({ type: 'uuid', nullable: true })
+  groupId?: string | null = null;
+
+  /**
+   * Feature 159 — 0-based order within the line's section (its group, or the
+   * ungrouped lines). Lines stored before the feature read `0`; readers break
+   * ties by `(createdAt, id)` (research R-6).
+   */
+  @Property({ type: 'integer', default: 0 })
+  position: number = 0;
 
   @Property({ type: 'datetime', onCreate: () => new Date() })
   createdAt: Date = new Date();
