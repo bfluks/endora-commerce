@@ -74,14 +74,14 @@ and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *Open
 
 ### Phase 1.2 — The control (PR 1a)
 
-- [ ] T107 [P] Failing `KIT/components/list-layout/resolve-layout.test.ts`, pure: own over built-in; nothing usable falls through; an unavailable id is not drawn and survives a change behind its
+- [x] T107 [P] Failing `AT/kit/kit-list-layout-resolve.test.ts` (the kit has no test runner of its own; `admin` runs the kit's tests), pure: own over built-in; nothing usable falls through; an unavailable id is not drawn and survives a change behind its
   neighbour; a hidden one does not survive; a column unknown to the layout is offered, not shown; a missing identifying column comes first; a full layout drops unavailable ids first; `hideOnMobile`
   counts in the built-in layout and not in an own one. *Defect: switching a module off and changing a column loses the entry.* FR-002, FR-005 to FR-007, FR-009
-- [ ] T108 `resolve-layout.ts`, `use-list-layout.ts`, `withContextualColumn` in `KIT/components/list-layout/`, exported from `KIT/components/index.ts`. Structural columns are not an input
+- [x] T108 `resolve-layout.ts`, `use-list-layout.ts`, `withContextualColumn` in `KIT/components/list-layout/`, exported from `KIT/components/index.ts`. Structural columns are not an input
   (research R2). FR-001, FR-002, FR-005 to FR-008
-- [ ] T109 Failing `AT/kit/kit-list-layout.test.tsx`: by keyboard alone hide, show, move and restore; the touch buttons do the same; each step is announced; an identifying column cannot be hidden;
+- [x] T109 Failing `AT/kit/kit-list-layout.test.tsx`: by keyboard alone hide, show, move and restore; the touch buttons do the same; each step is announced; an identifying column cannot be hidden;
   axe finds nothing. FR-001, FR-004, FR-007, FR-009
-- [ ] T110 `ListLayoutButton.tsx` over `ModalDialog`, `useReorderList`, `TouchReorderButtons`, `ReorderAnnouncer`; *Strings*; changesets for contracts, admin-kit, `admin_users`, core i18n; *Pages* of
+- [x] T110 `ListLayoutButton.tsx` over `ModalDialog`, `useReorderList`, `TouchReorderButtons`, `ReorderAnnouncer`; *Strings*; changesets for contracts, admin-kit, `admin_users`, core i18n; *Pages* of
   `admin_users` (layouts are remembered); *OpenAPI*. FR-001, FR-009, FR-061, FR-062
 
 **Verification**: T107 (unit), T109 (UI).
@@ -123,7 +123,7 @@ and `UP/`. Whoever merges second rebases, keeps both sides, and re-records *Open
 
 - [ ] T204 In `CON/saved-list-views.test.ts`, failing first: a view column of 67 characters passes and one of 81 does not; a sort field keeps 64. Then the bounds in
   `CON/saved-list-views.ts` (FR-016). Failing cases in `AT/components/SavedViewsControl.test.tsx`: `onClear` is called when the view is unselected, deleted and found gone, and not when another is applied. FR-014
-- [ ] T205 `onClear` in `KIT/components/saved-views/SavedViewsControl.tsx`; the `view` layer in `KIT/components/list-layout/` with cases in `resolve-layout.test.ts`: an unordered view is drawn in built-in order and still
+- [ ] T205 `onClear` in `KIT/components/saved-views/SavedViewsControl.tsx`; the `view` layer in `KIT/components/list-layout/` with cases in `AT/kit/kit-list-layout-resolve.test.ts`: an unordered view is drawn in built-in order and still
   leaves a `hideOnMobile` column off the phone card, an ordered one does not (*defect: an earlier view changes on phones after the upgrade*); a
   change under a view leaves the own layout alone. FR-014, FR-015, FR-016
 - [ ] T206 Failing cases in `AT/modules/orders/OrdersList.saved-views.test.tsx`: a view with columns shows them and clearing brings the own layout back; a view without columns changes no column; no preference is

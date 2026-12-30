@@ -411,8 +411,8 @@ text in the reader's language (else the channel's default language).
 
 Every administrator's layout of the Admin UI is kept on the server, with their account: the
 entries they pinned to the sidebar, the sidebar groups they folded, whether the sidebar is
-collapsed to icons (rail mode), how many rows each list shows, and whether the settings panel
-beside the page builder is open. It follows them to any
+collapsed to icons (rail mode), how many rows each list shows, which columns a list shows and in
+which order, and whether the settings panel beside the page builder is open. It follows them to any
 browser and to the installed app, and nobody else sees it.
 
 ### For operators
@@ -440,6 +440,15 @@ browser and to the installed app, and nobody else sees it.
   others. What another device changes applies the next time an editor opens. A new entry always
   opens with the panel showing. The choice each browser kept before is not carried over, because it
   was not tied to an administrator.
+- **Columns of a list** — a list with a **Columns** button lets you show, hide and reorder its
+  columns. Each change applies at once and is remembered for you, per list, on every device; there
+  is no save step. Move a column by dragging its handle, by its up and down buttons, or by focusing
+  the handle, pressing Space, moving it with the arrow keys and pressing Space again (Escape
+  cancels). The column that names the record is always shown and can only be moved. **Restore
+  default** forgets your layout and the list shows its default columns again. A column you chose
+  that is unavailable for a while (its module switched off, a permission missing) is not shown, and
+  comes back in its place when it is available again; a column a later release adds is offered in
+  the dialog but not shown until you choose it.
 - **If a change cannot be saved** (for example while offline) it stays in effect on this
   screen and one notice says so below the top bar; it is saved again when the connection
   returns or the page comes back to the foreground. Close the notice with **Dismiss**.
@@ -458,8 +467,11 @@ browser and to the installed app, and nobody else sees it.
   `sidebarPins` (destinations, at most 200, each a sidebar route), `sidebarCollapsedGroups`
   (group keys, at most 32; the Pinned section folds as `pinned`), `sidebarRailMode` (boolean),
   `listPageSizes` (list id → one of 5, 10, 20, 50, 100, 500; at most 128 lists), `listViewModes`
-  (list id → `list` or `board`; at most 128 lists) and `pageBuilderSettingsPanel` (`wide` or
-  `narrow` → `open` or `closed`). The bounds
+  (list id → `list` or `board`; at most 128 lists), `pageBuilderSettingsPanel` (`wide` or
+  `narrow` → `open` or `closed`) and `listLayouts` (list id → the shown column ids in order:
+  1 to 100 distinct ids of at most 80 characters, at most 128 lists and 32 KiB in all, judged after
+  the merge). The server treats column ids as opaque text and never checks that a list has the
+  column; on reading, a stored layout of the wrong shape is dropped and the other lists' are kept. The bounds
   protect the server; they are not product limits, and the Admin UI never refuses a pin. Writes
   are strict (`adminPreferencesPatchSchema`): an unknown key, a wrong shape, a duplicate or a
   value beyond a bound is 400 `VALIDATION_FAILED` and nothing is written. Reads are tolerant: a
@@ -468,7 +480,7 @@ browser and to the installed app, and nobody else sees it.
   `POST /api/v1/admin/me/preferences/legacy-import` need a session and no permission code, and
   no route takes an administrator id — so nobody, the wildcard role included, can read or change
   another administrator's preferences. A `PATCH` replaces each sidebar preference it names and
-  merges `listPageSizes` and `listViewModes` per list and `pageBuilderSettingsPanel` per width
+  merges `listPageSizes`, `listViewModes` and `listLayouts` per list and `pageBuilderSettingsPanel` per width
   class (`null` forgets an entry); the import adds only lists the server
   does not hold. Every answer is the whole document. `GET /api/v1/admin/me` also carries
   `preferences`, so the Admin UI opens already pinned, folded and collapsed; when they cannot be
@@ -481,6 +493,14 @@ browser and to the installed app, and nobody else sees it.
   `useAdminPreferencesStatus()` read and write the sidebar preferences,
   `usePageBuilderSettingsPanelPreference()` the page builder's panel; `AuthProvider` provides
   them, so there is nothing else to mount.
+- **A list's columns.** `useListLayout({ listId, columns })` from
+  `@endora-commerce/admin-kit/components` answers the columns to draw and the entries of the
+  dialog; pass its result to `ListLayoutButton`. Give it only the columns a layout may hold, each
+  a `LayoutColumn` with a plain-text `label`, `builtIn` for the default layout (in array order) and
+  `identifying` for the column that names the record. Row selection and row actions are never
+  passed in: the screen draws them around the answer, and `withContextualColumn` places a column a
+  filter brings with it. In an own layout `hideOnMobile` is ignored, so every chosen column is on
+  the phone card.
 - **No audit entry.** These are personal UI settings, not business records: the writes do not go
   through the Command Bus and the audit log does not record them.
 

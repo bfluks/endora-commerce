@@ -186,6 +186,13 @@ export { EditableGrid } from './editable-grid/index.js';
 export type { EditableGridCellChange, EditableGridChangeReason, EditableGridColumn, EditableGridHandle, EditableGridProps, EditableGridRenderContext, EditableGridRow, EditableGridSelection } from './editable-grid/index.js';
 export { KanbanBoard, MoveToMenu } from './kanban/index.js';
 export type { KanbanBoardLabels, KanbanBoardProps, KanbanCardRenderState, KanbanColumnRenderState, KanbanColumnState, KanbanDropState, MoveToMenuProps, MoveToMenuTarget } from './kanban/index.js';
+// `specs/227-list-layouts/` — a list's own layout: the hook, its pure rules and the Columns control.
+export { ListLayoutButton } from './list-layout/ListLayoutButton.js';
+export type { ListLayoutButtonProps } from './list-layout/ListLayoutButton.js';
+export { nextStoredLayout, resolveLayout, withContextualColumn } from './list-layout/resolve-layout.js';
+export type { LayoutColumn, ListLayoutEntry, ListLayoutSource, ResolvedLayout } from './list-layout/resolve-layout.js';
+export { useListLayout } from './list-layout/use-list-layout.js';
+export type { ListLayout, UseListLayoutOptions } from './list-layout/use-list-layout.js';
 export { ReorderAnnouncer } from './reorder/ReorderAnnouncer.js';
 export type { ReorderAnnouncerProps } from './reorder/ReorderAnnouncer.js';
 export { moveItem, useReorderList } from './reorder/useReorderList.js';

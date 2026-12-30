@@ -420,8 +420,8 @@ autorem jest ten administrator: imię i nazwisko, avatar oraz tekst w języku cz
 
 Układ panelu administracyjnego każdego administratora jest przechowywany na serwerze, razem z
 jego kontem: pozycje przypięte w pasku bocznym, zwinięte grupy paska, to, czy pasek jest zwinięty
-do ikon (tryb szyny), liczba wierszy na stronie każdej listy oraz to, czy panel ustawień obok
-Page Buildera jest otwarty. Układ podąża za administratorem do każdej przeglądarki i do
+do ikon (tryb szyny), liczba wierszy na stronie każdej listy, to, które kolumny lista pokazuje i w
+jakiej kolejności, oraz to, czy panel ustawień obok Page Buildera jest otwarty. Układ podąża za administratorem do każdej przeglądarki i do
 zainstalowanej aplikacji, a nikt inny go nie widzi.
 
 ### Dla operatorów
@@ -450,6 +450,16 @@ zainstalowanej aplikacji, a nikt inny go nie widzi.
   pozostałych ukryty. Zmiana z innego urządzenia obowiązuje od następnego otwarcia edytora. Nowy
   wpis zawsze otwiera się z widocznym panelem. Wybór pamiętany dotąd przez przeglądarkę nie jest
   przenoszony, bo nie był przypisany do administratora.
+- **Kolumny listy** — lista z przyciskiem **Kolumny** pozwala pokazywać, ukrywać i przestawiać
+  kolumny. Każda zmiana działa od razu i jest dla ciebie zapamiętywana, osobno dla każdej listy, na
+  każdym urządzeniu; nie trzeba niczego zapisywać. Kolumnę przesuniesz, przeciągając jej uchwyt,
+  przyciskami w górę i w dół albo ustawiając fokus na uchwycie, naciskając spację, przesuwając ją
+  strzałkami i ponownie naciskając spację (Escape anuluje). Kolumna, która nazywa rekord, jest
+  zawsze widoczna i można ją tylko przesunąć. **Przywróć domyślne** usuwa twój układ i lista znów
+  pokazuje domyślne kolumny. Wybrana kolumna, która jest przez jakiś czas niedostępna (jej moduł
+  jest wyłączony, brakuje uprawnienia), nie jest pokazywana i wraca na swoje miejsce, gdy znów
+  będzie dostępna; kolumna dodana w późniejszym wydaniu jest proponowana w oknie, ale nie pojawia
+  się, dopóki jej nie wybierzesz.
 - **Gdy zmiany nie da się zapisać** (na przykład bez połączenia), działa ona dalej na tym ekranie,
   a jeden komunikat pod górnym paskiem o tym informuje; zapis zostanie ponowiony, gdy wróci
   połączenie albo strona wróci na pierwszy plan. Zamknij komunikat przyciskiem **Zamknij**.
@@ -470,7 +480,12 @@ zainstalowanej aplikacji, a nikt inny go nie widzi.
   (klucze grup, najwyżej 32; sekcja Przypięte zwija się jako `pinned`), `sidebarRailMode`
   (wartość logiczna), `listPageSizes` (identyfikator listy → jedna z wartości 5, 10, 20, 50,
   100, 500; najwyżej 128 list), `listViewModes` (identyfikator listy → `list` albo `board`;
-  najwyżej 128 list) i `pageBuilderSettingsPanel` (`wide` albo `narrow` → `open` albo `closed`).
+  najwyżej 128 list), `pageBuilderSettingsPanel` (`wide` albo `narrow` → `open` albo `closed`) i
+  `listLayouts` (identyfikator listy → identyfikatory widocznych kolumn w kolejności: od 1 do 100
+  różnych identyfikatorów po najwyżej 80 znaków, najwyżej 128 list i łącznie 32 KiB, liczone po
+  scaleniu). Serwer traktuje identyfikatory kolumn jak zwykły tekst i nigdy nie sprawdza, czy lista
+  ma taką kolumnę; przy odczycie układ o złym kształcie jest pomijany, a układy innych list
+  zostają.
   Limity chronią serwer; nie są limitami produktu, a panel nigdy nie
   odmawia przypięcia. Zapis jest ścisły (`adminPreferencesPatchSchema`): nieznany klucz, zły
   kształt, duplikat lub wartość ponad limit to 400 `VALIDATION_FAILED` i nic nie zostaje
@@ -480,7 +495,7 @@ zainstalowanej aplikacji, a nikt inny go nie widzi.
   `POST /api/v1/admin/me/preferences/legacy-import` wymagają sesji i żadnego kodu uprawnienia, a
   żadna trasa nie przyjmuje identyfikatora administratora — więc nikt, także rola z symbolem
   wieloznacznym, nie może odczytać ani zmienić preferencji innego administratora. `PATCH`
-  zastępuje każdą wskazaną preferencję paska bocznego i scala `listPageSizes` oraz `listViewModes` po
+  zastępuje każdą wskazaną preferencję paska bocznego i scala `listPageSizes`, `listViewModes` oraz `listLayouts` po
   liście, a `pageBuilderSettingsPanel` po klasie szerokości (`null` usuwa pozycję); import dodaje tylko listy, których serwer nie ma. Każda odpowiedź to cały
   dokument. `GET /api/v1/admin/me` też zawiera `preferences`, więc panel otwiera się już
   z przypięciami, zwiniętymi grupami i w trybie szyny; gdy nie da się ich odczytać, pole ma
@@ -493,6 +508,13 @@ zainstalowanej aplikacji, a nikt inny go nie widzi.
   `useAdminPreference(key)` i `useAdminPreferencesStatus()` odczytują i zapisują preferencje paska
   bocznego, a `usePageBuilderSettingsPanelPreference()` panel Page
   Buildera; dostarcza je `AuthProvider`, więc nic więcej nie trzeba montować.
+- **Kolumny listy.** `useListLayout({ listId, columns })` z `@endora-commerce/admin-kit/components`
+  zwraca kolumny do narysowania i pozycje okna; jego wynik przekaż do `ListLayoutButton`. Podaj
+  tylko kolumny, które układ może zawierać, każdą jako `LayoutColumn` z tekstową etykietą `label`,
+  `builtIn` dla układu domyślnego (w kolejności tablicy) i `identifying` dla kolumny, która nazywa
+  rekord. Zaznaczania wierszy i akcji wiersza nigdy się nie przekazuje: ekran rysuje je wokół
+  wyniku, a `withContextualColumn` wstawia kolumnę, którą wnosi filtr. W układzie własnym
+  `hideOnMobile` jest pomijane, więc każda wybrana kolumna jest na karcie na telefonie.
 - **Bez wpisu w dzienniku audytu.** To osobiste ustawienia interfejsu, a nie dane biznesowe:
   zapisy nie przechodzą przez Command Bus i dziennik audytu ich nie rejestruje.
 
