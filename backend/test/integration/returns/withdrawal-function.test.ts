@@ -9,6 +9,7 @@ import {
   Order,
   Organization,
   ReturnCase,
+  ReturnCaseComment,
   ReturnWithdrawalStatement,
 } from '../../helpers/package-entities.js';
 import { AuditLogEntry } from '@endora-commerce/platform/kernel';
@@ -129,6 +130,7 @@ describe('905 — the withdrawal function', () => {
       const done = dataOf<WithdrawalAvailability>(await read((await order()).orderId));
       expect(done.available).toBe(true);
       expect(done.periodEndsAt).not.toBeNull();
+      expect(done.shopPeriodEndsAt).toBeNull();
       expect(done.lines.map((l) => l.remainingReturnableQty)).toEqual(expect.arrayContaining([3, 1]));
     });
 
@@ -240,6 +242,11 @@ describe('905 — the withdrawal function', () => {
       const opened = await asMember(h, placer, 'GET', `/api/v1/returns/${id}`);
       expect(opened.statusCode, opened.body).toBe(200);
       expect(opened.body).not.toContain('reimbursement');
+      // Issue #905 — nothing was sent, so the acknowledgement does not say the refund may wait for the goods.
+      await processReturnsNotification(h, jobsOf(id)[0]!);
+      const [ack] = mails('return_withdrawal_acknowledgement', id);
+      expect(ack!.text).toMatch(/14 (days|dni)/);
+      expect(ack!.text).not.toMatch(/We may wait with the refund|Możemy wstrzymać się ze zwrotem/);
     });
 
     it('does not reach the orders placed for a company left behind', async () => {
@@ -247,6 +254,23 @@ describe('905 — the withdrawal function', () => {
       expect((await read(orderId, placer)).statusCode).toBe(404);
       expect((await withdraw(orderId, body(), placer)).statusCode).toBe(404);
     });
+  });
+
+  it('names on the order what its placer sent, the newest first, and nothing an operator marked', async () => {
+    const { orderId } = await order();
+    expect(dataOf<WithdrawalAvailability>(await read(orderId)).sent).toEqual([]);
+    const first = dataOf<SubmitWithdrawalResult>(await withdraw(orderId)).returnCase;
+    const cancelled = await asMember(h, consumer, 'POST', `/api/v1/returns/${first.id}/cancel`, {});
+    expect(cancelled.statusCode, cancelled.body).toBe(200);
+    const second = dataOf<SubmitWithdrawalResult>(await withdraw(orderId)).returnCase;
+    const { sent } = dataOf<WithdrawalAvailability>(await read(orderId));
+    expect(sent!.map((s) => s.returnCaseId)).toEqual([second.id, first.id]);
+    expect(sent![0]).toMatchObject({ reference: second.reference, statusLabel: second.statusLabel, submittedAt: second.submittedAt });
+    expect(sent![1]!.statusLabel).toBe(dataOf<ReturnCaseDetail>(cancelled).statusLabel);
+
+    // A case without a statement of theirs, as an operator's mark leaves it.
+    await h.em().fork().nativeDelete(ReturnWithdrawalStatement, { returnCaseId: second.id }, { filters: false });
+    expect(dataOf<WithdrawalAvailability>(await read(orderId)).sent!.map((s) => s.returnCaseId)).toEqual([first.id]);
   });
 
   it('withdraws from an order of another channel than the one the request comes from', async () => {
@@ -402,6 +426,8 @@ describe('905 — the withdrawal function', () => {
       const id = dataOf<SubmitWithdrawalResult>(res).returnCase.id;
       await processReturnsNotification(h, jobsOf(id)[0]!);
       expect(mails('return_withdrawal_acknowledgement', id)[0]!.text).toMatch(/part of the order: 2 × Chair[\s\S]*cannot be returned: 1 × Gift card/);
+      // Issue #905 — a completed order: the goods are expected back, and the refund may wait for them.
+      expect(mails('return_withdrawal_acknowledgement', id)[0]!.text).toContain('We may wait with the refund until the goods');
     });
 
     it('refuses a submission id another order’s case has', async () => {
@@ -560,6 +586,34 @@ describe('905 — the withdrawal function', () => {
     expect(statement!.submittedAt).toBeInstanceOf(Date);
     expect(statement!.lines).toHaveLength(2);
     expect(statement!.submissionDigest ?? null).toBeNull();
+  });
+
+  it('erasure deletes the comment sent with the withdrawal, and leaves a later reply and an ordinary return’s comment', async () => {
+    const org = await personalOrganization('905 Comment');
+    const placer = await makeMember(h.em().fork(), org, 'member', { label: 'Comment' });
+    const { orderId } = await order({ placer });
+    const filed = await withdraw(orderId, body({ comment: 'S905-WITHDRAWAL-COMMENT' }), placer);
+    expect(filed.statusCode, filed.body).toBe(201);
+    const id = dataOf<SubmitWithdrawalResult>(filed).returnCase.id;
+    const reply = await asMember(h, placer, 'POST', `/api/v1/returns/${id}/comments`, { body: 'S905-LATER-REPLY' });
+    expect(reply.statusCode, reply.body).toBeLessThan(300);
+    const other = await order({ placer });
+    const plain = await asMember(h, placer, 'POST', '/api/v1/returns', {
+      orderId: other.orderId,
+      kind: 'complaint',
+      lines: [{ orderItemId: other.itemIds[0], quantity: 1, reasonId: await anyReasonId(h.em()), description: 'Broken' }],
+      comment: 'S905-COMPLAINT-COMMENT',
+    });
+    expect(plain.statusCode, plain.body).toBe(201);
+    const bodies = async () =>
+      (await h.em().fork().find(ReturnCaseComment, { authorCustomerAccountId: placer.id }, { filters: false })).map((c) => c.body).sort();
+    expect(await bodies()).toEqual(['S905-COMPLAINT-COMMENT', 'S905-LATER-REPLY', 'S905-WITHDRAWAL-COMMENT']);
+
+    await (h.container.resolve('returnsErasureService') as ReturnErasureService).eraseForAccount(placer.id);
+    expect(await bodies()).toEqual(['S905-COMPLAINT-COMMENT', 'S905-LATER-REPLY']);
+    const entry = await h.em().fork().findOne(AuditLogEntry, { action: 'return_case.erase_personal_data', objectId: placer.id });
+    expect((entry!.stateAfter as { fields: string[] }).fields).toContain('withdrawalComment');
+    expect(JSON.stringify(entry!.stateAfter)).not.toContain('S905');
   });
 
   it('erasure forgets the stated address in the e-mail log too, unless it is another account’s', async () => {

@@ -401,8 +401,10 @@ export const AdminZoneNameSchema = z.enum([
    */
   'organization.detail.after',
   /**
-   * The stack of panels on the organization detail's Overview tab, directly
-   * under the host's moderation panel (issue #2550).
+   * The stack of panels on the organization detail's Overview tab: directly
+   * under the host's moderation panel while the organization awaits
+   * verification, is blocked or was rejected (issue #2550), and first on the
+   * tab for an active one, whose moderation section then closes the tab.
    *
    * Mounted **once** per organization, on `organization.detail.after`'s terms:
    * every contribution is a **section** of the tab's card (the zone's default
@@ -1523,7 +1525,8 @@ export interface OrganizationDetailZoneProps {
 
 /**
  * A zone mounted once on an organization detail's Overview tab, under the
- * moderation panel (`organization.detail.overview`, issue #2550).
+ * moderation panel unless the organization is active, and first on the tab
+ * when it is (`organization.detail.overview`, issue #2550).
  *
  * {@link OrganizationDetailZoneProps} plus the organization's current status:
  * the one fact a panel there needs to decide whether it has anything to say —
@@ -1604,9 +1607,14 @@ export interface QuoteRequestDetailZoneProps {
  * R-10): beside the request's id, the id of the quote it is based on — passed
  * only when the reader may read that quote, absent otherwise. The other two
  * quote zones keep {@link QuoteRequestDetailZoneProps}.
+ *
+ * `quoteRequestVersion` is the request's version on screen: it grows when the
+ * screen writes the request or re-reads it changed, so a panel that shows what
+ * follows from the request knows to read again.
  */
 export interface QuoteRequestDetailSidebarZoneProps extends QuoteRequestDetailZoneProps {
   readonly baseQuoteRequestId?: string;
+  readonly quoteRequestVersion?: number;
 }
 
 /**

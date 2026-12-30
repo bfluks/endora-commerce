@@ -13,6 +13,7 @@ import {
   type ProjectListQuery,
   type ProjectListResponse,
   type ProjectLossReason,
+  type ProjectOrganizationRole,
   type ProjectRole,
   type ProjectStage,
   type ProjectStageEntry,
@@ -217,6 +218,16 @@ export interface ProjectReadServiceDeps {
   customFieldListFilter: CustomFieldListFilterPort;
 }
 
+/** A Project's Organization and the role it holds there, named (`specs/223-project-value-and-parties/` FR-030). */
+interface OrganizationLinkRow {
+  project_id: string;
+  organization_id: string;
+  role_id: string | null;
+  role_name: Record<string, string> | null;
+  role_default_name: string | null;
+  role_archived: boolean | null;
+}
+
 interface CurrentStageRow {
   id: string;
   name: string;
@@ -299,7 +310,7 @@ export class ProjectReadService {
    * reach and invisible Projects are excluded by `visibleProjectSql`, so a
    * page, the next one and the total are exact.
    */
-  async list(query: ProjectListQuery): Promise<ProjectListResponse> {
+  async list(query: ProjectListQuery, language?: string): Promise<ProjectListResponse> {
     const sort: SortKey = query.sort ?? 'createdAt';
     const where: string[] = [];
     const params: unknown[] = [];
@@ -417,7 +428,7 @@ export class ProjectReadService {
     const hasMore = rows.length > query.limit;
     const items = hasMore ? rows.slice(0, query.limit) : rows;
     return {
-      items: await this.#summaries(items, valueContext),
+      items: await this.#summaries(items, language, valueContext),
       nextCursor: hasMore ? encodeCursor(sort, items[items.length - 1]!) : null,
       total: Number(counted[0]?.n ?? 0),
     };
@@ -507,7 +518,7 @@ export class ProjectReadService {
    * — the most valuable open Projects of analytics (User Story 10) — in order.
    */
   async summaries(rows: readonly VisibleProjectRow[], valueContext?: ValueReadContext | null): Promise<ProjectSummary[]> {
-    return this.#summaries(rows, valueContext);
+    return this.#summaries(rows, undefined, valueContext);
   }
 
   /** The Project a write that began with `loadVisible` has just changed. */
@@ -570,8 +581,13 @@ export class ProjectReadService {
     return this.#dictionary('project_loss_reasons', activeOnly, language);
   }
 
+  /** `GET /projects/organization-roles` (`specs/223-project-value-and-parties/` FR-026) — as the two above. */
+  async organizationRoles(activeOnly: boolean, language: string): Promise<ProjectOrganizationRole[]> {
+    return this.#dictionary('project_organization_roles', activeOnly, language);
+  }
+
   async #dictionary(
-    table: 'project_roles' | 'project_loss_reasons',
+    table: 'project_roles' | 'project_loss_reasons' | 'project_organization_roles',
     activeOnly: boolean,
     language: string,
   ): Promise<ProjectRole[]> {
@@ -697,7 +713,7 @@ export class ProjectReadService {
       live,
     ] = await Promise.all([
         // The value of the screen is the live one below; the summary's would be read for nothing.
-        this.#summaries([row], null),
+        this.#summaries([row], language, null),
         this.#stages(row.id),
         em.execute(
           `select m."from_stage_id", m."to_stage_id" from "project_stage_moves" m where m."project_id" = ?`,
@@ -833,8 +849,16 @@ export class ProjectReadService {
    * Summaries of rows `ProjectAccess` let through — their children read by those ids only.
    * `value` is the value in effect for the reader; a list sorted by value hands on the context
    * whose quotes it has already checked, so one request asks about a quote once.
+   * An Organization's role (`specs/223-project-value-and-parties/` FR-030) is named in
+   * `language` through `pickOperatorText` (issue #2583) — the default name before
+   * English, and the default name when no language is given; it is read with the
+   * Organizations, one statement for the page.
    */
-  async #summaries(rows: readonly VisibleProjectRow[], valueContext?: ValueReadContext | null): Promise<ProjectSummary[]> {
+  async #summaries(
+    rows: readonly VisibleProjectRow[],
+    language?: string,
+    valueContext?: ValueReadContext | null,
+  ): Promise<ProjectSummary[]> {
     if (rows.length === 0) return [];
     const em = this.deps.emFactory();
     const ids = uuidArray(rows.map((row) => row.id));
@@ -851,10 +875,14 @@ export class ProjectReadService {
         [timeZone, ids],
       ) as Promise<CurrentStageRow[]>,
       em.execute(
-        `select po."project_id", po."organization_id" from "project_organizations" po
+        `select po."project_id", po."organization_id", po."role_id",
+                r."name" as "role_name", r."default_name" as "role_default_name",
+                (r."archived_at" is not null) as "role_archived"
+           from "project_organizations" po
+           left join "project_organization_roles" r on r."id" = po."role_id"
           where po."project_id" = any(?::uuid[])`,
         [ids],
-      ) as Promise<Array<{ project_id: string; organization_id: string }>>,
+      ) as Promise<OrganizationLinkRow[]>,
       em.execute(
         `select pm."project_id", pm."admin_user_id" from "project_members" pm
            join "project_member_roles" pmr on pmr."member_id" = pm."id"
@@ -893,7 +921,18 @@ export class ProjectReadService {
           : null,
         organizations: organizationLinks
           .filter((link) => link.project_id === row.id)
-          .map((link) => ({ id: link.organization_id, name: organizationName.get(link.organization_id) ?? '' }))
+          .map((link) => ({
+            id: link.organization_id,
+            name: organizationName.get(link.organization_id) ?? '',
+            role:
+              link.role_id === null
+                ? null
+                : {
+                    id: link.role_id,
+                    name: pickOperatorText(link.role_name, language ?? '', link.role_default_name) || (link.role_default_name ?? ''),
+                    archived: link.role_archived === true,
+                  },
+          }))
           .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
         ...valueFields(row, values),
         projectManagers: managers

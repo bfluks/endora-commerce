@@ -22,7 +22,6 @@ import {
   customFieldFilterUnavailable,
   customFieldFiltersQueryParamSchema,
   isCustomFieldFilterUnavailableFailure,
-  isCustomFieldValidationFailure,
   type AddressServicePort,
   type CustomFieldFilters,
   type CustomFieldListFilterCondition,
@@ -69,7 +68,8 @@ import { makeChangeTaxIdCommand } from './commands/change-tax-id.command.js';
 import type { OrganizationRoleCache } from './services/organization-role-cache.js';
 import { TaxIdScopeService } from './services/tax-id-scope-service.js';
 import { runOrganizationWrite, taxIdExistsRefusal } from './services/organization-write.js';
-import { taxIdSharedAcrossTreesRefusal } from './services/organization-tree-service.js';
+import { mergeOrganizationCustomFields } from './services/organization-custom-fields.js';
+import { hideUnreachedParent, reachablePath, taxIdSharedAcrossTreesRefusal } from './services/organization-tree-service.js';
 import { makeAdminPatchOrganizationCommand } from './commands/admin-patch-organization.command.js';
 import { Organization, type OrganizationStatus } from './entities/organization.entity.js';
 import { organizationInReach as organizationInReachPreHandler } from './organization-reach.js';
@@ -381,19 +381,7 @@ export async function registerOrganizationsAdminRoutes(
     values: Record<string, unknown> | undefined,
   ): Promise<Record<string, unknown>> => {
     if (!customFieldValues) return {};
-    try {
-      return await customFieldValues.validateAndMerge('customer', {}, values ?? {});
-    } catch (err) {
-      if (isCustomFieldValidationFailure(err)) {
-        throw new HttpError(
-          422,
-          ERROR_CODES.CUSTOM_FIELD_VALUE_INVALID,
-          'One or more custom fields are invalid.',
-          err.errors.map((e) => ({ path: e.field, issue: e.message })),
-        );
-      }
-      throw err;
-    }
+    return mergeOrganizationCustomFields(customFieldValues, 'customer', {}, values ?? {});
   };
 
   const assertVersion = (current: Date, expectedIso?: string): void => {
@@ -459,7 +447,7 @@ export async function registerOrganizationsAdminRoutes(
 
   app.get(
     '/api/v1/admin/organizations',
-    { preHandler: customersRead },
+    { preHandler: customersRead, config: { request: { query: listQuerySchema } } },
     async (request): Promise<AdminOrganizationListResponse> => {
       const query = listQuerySchema.parse(request.query);
       const em = emFactory();
@@ -518,7 +506,13 @@ export async function registerOrganizationsAdminRoutes(
               reasonLabeller(deps.translateModule, await request.responseLanguage()),
             )
           : new Map<string, OrganizationModerationSummary>();
-      const data = await withExtensions(em, orgs, orgs.map(serializeOrg), requestedExtensions(query.extensions));
+      const reaches = await orgScopeTest();
+      const data = await withExtensions(
+        em,
+        orgs,
+        orgs.map((org) => serializeOrg(org, reaches)),
+        requestedExtensions(query.extensions),
+      );
       return {
         data: data.map((item) =>
           item.status === 'pending_verification' ? { ...item, moderation: summaries.get(item.id) ?? null } : item,
@@ -551,7 +545,7 @@ export async function registerOrganizationsAdminRoutes(
 
   app.get<{ Params: { id: string } }>(
     '/api/v1/admin/organizations/:id',
-    { preHandler: [customersRead, organizationOrArchivedInReach] },
+    { preHandler: [customersRead, organizationOrArchivedInReach], config: { request: { query: ExtensionsQuerySchema } } },
     async (request): Promise<{ data: AdminOrganizationDetail }> => {
       const { extensions } = ExtensionsQuerySchema.parse(request.query);
       const em = emFactory();
@@ -587,7 +581,7 @@ export async function registerOrganizationsAdminRoutes(
         [org],
         [
           {
-            ...serializeOrg(org),
+            ...serializeOrg(org, await orgScopeTest()),
             members: await Promise.all(members.map((member) => memberDetail(member, language))),
             predefinedRoles,
           },
@@ -674,27 +668,8 @@ export async function registerOrganizationsAdminRoutes(
       const valueService = customFieldValues;
       const mergeCustomFieldValues =
         patchValues !== undefined && valueService
-          ? async (current: Record<string, unknown>): Promise<Record<string, unknown>> => {
-              try {
-                return await valueService.validateAndMerge('organization', current, patchValues);
-              } catch (err) {
-                // Narrowed structurally rather than by `instanceof`: the
-                // constructor is a file in `custom_fields`' directory, and the
-                // guard is what `@endora-commerce/contracts` publishes in its
-                // place. `customFieldValueService` is a gated port, so this
-                // re-throws anything that is not the validation failure — a
-                // `ModuleDisabledError` included.
-                if (isCustomFieldValidationFailure(err)) {
-                  throw new HttpError(
-                    422,
-                    ERROR_CODES.CUSTOM_FIELD_VALUE_INVALID,
-                    'One or more custom fields are invalid.',
-                    err.errors.map((e) => ({ path: e.field, issue: e.message })),
-                  );
-                }
-                throw err;
-              }
-            }
+          ? (current: Record<string, unknown>): Promise<Record<string, unknown>> =>
+              mergeOrganizationCustomFields(valueService, 'organization', current, patchValues)
           : undefined;
       const org = await deps.commandBus.run(
         makeAdminPatchOrganizationCommand({
@@ -705,7 +680,7 @@ export async function registerOrganizationsAdminRoutes(
           extensions,
         }),
       );
-      return { data: serializeOrg(org) };
+      return { data: serializeOrg(org, await orgScopeTest()) };
     },
   );
 
@@ -846,7 +821,7 @@ export async function registerOrganizationsAdminRoutes(
             () => taxIdExistsRefusal(),
           );
           reply.status(201);
-          return { data: serializeOrg(org) };
+          return { data: serializeOrg(org, await orgScopeTest()) };
         },
       );
     }
@@ -906,7 +881,7 @@ export async function registerOrganizationsAdminRoutes(
         }
       }
       const fresh = await emFactory().findOneOrFail(Organization, { id: org.id });
-      return { data: serializeOrg(fresh), vatValidation };
+      return { data: serializeOrg(fresh, await orgScopeTest()), vatValidation };
     },
   );
 
@@ -951,7 +926,7 @@ export async function registerOrganizationsAdminRoutes(
         }
       }
       const fresh = await emFactory().findOneOrFail(Organization, { id: organization.id });
-      return { data: serializeOrg(fresh), changed, vatValidation };
+      return { data: serializeOrg(fresh, await orgScopeTest()), changed, vatValidation };
     },
   );
 
@@ -972,7 +947,7 @@ export async function registerOrganizationsAdminRoutes(
           const org = await moderationService.approve(request.params.id, {
             expectedVersion: body.expectedVersion,
           });
-          return { data: serializeOrg(org) };
+          return { data: serializeOrg(org, await orgScopeTest()) };
         } catch (err) {
           throw await moderationRefusal(err, request);
         }
@@ -993,7 +968,7 @@ export async function registerOrganizationsAdminRoutes(
             reason: body.reason,
             notifyCustomerEmail: body.notifyCustomerEmail,
           });
-          return { data: serializeOrg(org) };
+          return { data: serializeOrg(org, await orgScopeTest()) };
         } catch (err) {
           throw await moderationRefusal(err, request);
         }
@@ -1013,7 +988,7 @@ export async function registerOrganizationsAdminRoutes(
             expectedVersion: body.expectedVersion,
             reason: body.reason ?? null,
           });
-          return { data: serializeOrg(org) };
+          return { data: serializeOrg(org, await orgScopeTest()) };
         } catch (err) {
           throw await moderationRefusal(err, request);
         }
@@ -1032,7 +1007,7 @@ export async function registerOrganizationsAdminRoutes(
           const org = await moderationService.unblock(request.params.id, {
             expectedVersion: body.expectedVersion,
           });
-          return { data: serializeOrg(org) };
+          return { data: serializeOrg(org, await orgScopeTest()) };
         } catch (err) {
           throw await moderationRefusal(err, request);
         }
@@ -1467,7 +1442,7 @@ export async function registerOrganizationsAdminRoutes(
         const updated = await runOrganizationWrite(commandBus, command, () =>
           taxIdSharedAcrossTreesRefusal([]),
         );
-        return { data: serializeOrg(updated) };
+        return { data: serializeOrg(updated, await orgScopeTest()) };
       },
     );
 
@@ -1502,7 +1477,7 @@ export async function registerOrganizationsAdminRoutes(
         if (!org) {
           throw new HttpError(404, ERROR_CODES.NOT_FOUND, 'Organization not found.');
         }
-        const items = await treeService.ancestorNodes(request.params.id);
+        const items = await treeService.ancestorNodes(request.params.id, await orgScopeTest());
         return { items };
       },
     );
@@ -1537,7 +1512,7 @@ export async function registerOrganizationsAdminRoutes(
         const updated = await commandBus.run(
           makeSetCreditModeCommand({ organizationId: request.params.id, mode: body.mode }),
         );
-        return { data: serializeOrg(updated) };
+        return { data: serializeOrg(updated, await orgScopeTest()) };
       },
     );
 
@@ -1571,9 +1546,12 @@ function serializeAddress(a: AddressRecord): AdminOrganizationAddress {
   };
 }
 
-/** The published `adminOrganizationSchema` (issue #599). */
-function serializeOrg(o: Organization): AdminOrganization {
-  return {
+/**
+ * The published `adminOrganizationSchema` (issue #599). Of the organizations above this one it
+ * names only those `reaches` answers yes for, as the subtree and ancestors answers do.
+ */
+function serializeOrg(o: Organization, reaches: (organizationId: string) => boolean): AdminOrganization {
+  return hideUnreachedParent({
     id: o.id,
     name: o.name,
     legalName: o.legalName ?? null,
@@ -1588,7 +1566,7 @@ function serializeOrg(o: Organization): AdminOrganization {
     fulfilmentStrategyWarehouseOrder: o.fulfilmentStrategyWarehouseOrder ?? null,
     // Feature 056 — hierarchy.
     parentId: o.parentId ?? null,
-    path: o.path,
+    path: reachablePath(o.path, o.id, reaches),
     creditInheritanceMode: o.creditInheritanceMode ?? null,
     version: o.version,
     blockedReason: o.blockedReason ?? null,
@@ -1617,7 +1595,7 @@ function serializeOrg(o: Organization): AdminOrganization {
     mergeId: o.mergeId ?? null,
     createdAt: o.createdAt.toISOString(),
     updatedAt: o.updatedAt.toISOString(),
-  };
+  }, reaches);
 }
 
 function memberFields(m: CustomerAccountRecord): Omit<AdminOrganizationMember, 'organizationRole'> {

@@ -20,6 +20,7 @@ import {
 } from './services/order-service.js';
 import { OrderStatusGraphService } from './services/order-status-graph-service.js';
 import { OrderTransitionService } from './services/order-transition-service.js';
+import type { OrderStockSettings } from './services/order-stock-settings.js';
 import { applyStatusAsOutcome } from './services/order-status-outcome.js';
 import type { OrderTransitionEffectService } from './services/order-transition-effect-service.js';
 import { OrderListService } from './services/order-list-service.js';
@@ -74,6 +75,8 @@ import type {
 } from '@endora-commerce/contracts';
 import { createBusinessIdGenerator } from './services/business-id-generator.js';
 import { registerOrderRoutes } from './routes.js';
+import { OrderAmountDueService } from './services/order-amount-due-service.js';
+import { OrderOverpaymentReturnService } from './services/order-overpayment-return-service.js';
 import { OrderRefundMarkService, type OrderRefundMarkFacts } from './services/order-refund-mark-service.js';
 import type { PurchaseConversionService } from './services/purchase-conversion-service.js';
 import type { OrderConfirmationRenderers } from './email-templates/order-confirmation.js';
@@ -387,8 +390,17 @@ export interface OrdersModuleOptions {
    * instance.
    */
   transitionEffects: OrderTransitionEffectService;
+  /**
+   * Issue #3841 — which statuses count as sent and whether sent pieces leave the stock. The
+   * manifest defaults when absent.
+   */
+  stockSettings?: OrderStockSettings;
+  /** Issue #3841 — whether `inventory` is present, asked per admin order read. Absent = present. */
+  inventoryPresent?: () => boolean;
   /** Issue #2904 — what the *refunded* mark is judged against, from `payments` and `returns`. */
   refundMarkFacts: OrderRefundMarkFacts;
+  /** The zone a sales channel reads its dates in (issue #3765). */
+  channelTimeZone: (salesChannelId: string) => Promise<string>;
   /** The module's logger; the transition engine warns through it. */
   log?: PlatformLogger;
   /**
@@ -611,6 +623,7 @@ export function commerceModule(options: OrdersModuleOptions) {
       options.commandBus,
       options.transitionEffects,
       options.log,
+      options.stockSettings,
     );
     // Feature 043 — hand the configured transition engine to composition so the
     // orders prompt-action tools reuse it (guards + cancel side-effects).
@@ -698,17 +711,29 @@ export function commerceModule(options: OrdersModuleOptions) {
       options.customFieldValues,
       options.productVisibility,
       options.log,
+      options.orderPageUrl,
     );
 
     if (options.exposeOrderService) options.exposeOrderService(orderService);
     if (options.exposeOrderCommentService) options.exposeOrderCommentService(orderCommentService);
 
+    const orderAmountDue = new OrderAmountDueService({ emFactory: options.emFactory, facts: options.refundMarkFacts });
     await registerOrderRoutes(app, {
       orderRefundMarkService: new OrderRefundMarkService({
         emFactory: options.emFactory,
         commandBus: options.commandBus,
         events: options.eventBus as OrderEventBus,
         facts: options.refundMarkFacts,
+        ...(options.stockSettings ? { sentStatuses: () => options.stockSettings!.sentStatusCodes() } : {}),
+        amountDue: orderAmountDue,
+      }),
+      orderAmountDue,
+      ...(options.stockSettings ? { orderStockSettings: options.stockSettings } : {}),
+      ...(options.inventoryPresent ? { inventoryPresent: options.inventoryPresent } : {}),
+      orderOverpaymentReturns: new OrderOverpaymentReturnService({
+        commandBus: options.commandBus,
+        amountDue: orderAmountDue,
+        timeZone: options.channelTimeZone,
       }),
       orderService,
       orderStatusGraphService,

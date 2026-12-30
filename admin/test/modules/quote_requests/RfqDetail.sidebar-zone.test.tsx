@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -9,6 +10,7 @@ import { EditorSection } from '@endora-commerce/admin-kit/ui';
 import { renderWithI18n } from '../../helpers/render-with-i18n';
 import { adminSession, modulePresence, withSession } from '../../helpers/render-with-session';
 import { markup } from '../../helpers/react-ids';
+import { LATE_SIDEBAR_MODULE, LATE_SIDEBAR_TAB, lateSidebar } from '../../helpers/late-sidebar';
 import { expectNoAxeViolations } from '../../helpers/axe';
 
 /**
@@ -20,6 +22,7 @@ import { expectNoAxeViolations } from '../../helpers/axe';
  */
 
 const getSpy = vi.fn();
+const postSpy = vi.fn();
 
 vi.mock('@endora-commerce/admin-kit/lib', async () => {
   const actual = await vi.importActual<typeof import('@endora-commerce/admin-kit/lib')>(
@@ -29,7 +32,7 @@ vi.mock('@endora-commerce/admin-kit/lib', async () => {
     ...actual,
     apiClient: {
       get: (...args: unknown[]) => getSpy(...args),
-      post: vi.fn(),
+      post: (...args: unknown[]) => postSpy(...args),
       put: vi.fn(),
       patch: vi.fn(),
       delete: vi.fn(),
@@ -59,7 +62,19 @@ const SIDEBAR_LABEL = QR_EN['detail.sidebar.label']!;
 
 const RFQ_ID = '00000000-0000-4000-8000-0000000000a9';
 
-function FirstProbe({ quoteRequestId, baseQuoteRequestId }: { quoteRequestId: string; baseQuoteRequestId?: string }): ReactNode {
+/** What the first probe was last handed as the request's version. */
+let handedVersion: number | undefined;
+
+function FirstProbe({
+  quoteRequestId,
+  baseQuoteRequestId,
+  quoteRequestVersion,
+}: {
+  quoteRequestId: string;
+  baseQuoteRequestId?: string;
+  quoteRequestVersion?: number;
+}): ReactNode {
+  handedVersion = quoteRequestVersion;
   return (
     <EditorSection title="First probe">
       {`first for ${quoteRequestId}`}
@@ -116,6 +131,16 @@ const RFQ = {
   version: 3,
 };
 
+function answerReads(rfq: Record<string, unknown>): void {
+  getSpy.mockImplementation((url: string) => {
+    if (url === '/api/v1/admin/custom-fields/definitions?entityType=quote_request') {
+      return Promise.resolve({ data: [] });
+    }
+    if (url.startsWith('/api/v1/admin/quote-requests/')) return Promise.resolve({ data: rfq });
+    return Promise.resolve({ data: [] });
+  });
+}
+
 async function renderDetail(options: {
   readonly registry: typeof REGISTRY | [];
   readonly permissions: readonly string[];
@@ -123,13 +148,7 @@ async function renderDetail(options: {
   readonly rfq?: Record<string, unknown>;
 }): Promise<HTMLElement> {
   cleanup();
-  getSpy.mockImplementation((url: string) => {
-    if (url === '/api/v1/admin/custom-fields/definitions?entityType=quote_request') {
-      return Promise.resolve({ data: [] });
-    }
-    if (url.startsWith('/api/v1/admin/quote-requests/')) return Promise.resolve({ data: options.rfq ?? RFQ });
-    return Promise.resolve({ data: [] });
-  });
+  answerReads(options.rfq ?? RFQ);
   const { container } = renderWithI18n(
     withSession(
       <MemoryRouter initialEntries={[`/quote-requests/${RFQ_ID}`]}>
@@ -151,6 +170,7 @@ async function renderDetail(options: {
 
 beforeEach(() => {
   getSpy.mockReset();
+  postSpy.mockReset();
 });
 
 describe('RfqDetail — the quote_request.detail.sidebar zone', () => {
@@ -170,6 +190,26 @@ describe('RfqDetail — the quote_request.detail.sidebar zone', () => {
     // After the tabs in DOM order, so the main content comes first on a narrow screen.
     const tablist = screen.getByRole('tablist');
     expect(tablist.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('keeps the open tab mounted, with what was typed in it, when the sidebar is filled later (issue #3717)', async () => {
+    answerReads(RFQ);
+    const { LateSidebar, expectTabKept } = lateSidebar('quote_request.detail.sidebar', 'quote_request.detail.tabs');
+    renderWithI18n(
+      withSession(
+        <MemoryRouter initialEntries={[`/quote-requests/${RFQ_ID}?tab=${LATE_SIDEBAR_TAB}`]}>
+          <Routes>
+            <Route path="/quote-requests/:id" element={<LateSidebar><RfqDetail /></LateSidebar>} />
+          </Routes>
+        </MemoryRouter>,
+        {
+          session: adminSession({ permissions: ['quote_requests:read'] }),
+          presence: modulePresence({ present: ['quote_requests', LATE_SIDEBAR_MODULE] }),
+        },
+      ),
+      { core: CORE_EN, quote_requests: QR_EN },
+    );
+    await expectTabKept();
   });
 
   it('passes axe with the sidebar drawn', async () => {
@@ -202,6 +242,28 @@ describe('RfqDetail — the quote_request.detail.sidebar zone', () => {
     const shown = await renderDetail({ registry: REGISTRY, permissions: ['rfqs:handle', 'probe:read'], present: ['quote_requests', 'blog'] });
     await screen.findByRole('region', { name: 'First probe' });
     expect(markup(shown)).not.toBe(baseline);
+  });
+
+  it('hands the zone the version on screen, and the next one once the quote is shared', async () => {
+    const draft = {
+      ...RFQ,
+      createdByAdminUserId: '00000000-0000-4000-8000-0000000000b1',
+      status: 'Created from admin',
+      sharedWithCustomer: false,
+      sharedAt: null,
+      shareValidityDays: null,
+    };
+    postSpy.mockImplementation(() => {
+      const shared = { ...draft, sharedWithCustomer: true, version: 4 };
+      answerReads(shared);
+      return Promise.resolve({ data: shared });
+    });
+    await renderDetail({ registry: REGISTRY, permissions: ['rfqs:handle', 'probe:read'], present: ['quote_requests', 'blog'], rfq: draft });
+    await screen.findByRole('region', { name: 'First probe' });
+    expect(handedVersion).toBe(3);
+    await userEvent.click(await screen.findByRole('button', { name: QR_EN['share.action']! }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: QR_EN['share.action']! }));
+    await waitFor(() => expect(handedVersion).toBe(4));
   });
 
   // `specs/219-quote-base-document/` (research R-10) — the base's id reaches the zone only when the

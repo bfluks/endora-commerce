@@ -234,7 +234,7 @@ its transitions and its mappings with it.
 
 | Verb + Path | Permission | Purpose |
 | --- | --- | --- |
-| `GET /api/v1/admin/crm/workflow` | `crm:read` | The configured statuses, with how many opportunities are in each, the transitions between them, the order-status mappings and the statuses that count toward a computed value. |
+| `GET /api/v1/admin/crm/workflow` | `crm:read` | The configured statuses, with how many opportunities are in each, the transitions between them, the order-status mappings, the statuses that count toward a computed value, and the status sharing a quote sets (`quoteSharedStatusCode`). |
 | `POST /api/v1/admin/crm/statuses` | `crm:configure` | Add a status. |
 | `PATCH /api/v1/admin/crm/statuses/:code` | `crm:configure` | Rename or recolour a status, change its kind, or make it the start status. |
 | `PUT /api/v1/admin/crm/statuses/order` | `crm:configure` | Reorder the statuses: `{ orderedCodes }` names every configured status exactly once, in the new order. Anything else — a code that is not configured (deleted or renamed meanwhile), a status left out, a status named twice — answers `409` `ORDER_STALE`: the list changed, so reload it. |
@@ -1786,7 +1786,8 @@ An operator who may open the quote and holds `crm:read` sees the opportunity's t
 other tab a module adds to the opportunity's screen. They behave as on the opportunity's screen:
 `crm:write` adds and changes, mentions and reminders work the same. The quote's sidebar shows the
 opportunity's stage, owner, value, tags and custom fields; tags and custom fields are edited
-there. An operator without `crm:read` sees the quote page as without the CRM.
+there. They follow the quote without a reload: a few seconds after it is shared, changed, approved
+or cancelled on that page, the panel shows the new stage, owner and value. An operator without `crm:read` sees the quote page as without the CRM.
 
 **The opportunity's attachments are private.** An operator may attach any file there, the
 customer's original inquiry included. No note, message, attachment or attachment name reaches the
@@ -1798,12 +1799,16 @@ customer: not the storefront, not a customer e-mail, not the quote PDF, not a we
   the command palette offers *Quotes board* instead of the list, the board and *New opportunity*,
   and the opportunities list opens the board. A link to a quote's opportunity — a mention, the
   organization's and the order's panels, the palette — opens its quote. An operator who may not
-  open quotes sees the quote's number without a link.
+  open quotes sees the quote's number without a link. The board, both panels, the calendar and the
+  analytics name the quote *Quote #2* and show no opportunity number; an opportunity without a
+  quote keeps its own.
 - The server refuses, with `409` and the code `CRM_QUOTE_LED_MANAGED` (`details.code` names the
   act): creating an opportunity (`create`), linking a document to one (`link`), and, on a quote's
   opportunity, changing the owner (`owner`), entering a value by hand (`value`), changing a field
-  the quote manages (`managed_field`), moving it into a closing stage (`closing_stage`) or
-  deleting it (`delete`). The board moves a quote's card only between open stages.
+  the quote manages (`managed_field`), moving it into or out of a closing stage
+  (`closing_stage`), moving it into the stage the `shared` trigger sets (`shared_stage`) or deleting
+  it (`delete`). The board offers none of these moves on a quote's card. A quote sent to the customer
+  outside the store, such as a PDF by e-mail, does not move its card: share it as well.
 - An opportunity that existed before the mode is a **classic** one and stays workable: it is
   edited, reassigned, moved and closed by hand. Only `create` and `link` are refused for it.
 - The board, the calendar and analytics stay. An opportunity in a stage of kind *closed* counts

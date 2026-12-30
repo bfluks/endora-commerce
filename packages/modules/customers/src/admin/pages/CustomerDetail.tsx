@@ -16,6 +16,7 @@ import {
   storefrontBaseUrl,
   useAuth,
   useDetailResource,
+  useModulePresence,
   useSaveSession,
   useUnsavedChangesPrompt,
   type DeclaredFormSubmission,
@@ -369,9 +370,10 @@ function CustomerDetailScreen({ id }: { id: string }): ReactNode {
    * Issue #3238 — each account action is offered on the code its own route enforces:
    * `POST …/mfa/reset` asks `mfa:reset` and `POST …/impersonate` asks
    * `customers:impersonate`; Block, Unblock, Reset password, Delete and Restore ask
-   * `customers:manage` ({@link canManage}).
+   * `customers:manage` ({@link canManage}). The reset is `mfa`'s route, so it goes with that module (#3845).
    */
-  const canResetMfa = hasPermission('mfa:reset');
+  const { isPresent } = useModulePresence();
+  const canResetMfa = isPresent('mfa') && hasPermission('mfa:reset');
   const canImpersonate = hasPermission('customers:impersonate');
   // Issue #3239 — what the last detach did; cleared by an assignment or a new detach.
   const [orgNotice, setOrgNotice] = useState<string | null>(null);
@@ -917,6 +919,7 @@ function CustomerDetailScreen({ id }: { id: string }): ReactNode {
               entityType="customer"
               {...(customerDefinitions.definitions === null ? {} : { definitions: customerDefinitions.definitions })}
               values={customFieldDraft === undefined ? storedValues : { ...storedValues, ...customFieldDraft }}
+              storedValues={storedValues}
               onChange={(bag): void => {
                 setCustomFieldDraft(bag);
                 setCustomFieldErrors({});
@@ -931,7 +934,7 @@ function CustomerDetailScreen({ id }: { id: string }): ReactNode {
         {tab === 'activity' ? (
           <div className="space-y-(--section-gap)">
             <OrdersPanel customerId={id} />
-            <QuoteRequestsPanel customerId={id} />
+            {isPresent('quote_requests') ? <QuoteRequestsPanel customerId={id} /> : null}
             <CartsPanel customerId={id} />
             <ConsentsPanel customerId={id} />
           </div>

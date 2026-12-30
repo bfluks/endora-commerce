@@ -27,6 +27,10 @@ export const ORDERS_SETTING_CODES = {
   REORDER_ENABLED: 'orders.reorder_enabled',
   /** Feature 038 — extra emails CC'd on every order confirmation in scope. */
   CONFIRMATION_RECIPIENTS: 'orders.confirmation_recipients',
+  /** Issue #3841 — the order status in which the goods have left the warehouse; `completed` always counts. */
+  STOCK_SENT_STATUS: 'orders.stock.sent_status',
+  /** Issue #3841 — whether a sent order's sold pieces are taken off the stock. */
+  STOCK_CONSUME_ON_SENT: 'orders.stock.consume_on_sent',
 } as const;
 
 const settings = defineModuleSettingsManifest({
@@ -77,6 +81,28 @@ const settings = defineModuleSettingsManifest({
       groupCode: 'orders',
       valueType: 'string_list',
       defaultValue: [],
+    },
+    // Issue #3841 — the sold pieces of an order leave the stock when the order is sent.
+    // Platform-wide: whether goods left the warehouse is no channel's to decide.
+    {
+      code: ORDERS_SETTING_CODES.STOCK_SENT_STATUS,
+      name: 'Order status in which the goods are sent',
+      description:
+        "Reaching this status takes an order's pieces off the stock. Completed always counts, also when this status is gone.",
+      groupCode: 'orders',
+      valueType: 'string',
+      // Chosen from the configured statuses, as the review request's trigger is (issue #3133).
+      referenceSource: 'orders.status',
+      defaultValue: 'shipment_sent',
+    },
+    {
+      code: ORDERS_SETTING_CODES.STOCK_CONSUME_ON_SENT,
+      name: 'Take sent pieces off the stock',
+      description:
+        "A sent order's pieces leave on hand and reserved; a cancellation gives nothing back. No effect while Inventory is off.",
+      groupCode: 'orders',
+      valueType: 'boolean',
+      defaultValue: true,
     },
   ],
 });
@@ -802,6 +828,8 @@ export const manifest = defineModuleManifest({
     { code: 'ORDER_STATUS_NOT_DELETABLE', tokens: ['initial', 'system'] },
     // Issue #1574 — the money axis's transition graph refuses the move.
     { code: 'ORDER_PAYMENT_STATUS_TRANSITION_NOT_ALLOWED', tokens: ['payment_refunded', 'payment_not_paid', 'payment_not_refunded', 'payment_refund_recorded'] },
+    // Issue #3765 — a returned overpayment is not recorded.
+    { code: 'ORDER_OVERPAYMENT_RETURN_REFUSED', tokens: ['nothing_owed', 'more_than_owed', 'future_date'] },
     { code: 'ORDER_STATUS_IN_USE' },
     { code: 'ORDER_INTAKE_LINES_REFUSED' },
     { code: 'ORDER_INTAKE_BUSY' },
@@ -895,7 +923,7 @@ export const manifest = defineModuleManifest({
           sampleValueKey: 'emails.orderConfirmation.sample.shippingAddressText',
         },
         { key: 'order.billingAddressText', label: 'Billing address', sampleValue: '  Acme Sp. z o.o.' },
-        { key: 'order.items', label: 'Order line items (list)', sampleValue: '[{"name":"Widget A","sku":"W-A","quantity":2,"price":"120,00 PLN"},{"name":"Widget B","sku":"W-B","quantity":1,"price":"990,00 PLN"}]' },
+        { key: 'order.items', label: 'Order line items (list)', sampleValue: '[{"name":"Widget A — Colour: Red","sku":"W-A-RED","productName":"Widget A","productSku":"W-A","variantLabel":"Colour: Red","quantity":2,"price":"120,00 PLN"},{"name":"Widget B","sku":"W-B","quantity":1,"price":"990,00 PLN"}]' },
         // Issue #3670 — set only on a long order, which the two sample lines are not, so the samples
         // read as empty; an absent sample would show as `{order.moreItemsText}`.
         { key: 'order.firstItems', label: 'The lines a long order shows (list, empty for a shorter one)', sampleValue: '[]' },
@@ -928,6 +956,11 @@ export const manifest = defineModuleManifest({
       group: 'orders',
       variables: [
         { key: 'order.businessId', label: 'Order number', sampleValue: 'ORD-1042' },
+        {
+          key: 'order.url',
+          label: 'Link to the order’s page (empty when its address cannot be read)',
+          sampleValue: 'https://shop.example.com/orders/…',
+        },
       ],
     },
   ],
