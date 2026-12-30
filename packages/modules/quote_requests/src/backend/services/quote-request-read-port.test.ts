@@ -72,7 +72,7 @@ describe('listOpenForOrganizations — Superseded is not open', () => {
  * closed a quote: the `canceled_by` column first; for a null, the latest `canceled` entry by the rule
  * of data-model §5. An entry that names nobody records nobody: never `admin`.
  */
-describe('specs/225-quote-decline-reasons — canceledBy and declineReason on the record', () => {
+describe('canceledBy and declineReason on the record (specs/225-quote-decline-reasons)', () => {
   const REASON_ID = '00000000-0000-4000-8000-000000000225';
   const ADMIN = '00000000-0000-4000-8000-0000000000a1';
   const CUSTOMER = '00000000-0000-4000-8000-0000000000c1';

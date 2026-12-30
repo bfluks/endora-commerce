@@ -560,7 +560,7 @@ describe('quote_requests buyer and basket Commands carry names, never values (#2
     expectOnlyAllowedKeys(h.entries);
   });
 
-  it('specs/225-quote-decline-reasons — a decline naming a reason records its code and that a comment was given; the history keeps the comment', async () => {
+  it('a decline naming a reason records its code and that a comment was given; the history keeps the comment (specs/225-quote-decline-reasons)', async () => {
     const h = commandHarness();
     const appended: Array<Record<string, unknown>> = [];
     await asAdmin(() =>

@@ -208,7 +208,7 @@ describe('219 — the chain in the customer history (FR-021, FR-022, FR-058; T01
 });
 
 /** `specs/225-quote-decline-reasons/` T010 (customer-api.md §5, OQ-2, DR-18) — the reason and the closer a customer reads. */
-describe('specs/225-quote-decline-reasons — a closed quote\'s reason and closer in a customer reply', () => {
+describe('a closed quote\'s reason and closer in a customer reply (specs/225-quote-decline-reasons)', () => {
   const REASON_ID = '00000000-0000-4000-8000-000000000225';
   const reasons = new DeclineReasonDirectory([
     Object.assign(new QuoteDeclineReason(), { id: REASON_ID, code: 'delivery_time', defaultName: 'Delivery time', name: { pl: 'Termin dostawy' } }),

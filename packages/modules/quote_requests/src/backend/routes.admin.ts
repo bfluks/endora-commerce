@@ -107,7 +107,7 @@ export async function registerQuoteRequestsAdminRoutes(
   // `specs/225-quote-decline-reasons/` (admin-api.md §1, FR-005) — the list of decline reasons in
   // the order of adding; `?active=true` leaves the archived ones out. Readable with `rfqs:read` or
   // `rfqs:handle`; the writes come with their own permission (PR 5). Before `/:id`.
-  app.get('/api/v1/admin/quote-requests/decline-reasons', { preHandler: read }, async (request) => {
+  app.get('/api/v1/admin/quote-requests/decline-reasons', { preHandler: read, config: { request: { query: adminQuoteDeclineReasonListQuerySchema } } }, async (request) => {
     const { active } = adminQuoteDeclineReasonListQuerySchema.parse(request.query ?? {});
     return { data: await declineReasons.list(await request.responseLanguage(), { activeOnly: active === 'true' }) };
   });

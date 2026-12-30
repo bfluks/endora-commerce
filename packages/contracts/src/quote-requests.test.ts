@@ -1901,7 +1901,7 @@ describe('208 — accessory suggestions (contracts/quote-line-api.md §4, R-10)'
   });
 });
 
-describe('specs/225-quote-decline-reasons — decline reasons (contracts/admin-api.md §1–§3, customer-api.md §2, T002)', () => {
+describe('decline reasons (contracts/admin-api.md §1–§3, customer-api.md §2, T002) (specs/225-quote-decline-reasons)', () => {
   const CODE_65 = 'a'.repeat(65);
 
   it('the cancel and reject bodies take a reason code and still parse without one', () => {
