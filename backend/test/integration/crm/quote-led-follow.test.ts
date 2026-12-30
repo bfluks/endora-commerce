@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PROJECTS_EVENTS, RFQ_ASSIGNED_EVENT, RFQ_PARTIES_CHANGED_EVENT } from '@endora-commerce/contracts';
 import { setupBackendServer, teardownBackendServer, type BackendServerHandle } from '../../helpers/test-server.js';
-import { TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
+import { TEST_ADMIN_ID, TEST_CUSTOMER_ID, TEST_ORGANIZATION_ID } from '../../helpers/test-actors.js';
 import { SEED_PRODUCT_101_ID } from '../../helpers/seed-catalog.js';
 import { CustomerAccount } from '../../helpers/package-entities.js';
 import { CRM_SETTING_CODES } from '../../../../packages/modules/crm/src/manifest.js';
@@ -176,6 +176,32 @@ describe('crm quote-led mode — the opportunity follows its quote', () => {
     expect(entry!.state_after.changedFields).toEqual(
       expect.arrayContaining(['organizationId', 'customerAccountId', 'payerOrganizationId']),
     );
+  });
+
+  // `specs/228-bulk-owner-reassignment/` T035 (FR-012, FR-029) — the bulk action writes the quote;
+  // the Opportunity follows by the quote's event, with the follow's own entry and no operation id.
+  it('follows a bulk move of its quote, in an entry of its own without the operation id', async () => {
+    const { id, opportunityId } = await quote();
+    const recipient = await seedCrmAdmin(h.em(), 'quote-led-follow-bulk', ['rfqs:handle', 'crm:read']);
+    try {
+      const res = await whenCrmEventSettled(h, RFQ_ASSIGNED_EVENT, (event) => event['rfqId'] === id, () =>
+        h.app.inject({
+          method: 'POST',
+          url: '/api/v1/admin/crm/opportunities/bulk/assign',
+          cookies: CRM_ADMIN,
+          payload: { toAdminUserId: recipient.adminUserId, records: [{ id: opportunityId, expectedAdminUserId: TEST_ADMIN_ID }] },
+        }),
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      expect((res.json() as { data: { records: unknown[] } }).data.records).toEqual([{ id: opportunityId, outcome: 'moved', follows: true }]);
+
+      expect((await opportunity(opportunityId)).assigned_admin_user_id).toBe(recipient.adminUserId);
+      const entries = await followEntries(opportunityId);
+      expect(entries.at(-1)!.state_after.assignedAdminUserId).toBe(recipient.adminUserId);
+      expect(entries.at(-1)!.state_after).not.toHaveProperty('operationId');
+    } finally {
+      recipient.undo();
+    }
   });
 
   it('the owner follows a reassignment; a cleared assignee keeps the owner (FR-017)', async () => {

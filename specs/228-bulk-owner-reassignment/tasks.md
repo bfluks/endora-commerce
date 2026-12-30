@@ -169,9 +169,9 @@ FR-006, FR-010, FR-029, FR-033.
 - [x] T033 [US1] `CRM/src/backend/services/opportunity-bulk-assign-service.ts`, route
   `POST …/crm/opportunities/bulk/assign` in `CRM/src/backend/routes/routes.assignment.ts`; `quoteRequestCommandPort` as
   `refuses-without` in `CRM/src/manifest.ts`.
-- [ ] T034 [US5] Failing case first in `BT/integration/crm/assignment-notification.test.ts`: a bulk move gives one entry
+- [x] T034 [US5] Failing case first in `BT/integration/crm/assignment-notification.test.ts`: a bulk move gives one entry
   per person and none per record. Then the digest entries.
-- [ ] T035 [US1] Failing case in `BT/integration/crm/quote-led-follow.test.ts`: after a bulk move of the quote its
+- [x] T035 [US1] Failing case in `BT/integration/crm/quote-led-follow.test.ts`: after a bulk move of the quote its
   opportunity has B, and its own entry has no operation id.
 - [ ] T036 [US1] Failing cases first in `opportunity-history-service.test.ts` and `opportunity-history-labels.test.ts`:
   both people by name, the bulk mark. Then `opportunity-history-service.ts` and
